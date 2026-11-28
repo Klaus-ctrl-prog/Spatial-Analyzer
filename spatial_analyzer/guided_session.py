@@ -364,8 +364,8 @@ def check_ir_windows(windows: dict[str, Any]) -> QcFinding:
     return QcFinding(
         "warning",
         "ir_windows",
-        f"REW-Fensterung FDW={windows.get('add_fdw')!r}, MTW={windows.get('add_mtw')!r} - "
-        "in REW FDW/MTW ausschalten, sonst bricht import-rew ab",
+        f"REW-Fensterung zum Messzeitpunkt FDW={windows.get('add_fdw')!r}, MTW={windows.get('add_mtw')!r} - "
+        "in REW FDW/MTW ausschalten; import-rew prueft beim Import erneut und bricht ab, falls noch aktiv",
     )
 
 
