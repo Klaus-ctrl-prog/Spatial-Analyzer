@@ -55,7 +55,11 @@ class FakeRewClient:
     REW V5.20.13 belegt): linearer, ungeglaetteter Frequenzgang, IR mit t=0
     bei Index -startTime/sampleInterval."""
 
-    def __init__(self, smoothing="None", phase_delay_s=1e-4, start_hz=15.0, broken=False):
+    def __init__(
+        self, smoothing="None", phase_delay_s=1e-4, start_hz=15.0, broken=False, add_fdw=False, add_mtw=False
+    ):
+        self.add_fdw = add_fdw
+        self.add_mtw = add_mtw
         self.start_hz = start_hz
         self.broken = broken
         self.smoothing = smoothing
@@ -71,6 +75,9 @@ class FakeRewClient:
         phase = -360.0 * freq * self.phase_delay_s
         wrapped = (phase + 180.0) % 360.0 - 180.0
         return {"freq_hz": freq, "spl_db": spl, "phase_deg": wrapped, "smoothing": self.smoothing, "unit": "SPL"}
+
+    def get_ir_windows(self, uuid):
+        return {"add_fdw": self.add_fdw, "add_mtw": self.add_mtw, "raw": {}}
 
     def get_impulse_response(self, uuid):
         self.ir_calls.append(uuid)
@@ -287,3 +294,14 @@ class TestEndToEnd:
         rc = cli.main(["import-rew", str(manifest_path), str(tmp_path / "x.json")])
         assert rc == 1
         assert "Import nicht moeglich" in capsys.readouterr().out
+
+
+class TestIrWindowsAllowList:
+    @pytest.mark.parametrize("flags", [{"add_fdw": True}, {"add_mtw": True}, {"add_fdw": None}, {"add_mtw": None}])
+    def test_rejects_unless_fdw_and_mtw_proven_off(self, flags):
+        with pytest.raises(RewImportError, match="REW-Fensterung"):
+            build_pipeline_input(_manifest(_lr_entries()), FakeRewClient(**flags))
+
+    def test_accepts_plain_windows(self):
+        result = build_pipeline_input(_manifest(_lr_entries()), FakeRewClient())
+        assert result["positions"]

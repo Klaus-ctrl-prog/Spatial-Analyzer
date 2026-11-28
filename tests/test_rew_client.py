@@ -257,3 +257,33 @@ class TestReadOnlyRewClientWithMockedTransport:
         monkeypatch.setattr(client, "_session", _Session())
         with pytest.raises(RewApiError):
             client.get_measurement_meta("some-uuid")
+
+
+class TestDecodeIrWindows:
+    REAL_540 = {  # REW 5.40 Beta 135, API 0.9.8, 29.11.2026
+        "leftWindowType": "Tukey 0.25", "rightWindowType": "Rectangular",
+        "leftWindowWidthms": 500.0, "rightWindowWidthms": 500.0,
+        "refTimems": 0.0, "addFDW": False, "addMTW": False,
+    }
+
+    def test_real_format(self):
+        from spatial_analyzer.rew_client import decode_ir_windows
+        out = decode_ir_windows(self.REAL_540)
+        assert out["add_fdw"] is False and out["add_mtw"] is False
+        assert out["raw"] == self.REAL_540
+
+    @pytest.mark.parametrize("value", ["false", 0, None])
+    def test_non_bool_flags_become_unknown(self, value):
+        from spatial_analyzer.rew_client import decode_ir_windows
+        out = decode_ir_windows({**self.REAL_540, "addFDW": value})
+        assert out["add_fdw"] is None
+
+    def test_missing_flags_become_unknown(self):
+        from spatial_analyzer.rew_client import decode_ir_windows
+        out = decode_ir_windows({})
+        assert out["add_fdw"] is None and out["add_mtw"] is None
+
+    def test_non_object_rejected(self):
+        from spatial_analyzer.rew_client import RewApiError, decode_ir_windows
+        with pytest.raises(RewApiError):
+            decode_ir_windows([])

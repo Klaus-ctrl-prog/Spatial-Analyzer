@@ -126,6 +126,20 @@ class ReadOnlyRewClient:
         data = self._request(f"/measurements/{uuid}/frequency-response?smoothing=None")
         return decode_frequency_response(data)
 
+    def get_ir_windows(self, uuid: str) -> dict[str, Any]:
+        """IR-Fenstereinstellungen einer Messung per UUID, dekodiert.
+
+        Format am echten REW 5.40 Beta 135 (API 0.9.8) belegt (29.11.2026):
+        `leftWindowType`, `rightWindowType`, `leftWindowWidthms`,
+        `rightWindowWidthms`, `refTimems`, `addFDW`, `addMTW`. REW berechnet
+        den Frequenzgang aus der so gefensterten IR.
+
+        Rueckgabe: `add_fdw`, `add_mtw` (je bool oder None, wenn nicht als
+        bool geliefert) und `raw` (unveraenderte Antwort).
+        """
+        self._require_uuid(uuid)
+        return decode_ir_windows(self._request(f"/measurements/{uuid}/ir-windows"))
+
     def get_impulse_response(self, uuid: str) -> dict[str, Any]:
         """Impulsantwort einer Messung per UUID, dekodiert.
 
@@ -227,6 +241,20 @@ def decode_impulse_response(data: Any) -> dict[str, Any]:
         "sample_rate_hz": sample_rate,
         "timing_reference": data.get("timingReference"),
         "unit": data.get("unit"),
+    }
+
+
+def decode_ir_windows(data: Any) -> dict[str, Any]:
+    """Dekodiert die `/ir-windows`-Antwort. Nur echte bools werden als Flag
+    uebernommen; alles andere wird None (unbelegt)."""
+    if not isinstance(data, dict):
+        raise RewApiError("IR-Fenster-Antwort ist kein Objekt")
+    add_fdw = data.get("addFDW")
+    add_mtw = data.get("addMTW")
+    return {
+        "add_fdw": add_fdw if isinstance(add_fdw, bool) else None,
+        "add_mtw": add_mtw if isinstance(add_mtw, bool) else None,
+        "raw": dict(data),
     }
 
 
