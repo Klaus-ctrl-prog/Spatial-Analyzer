@@ -9,7 +9,13 @@ Sweep-vs-RTA-Erkennung) wie sie in `claude/secs_mdat_pruefbericht.md` anhand
 der SECS-2R-Referenzimplementierung dokumentiert wurde - OHNE deren Code zu
 uebernehmen (reiner Nachbau nach Spezifikation, lizenzrechtlich unproblematisch).
 
-Was dieses Modul NICHT tut: Es dekodiert keinen echten REW-`.mdat`-Binaer-
+Stand 2026-11-29 (Issue #7): `parse_bytes()`/`parse_bytes_all()` dekodieren
+echte REW-`.mdat`-Dateien (Java-Objektserialisierung, eigener Leser in
+`javaser.py`) und bilden `roomeqwizard.MeasData` auf `parse_dict()` ab.
+Validiert gegen 38 echte Dateien und die REW-API (Details im Docstring von
+`parse_bytes_all`). Der folgende Absatz beschreibt den frueheren Stand.
+
+Frueherer Stand: Das Modul dekodierte keinen echten REW-`.mdat`-Binaer-
 Byte-Stream (Java-Objektserialisierung). Der exakte Byte-Level-Aufbau der
 REW-Java-Serialisierung ist in dieser Recherchephase nicht mit Messdaten
 verifiziert worden (siehe offener Punkt G.4 der Spezifikation: "Validierung
@@ -45,8 +51,8 @@ Klassen `TestMdatParserMalformedStructures`, `TestMdatParserVersionEdgeCases`
 und `TestMdatParserAllocationBudgetEdgeCases`, fuer die konkreten,
 deterministischen Regressionsfaelle.
 
-Ausdrueckliche Leitplanke (Issue #7, unveraendert): `parse_bytes()` bleibt
-weiterhin bewusst NICHT implementiert. Diese Haertungsrunde haertet nur den
+Fruehere Leitplanke (Issue #7, am 2026-11-29 mit echten Dateien aufgehoben):
+`parse_bytes()` blieb damals bewusst NICHT implementiert. Diese Haertungsrunde haertet nur den
 bereits nutzbaren `parse_dict()`-Pfad gegen fehlerhafte dict-Strukturen -
 sie liefert KEINE Byte-Level-Verifikation gegen eine echte REW-.mdat-Datei
 und ist kein Ersatz fuer die in Issue #7 beschriebene Validierung, die
@@ -59,8 +65,11 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
+import uuid
+
 import numpy as np
 
+from spatial_analyzer.javaser import JavaObject, JavaStreamError, iter_objects, read_stream, unwrap
 from spatial_analyzer.models import FieldMeaning
 
 # Pflichtfelder auf oberster Ebene, ohne die eine .mdat-Repraesentation nicht
@@ -212,13 +221,103 @@ class MdatRecord:
         return bool(peak_value >= 3.0 * median_rest)
 
 
+@dataclass
+class MdatFileResult:
+    header: str
+    records: list[MdatRecord]
+    skipped: list[tuple[str, str]]  # (Messungstitel, Grund)
+
+
+MDAT_HEADER_PREFIX = "REW Measurement Data File"
+
+
+def _bool_or_none(value: Any) -> bool | None:
+    value = unwrap(value)
+    return value if isinstance(value, bool) else None
+
+
+def _str_or_none(value: Any) -> str | None:
+    """Nur echte Strings uebernehmen: verschachtelte Objekt-Arrays mit
+    gegenseitigen Referenzen wuerden bei str() exponentiell wachsen."""
+    return value if isinstance(value, str) else None
+
+
+def _java_uuid(value: Any) -> str | None:
+    if not isinstance(value, JavaObject):
+        return None
+    msb, lsb = value.fields.get("mostSigBits"), value.fields.get("leastSigBits")
+    if not isinstance(msb, int) or not isinstance(lsb, int):
+        return None
+    return str(uuid.UUID(int=((msb & (2**64 - 1)) << 64) | (lsb & (2**64 - 1))))
+
+
+def _meas_data_to_dict(meas: JavaObject, header: str) -> dict[str, Any]:
+    """Bildet ein `roomeqwizard.MeasData`-Objekt auf die dict-Form von
+    `MdatParser.parse_dict()` ab. Nur gegen die REW-API belegte Felder werden
+    als Messdaten uebernommen; Zusatzinfos landen in `rew_measurement`."""
+    f = meas.fields
+    start = unwrap(f.get("startFreq"))
+    end = unwrap(f.get("endFreq"))
+    is_log = _bool_or_none(f.get("isLogSpaced"))
+    data: dict[str, Any] = {
+        "frequency_spacing": {
+            "valid_start_hz": start,
+            "valid_end_hz": end,
+            "ppo": unwrap(f.get("ppo")) if is_log else None,
+        },
+        "notes": _str_or_none(f.get("measNotes")) or "",
+    }
+    major, minor = unwrap(f.get("rewVersion")), unwrap(f.get("rewSubVersion"))
+    if isinstance(major, int) and isinstance(minor, int):
+        data["rew_version"] = f"{major}.{minor}"
+
+    spl = f.get("splValues")
+    step = unwrap(f.get("freqStep"))
+    if (
+        is_log is False
+        and isinstance(spl, np.ndarray)
+        and isinstance(step, float)
+        and np.isfinite(step)
+        and step > 0
+        and isinstance(start, float)
+    ):
+        data["frequency_response"] = {
+            "frequency_hz": start + step * np.arange(spl.size),
+            "spl_db": spl,
+        }
+
+    ir_data = f.get("irData")
+    timing_ref = fdw = None
+    if isinstance(ir_data, JavaObject):
+        timing_ref = _bool_or_none(ir_data.fields.get("usedTimingRef"))
+        fdw = _bool_or_none(ir_data.fields.get("fdwEnabled"))
+        sampled = ir_data.fields.get("ir")
+        if isinstance(sampled, JavaObject) and isinstance(sampled.fields.get("data"), np.ndarray):
+            data["impulse_response"] = {
+                "samples": sampled.fields["data"],
+                "sample_interval_s": sampled.fields.get("T"),
+                "start_time_s": sampled.fields.get("startTime"),
+                "measurement_delay_s": ir_data.fields.get("measurementDelay", 0.0),
+                "spl_offset_db": ir_data.fields.get("splOffset", 0.0),
+                "peak_index": sampled.fields.get("absMaxIndex"),
+            }
+    data["rew_measurement"] = {
+        "file_header": header,
+        "title": _str_or_none(f.get("shortDesc")),
+        "uuid": _java_uuid(f.get("uuid")),
+        "is_from_rta": _bool_or_none(f.get("isFromRTA")),
+        "used_timing_reference": timing_ref,
+        "fdw_enabled": fdw,
+    }
+    return data
+
+
 class MdatParser:
     """Parser fuer die .mdat-Datenmodell-Struktur (Pflichtfeldprueung,
     Versions-Fallback, AllocationBudget-Schutz).
 
-    Arbeitet auf einer bereits dekodierten dict-Repraesentation. Der direkte
-    Binaer-Pfad (`parse_bytes`) ist bewusst noch nicht implementiert (siehe
-    Modul-Docstring und Spezifikation G.4).
+    `parse_dict()` arbeitet auf einer dekodierten dict-Repraesentation;
+    `parse_bytes()`/`parse_bytes_all()` lesen echte REW-`.mdat`-Dateien.
     """
 
     def __init__(self, max_allocation_bytes: int = DEFAULT_MAX_ALLOCATION_BYTES) -> None:
@@ -269,15 +368,64 @@ class MdatParser:
             unknown_fields=unknown_fields,
         )
 
-    def parse_bytes(self, raw: bytes) -> MdatRecord:  # pragma: no cover
-        raise NotImplementedError(
-            "Byte-Level-Dekodierung der echten REW-.mdat-Java-Serialisierung ist "
-            "in dieser Recherchephase nicht verifiziert (keine reale .mdat-Datei "
-            "zum Abgleich verfuegbar, siehe docs/SPECIFICATION.md Abschnitt 3.G, "
-            "Punkt 4: Validierung erst ab Maerz 2027 moeglich). Bitte stattdessen "
-            "parse_dict() mit einer bereits dekodierten Repraesentation verwenden "
-            "(z. B. aus einem REW-Text-/JSON-Export oder der REW-API)."
-        )
+    def parse_bytes(self, raw: bytes) -> MdatRecord:
+        """Dekodiert eine echte REW-`.mdat`-Datei mit genau einer verwertbaren
+        Messung. Bei mehreren Messungen `parse_bytes_all()` verwenden."""
+        result = self.parse_bytes_all(raw)
+        if len(result.records) != 1:
+            raise MdatValidationError(
+                f"Datei enthaelt {len(result.records)} verwertbare Messungen "
+                f"({len(result.skipped)} uebersprungen) - parse_bytes_all() verwenden"
+            )
+        return result.records[0]
+
+    def parse_bytes_all(self, raw: bytes) -> MdatFileResult:
+        """Dekodiert eine echte REW-`.mdat`-Datei (Java-Serialisierung,
+        Kopfzeile "REW Measurement Data File V2").
+
+        Belegt am 29.11.2026 gegen 38 echte Dateien (REW 5.20/5.30/5.40) und
+        gegen die REW-API derselben Messungen: UUID, IR-Samples (bis auf die
+        Peak-Normierung der API, rel. Fehler < 1e-7) und IR-Startzeit exakt;
+        linear gespeicherter Frequenzgang exakt. Log gespeicherte
+        Frequenzgaenge sind geglaettete Anzeigekurven (bis 42 dB Abweichung
+        zur ungeglaetteten API) und werden deshalb NICHT uebernommen.
+        Messungen ohne IR und ohne linearen Frequenzgang (z. B. RTA) landen
+        mit Grund in `skipped`.
+        """
+        try:
+            items = read_stream(raw)
+        except JavaStreamError as exc:
+            raise MdatValidationError(f"Kein gueltiger .mdat-Datenstrom: {exc}") from exc
+        header = items[0] if items else None
+        if not isinstance(header, str) or not header.startswith(MDAT_HEADER_PREFIX):
+            shown = header[:80] if isinstance(header, str) else type(header).__name__
+            raise MdatValidationError(f"Unbekannte .mdat-Kopfzeile: {shown!r}")
+        records: list[MdatRecord] = []
+        skipped: list[tuple[str, str]] = []
+        # Gemeinsames Budget fuer die ganze Datei: per TC_REFERENCE koennen
+        # viele Messungen auf dasselbe Array zeigen; jede Kopie (float64)
+        # zaehlt, und mehrfach referenzierte Mess-Arrays werden abgelehnt.
+        file_budget = AllocationBudget(max_bytes=self._max_allocation_bytes)
+        seen_arrays: set[int] = set()
+        for meas in iter_objects(items, "roomeqwizard.MeasData"):
+            title = _str_or_none(meas.fields.get("shortDesc")) or "?"
+            try:
+                data = _meas_data_to_dict(meas, header)
+                arrays = [
+                    data.get("impulse_response", {}).get("samples"),
+                    data.get("frequency_response", {}).get("spl_db"),
+                ]
+                for arr in arrays:
+                    if arr is None:
+                        continue
+                    if id(arr) in seen_arrays:
+                        raise MdatValidationError("Messdaten-Array wird von mehreren Messungen referenziert")
+                    seen_arrays.add(id(arr))
+                    file_budget.charge(int(arr.size) * (2 if arr is arrays[1] else 1), dtype_size_bytes=8)
+                records.append(self.parse_dict(data))
+            except MdatValidationError as exc:
+                skipped.append((title, str(exc)))
+        return MdatFileResult(header=header, records=records, skipped=skipped)
 
     @staticmethod
     def _check_required_fields(data: dict[str, Any]) -> None:
@@ -313,9 +461,11 @@ class MdatParser:
             return None
         try:
             return float(value)
-        except (TypeError, ValueError) as exc:
+        except (TypeError, ValueError, OverflowError) as exc:
+            # Nur den Typ nennen: repr() verschachtelter Strukturen kann
+            # beliebig gross werden (Review PR #39).
             raise MdatValidationError(
-                f"{field_label} ist nicht in eine Zahl konvertierbar: {value!r}"
+                f"{field_label} ist nicht in eine Zahl konvertierbar (Typ {type(value).__name__})"
             ) from exc
 
     @staticmethod
@@ -324,9 +474,9 @@ class MdatParser:
             return None
         try:
             return int(value)
-        except (TypeError, ValueError) as exc:
+        except (TypeError, ValueError, OverflowError) as exc:
             raise MdatValidationError(
-                f"{field_label} ist nicht in eine Ganzzahl konvertierbar: {value!r}"
+                f"{field_label} ist nicht in eine Ganzzahl konvertierbar (Typ {type(value).__name__})"
             ) from exc
 
     @staticmethod
@@ -339,6 +489,8 @@ class MdatParser:
             raise MdatValidationError(
                 "frequency_spacing braucht valid_start_hz und valid_end_hz als Zahlen"
             ) from exc
+        if not (np.isfinite(start) and np.isfinite(end)):
+            raise MdatValidationError("valid_start_hz/valid_end_hz muessen endlich sein")
         if start >= end:
             raise MdatValidationError("valid_start_hz muss < valid_end_hz sein")
         ppo = MdatParser._to_float_or_none(raw.get("ppo"), "frequency_spacing.ppo")
@@ -386,7 +538,7 @@ class MdatParser:
                 n_elements = len(arr_np) if arr_np.ndim > 0 else 1
             except (TypeError, ValueError) as exc:
                 raise MdatValidationError(
-                    f"frequency_response.{label} ist kein numerisches Array: {arr!r}"
+                    f"frequency_response.{label} ist kein numerisches Array (Typ {type(arr).__name__})"
                 ) from exc
             if arr_np.shape != freq.shape:
                 raise MdatValidationError(
@@ -426,10 +578,18 @@ class MdatParser:
                 "impulse_response.samples darf nicht leer sein (eine Impulsantwort "
                 "ohne Samples ist keine gueltige Messung)"
             )
+        if not (np.isfinite(sample_interval_s) and sample_interval_s > 0):
+            raise MdatValidationError(
+                f"impulse_response.sample_interval_s muss endlich und > 0 sein ({sample_interval_s!r})"
+            )
         budget.charge(samples.size, dtype_size_bytes=8)
         peak_index = MdatParser._to_int_or_none(
             raw.get("peak_index"), "impulse_response.peak_index"
         )
+        if peak_index is not None and not 0 <= peak_index < samples.size:
+            raise MdatValidationError(
+                f"impulse_response.peak_index {peak_index} liegt ausserhalb von 0..{samples.size - 1}"
+            )
         start_time_s = MdatParser._to_float_or_none(
             raw.get("start_time_s"), "impulse_response.start_time_s"
         )

@@ -39,9 +39,11 @@ optionale reale L+R-Summenmessung `lr`); die Testsuite umfasst 377 Tests
 (4 uebersprungen).
 
 Bewusst zurueckgestellt bis Fruehjahr 2027 (reale Messdaten
-erforderlich, offene GitHub-Issues #4, #5, #6 und #7): `.mdat`-Binaerparser-
-Validierung gegen eine echte REW-`.mdat`-Datei (`parse_bytes()` bleibt
-bewusst nicht implementiert, Issue #7), ETC-Reflexions-Schwellenwert-
+erforderlich, offene GitHub-Issues #4, #5, #6 und #7): zu Issue #7 ist
+`parse_bytes()`/`parse_bytes_all()` seit 2026-11-29 implementiert und gegen
+38 echte REW-`.mdat`-Dateien sowie die REW-API validiert (IR exakt,
+linearer Frequenzgang exakt; offen bleibt die Validierung mit den
+Wohnzimmer-Messungen 2027), ETC-Reflexions-Schwellenwert-
 Kalibrierung anhand realer Wohnzimmer-Messungen (Issue #5),
 FDW-/Window-Kennzeichnung in REW-API-Metadaten (Issue #4), optionaler
 Car-Audio-Export (Issue #6). `mdat.py` ist dabei bewusst noch nicht mit
