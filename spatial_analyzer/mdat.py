@@ -394,10 +394,27 @@ class MdatParser:
             raise MdatValidationError(f"Unbekannte .mdat-Kopfzeile: {header!r}")
         records: list[MdatRecord] = []
         skipped: list[tuple[str, str]] = []
+        # Gemeinsames Budget fuer die ganze Datei: per TC_REFERENCE koennen
+        # viele Messungen auf dasselbe Array zeigen; jede Kopie (float64)
+        # zaehlt, und mehrfach referenzierte Mess-Arrays werden abgelehnt.
+        file_budget = AllocationBudget(max_bytes=self._max_allocation_bytes)
+        seen_arrays: set[int] = set()
         for meas in iter_objects(items, "roomeqwizard.MeasData"):
             title = str(unwrap(meas.fields.get("shortDesc")) or "?")
             try:
-                records.append(self.parse_dict(_meas_data_to_dict(meas, header)))
+                data = _meas_data_to_dict(meas, header)
+                arrays = [
+                    data.get("impulse_response", {}).get("samples"),
+                    data.get("frequency_response", {}).get("spl_db"),
+                ]
+                for arr in arrays:
+                    if arr is None:
+                        continue
+                    if id(arr) in seen_arrays:
+                        raise MdatValidationError("Messdaten-Array wird von mehreren Messungen referenziert")
+                    seen_arrays.add(id(arr))
+                    file_budget.charge(int(arr.size) * (2 if arr is arrays[1] else 1), dtype_size_bytes=8)
+                records.append(self.parse_dict(data))
             except MdatValidationError as exc:
                 skipped.append((title, str(exc)))
         return MdatFileResult(header=header, records=records, skipped=skipped)
@@ -462,6 +479,8 @@ class MdatParser:
             raise MdatValidationError(
                 "frequency_spacing braucht valid_start_hz und valid_end_hz als Zahlen"
             ) from exc
+        if not (np.isfinite(start) and np.isfinite(end)):
+            raise MdatValidationError("valid_start_hz/valid_end_hz muessen endlich sein")
         if start >= end:
             raise MdatValidationError("valid_start_hz muss < valid_end_hz sein")
         ppo = MdatParser._to_float_or_none(raw.get("ppo"), "frequency_spacing.ppo")
@@ -549,10 +568,18 @@ class MdatParser:
                 "impulse_response.samples darf nicht leer sein (eine Impulsantwort "
                 "ohne Samples ist keine gueltige Messung)"
             )
+        if not (np.isfinite(sample_interval_s) and sample_interval_s > 0):
+            raise MdatValidationError(
+                f"impulse_response.sample_interval_s muss endlich und > 0 sein ({sample_interval_s!r})"
+            )
         budget.charge(samples.size, dtype_size_bytes=8)
         peak_index = MdatParser._to_int_or_none(
             raw.get("peak_index"), "impulse_response.peak_index"
         )
+        if peak_index is not None and not 0 <= peak_index < samples.size:
+            raise MdatValidationError(
+                f"impulse_response.peak_index {peak_index} liegt ausserhalb von 0..{samples.size - 1}"
+            )
         start_time_s = MdatParser._to_float_or_none(
             raw.get("start_time_s"), "impulse_response.start_time_s"
         )

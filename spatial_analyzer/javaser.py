@@ -104,6 +104,17 @@ def unwrap(value: Any) -> Any:
     return value
 
 
+def _decode_modified_utf8(raw: bytes) -> str:
+    """Javas "modified UTF-8": NUL als C0 80, Zeichen ausserhalb der BMP als
+    zwei 3-Byte-Surrogate. Ungueltige Folgen werden zu U+FFFD (kein Abbruch,
+    Texte sind nur Metadaten)."""
+    try:
+        text = raw.replace(b"\xc0\x80", b"\x00").decode("utf-8", "surrogatepass")
+        return text.encode("utf-16-le", "surrogatepass").decode("utf-16-le", "replace")
+    except UnicodeError:
+        return raw.decode("utf-8", "replace")
+
+
 class _Reader:
     def __init__(self, data: bytes) -> None:
         self._d = data
@@ -133,7 +144,7 @@ class _Reader:
         return out
 
     def _utf(self) -> str:
-        return self._bytes(self._unpack(">H", 2)).decode("utf-8", "replace")
+        return _decode_modified_utf8(self._bytes(self._unpack(">H", 2)))
 
     def _new_handle(self, obj: Any) -> int:
         self._handles.append(obj)
@@ -188,7 +199,7 @@ class _Reader:
             self._new_handle(s)
             return s
         if tc == TC_LONGSTRING:
-            s = self._bytes(self._unpack(">q", 8)).decode("utf-8", "replace")
+            s = _decode_modified_utf8(self._bytes(self._unpack(">q", 8)))
             self._new_handle(s)
             return s
         if tc in (TC_CLASSDESC, TC_PROXYCLASSDESC):
@@ -246,17 +257,17 @@ class _Reader:
             raise JavaStreamError("Objekt ohne Klassenbeschreibung")
         obj = JavaObject(desc.name)
         self._new_handle(obj)
+        if desc.flags & SC_EXTERNALIZABLE:
+            if not desc.flags & SC_BLOCK_DATA:
+                raise JavaStreamError(f"{desc.name}: Externalizable ohne Block-Daten (Protokoll 1) nicht unterstuetzt")
+            obj.annotations[desc.name] = self._annotation()
+            return obj
         chain = []
         current: ClassDesc | None = desc
         while current is not None:
             chain.append(current)
             current = current.superclass
         for cls in reversed(chain):
-            if cls.flags & SC_EXTERNALIZABLE:
-                if not cls.flags & SC_BLOCK_DATA:
-                    raise JavaStreamError(f"{cls.name}: Externalizable ohne Block-Daten (Protokoll 1) nicht unterstuetzt")
-                obj.annotations[cls.name] = self._annotation()
-                continue
             for typecode, name in cls.fields:
                 if typecode in _PRIMITIVES:
                     fmt, size, _ = _PRIMITIVES[typecode]
@@ -275,6 +286,17 @@ class _Reader:
         return out
 
     def _class_desc(self) -> ClassDesc | None:
+        self._depth += 1
+        if self._depth > MAX_DEPTH:
+            raise JavaStreamError(f"Verschachtelungstiefe > {MAX_DEPTH}")
+        try:
+            desc = self._class_desc_inner()
+        finally:
+            self._depth -= 1
+        _check_superclass_chain(desc)
+        return desc
+
+    def _class_desc_inner(self) -> ClassDesc | None:
         tc = self._unpack(">B", 1)
         if tc == TC_NULL:
             return None
@@ -314,6 +336,20 @@ class _Reader:
         self._annotation()
         desc.superclass = self._class_desc()
         return desc
+
+
+def _check_superclass_chain(desc: ClassDesc | None) -> None:
+    """Superklassen-Kette muss endlich und zyklenfrei sein (ein Handle wird
+    vor classDescInfo vergeben, eine Klasse kann also auf sich selbst zeigen)."""
+    seen: set[int] = set()
+    current = desc
+    while current is not None:
+        if id(current) in seen:
+            raise JavaStreamError(f"Zyklische Superklassen-Kette bei {current.name}")
+        if len(seen) >= MAX_DEPTH:
+            raise JavaStreamError(f"Superklassen-Kette laenger als {MAX_DEPTH}")
+        seen.add(id(current))
+        current = current.superclass
 
 
 def read_stream(data: bytes) -> list[Any]:

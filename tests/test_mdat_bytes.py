@@ -27,6 +27,7 @@ class W:
         self.b = bytearray(javaser.STREAM_MAGIC)
         self.handles = 0
         self.descs = {}
+        self.obj_handles = {}
 
     def _h(self):
         self.handles += 1
@@ -78,7 +79,7 @@ class W:
         """fields: [(code, name, type)], values: dict name -> Wert oder Callable(self)."""
         self.b += bytes([javaser.TC_OBJECT])
         self.classdesc(name, fields, flags)
-        self._h()
+        self.obj_handles[name] = self._h()
         for code, fname, _ in fields:
             v = values.get(fname)
             if code in javaser._PRIMITIVES:
@@ -109,15 +110,19 @@ def _meas(
     with_ir=True,
     spl=(80.0, 81.0, 82.0),
     timing_ref=False,
+    peak=2,
+    interval=1 / 48000,
+    start_freq=20.0,
+    ir_override=None,
 ):
-    ir = None
-    if with_ir:
+    ir = ir_override
+    if with_ir and ir_override is None:
         def sampled(w):
             w.obj(
                 "roomeqwizard.SampledData",
                 [("D", "T", None), ("D", "startTime", None), ("I", "absMaxIndex", None),
                  ("[", "data", "[F")],
-                {"T": 1 / 48000, "startTime": -0.001, "absMaxIndex": 2,
+                {"T": interval, "startTime": -0.001, "absMaxIndex": peak,
                  "data": lambda w: w.float_array([0.0, 0.1, 1.0, -0.3, 0.05])},
             )
 
@@ -139,7 +144,7 @@ def _meas(
          ("L", "rewSubVersion", "Ljava/lang/Integer;"), ("L", "rewVersion", "Ljava/lang/Integer;"),
          ("L", "shortDesc", "Ljava/lang/String;"), ("[", "splValues", "[F")],
         {"endFreq": 22000.0, "freqStep": 0.5, "isFromRTA": not with_ir, "isLogSpaced": log, "ppo": 96,
-         "startFreq": 20.0, "irData": ir, "measNotes": "Sofa", "shortDesc": title,
+         "startFreq": start_freq, "irData": ir, "measNotes": "Sofa", "shortDesc": title,
          "rewSubVersion": lambda w: w.wrapper("java.lang.Integer", "I", 40),
          "rewVersion": lambda w: w.wrapper("java.lang.Integer", "I", 5),
          "splValues": lambda w: w.float_array(list(spl))},
@@ -286,3 +291,86 @@ def test_real_rew_files_parse_without_errors():
             assert rec.impulse_response is not None or rec.frequency_response is not None
             assert np.all(np.isfinite(rec.impulse_response.samples)) if rec.impulse_response else True
     assert total > 0
+
+
+class TestReviewFindingsPr39:
+    """Regressionstests zum Review von PR #39 (Befunde 1-7)."""
+
+    def test_self_referencing_superclass_is_rejected(self):
+        # Befund 1: Handle wird vor classDescInfo vergeben -> A extends A.
+        data = bytearray(javaser.STREAM_MAGIC)
+        data += bytes([javaser.TC_OBJECT, javaser.TC_CLASSDESC]) + struct.pack(">H", 1) + b"A" + bytes(8)
+        data += bytes([javaser.SC_SERIALIZABLE]) + struct.pack(">H", 0) + bytes([javaser.TC_ENDBLOCKDATA])
+        data += bytes([javaser.TC_REFERENCE]) + struct.pack(">i", javaser.BASE_WIRE_HANDLE)
+        with pytest.raises(JavaStreamError, match="Zyklische"):
+            read_stream(bytes(data))
+
+    def test_deep_superclass_chain_raises_stream_error_not_recursion_error(self):
+        # Befund 2
+        data = bytearray(javaser.STREAM_MAGIC) + bytes([javaser.TC_OBJECT])
+        for i in range(3000):
+            name = f"C{i}".encode()
+            data += bytes([javaser.TC_CLASSDESC]) + struct.pack(">H", len(name)) + name + bytes(8)
+            data += bytes([javaser.SC_SERIALIZABLE]) + struct.pack(">H", 0) + bytes([javaser.TC_ENDBLOCKDATA])
+        data += bytes([javaser.TC_NULL])
+        with pytest.raises(JavaStreamError, match="Verschachtelungstiefe"):
+            read_stream(bytes(data))
+
+    def test_shared_ir_reference_is_not_copied_per_record(self):
+        # Befund 3: zweite Messung zeigt per TC_REFERENCE auf dieselben IR-Daten.
+        w = W()
+        w.string(HEADER)
+        _meas(w, title="a")
+        _meas(w, title="b", ir_override=lambda w: w.ref(w.obj_handles["roomeqwizard.IRData"]))
+        result = MdatParser().parse_bytes_all(bytes(w.b))
+        assert len(result.records) == 1
+        assert result.skipped[0][0] == "b" and "mehreren Messungen" in result.skipped[0][1]
+
+    def test_file_level_budget_applies_across_records(self):
+        from spatial_analyzer.mdat import AllocationBudgetExceeded
+
+        data = _file({"title": "a"}, {"title": "b"})
+        # 5 Samples * 8 Byte je Record: einer passt, zwei nicht.
+        with pytest.raises(AllocationBudgetExceeded):
+            MdatParser(max_allocation_bytes=60).parse_bytes_all(data)
+
+    @pytest.mark.parametrize("peak", [99, -1, 5])
+    def test_peak_index_out_of_range_is_skipped(self, peak):
+        # Befund 4
+        result = MdatParser().parse_bytes_all(_file({"peak": peak}))
+        assert not result.records and "peak_index" in result.skipped[0][1]
+
+    @pytest.mark.parametrize("interval", [0.0, -1.0, float("nan"), float("inf")])
+    def test_invalid_sample_interval_is_skipped(self, interval):
+        # Befund 5
+        result = MdatParser().parse_bytes_all(_file({"interval": interval}))
+        assert not result.records and "sample_interval_s" in result.skipped[0][1]
+
+    def test_nan_frequency_is_skipped(self):
+        result = MdatParser().parse_bytes_all(_file({"start_freq": float("nan")}))
+        assert not result.records and "endlich" in result.skipped[0][1]
+
+    def test_modified_utf8_nul_and_supplementary_characters(self):
+        # Befund 6: NUL als C0 80, U+1F600 als Surrogatpaar (je 3 Byte, CESU-8).
+        raw = b"a\xc0\x80b" + b"\xed\xa0\xbd\xed\xb8\x80"
+        data = javaser.STREAM_MAGIC + bytes([javaser.TC_STRING]) + struct.pack(">H", len(raw)) + raw
+        assert read_stream(data) == ["a\x00b\U0001F600"]
+
+    def test_externalizable_reads_only_external_contents(self):
+        # Befund 7: Felder einer serialisierbaren Superklasse werden nicht gelesen.
+        w = W()
+        w.b += bytes([javaser.TC_OBJECT, javaser.TC_CLASSDESC])
+        w.utf("x.Ext")
+        w.b += bytes(8) + bytes([javaser.SC_EXTERNALIZABLE | javaser.SC_BLOCK_DATA]) + struct.pack(">H", 0)
+        w.b += bytes([javaser.TC_ENDBLOCKDATA])
+        w.b += bytes([javaser.TC_CLASSDESC])
+        w.utf("x.Base")
+        w.b += bytes(8) + bytes([javaser.SC_SERIALIZABLE]) + struct.pack(">H", 1) + b"I"
+        w.utf("n")
+        w.b += bytes([javaser.TC_ENDBLOCKDATA, javaser.TC_NULL])
+        w.block(b"\x07")
+        w.b += bytes([javaser.TC_ENDBLOCKDATA])
+        w.string("danach")
+        obj, after = read_stream(bytes(w.b))
+        assert obj.fields == {} and obj.annotations["x.Ext"] == [b"\x07"]
+        assert after == "danach"
