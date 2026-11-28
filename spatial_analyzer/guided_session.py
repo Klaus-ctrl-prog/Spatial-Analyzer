@@ -351,6 +351,24 @@ class QcFinding:
         return f"[{label}] {self.check}: {self.message}"
 
 
+def check_ir_windows(windows: dict[str, Any]) -> QcFinding:
+    """REW-Fensterung der Messung (dekodiert von `ReadOnlyRewClient.get_ir_windows`).
+
+    REW berechnet den Frequenzgang aus der gefensterten IR; mit FDW/MTW
+    waere er bereits frequenzabhaengig gefenstert und `import-rew` bricht ab
+    (Allow-List, PR #38). Hier nur Warnung, damit der Fehler sofort beim
+    Messen auffaellt statt erst beim Import. Nur das belegte `false` ist OK.
+    """
+    if windows.get("add_fdw") is False and windows.get("add_mtw") is False:
+        return QcFinding("ok", "ir_windows", "FDW und MTW in REW aus")
+    return QcFinding(
+        "warning",
+        "ir_windows",
+        f"REW-Fensterung zum Messzeitpunkt FDW={windows.get('add_fdw')!r}, MTW={windows.get('add_mtw')!r} - "
+        "in REW FDW/MTW ausschalten; import-rew prueft beim Import erneut und bricht ab, falls noch aktiv",
+    )
+
+
 # Sicherheitsabstand vor t=0 der REW-IR fuer das Pre-Trigger-Rauschsegment
 # (Arbeitswert): Klirrprodukte eines Sweeps erscheinen kurz vor t=0.
 PRETRIGGER_GUARD_S = 0.1
@@ -1262,6 +1280,17 @@ def _detect_and_qc(
         )
     except RewApiError as exc:
         print_fn(f"Hinweis: Impulsantwort nicht abrufbar ({exc}) - IR-QC ausgelassen.")
+
+    try:
+        qc_findings.append(check_ir_windows(client.get_ir_windows(measurement.uuid)))
+    except RewApiError as exc:
+        qc_findings.append(
+            QcFinding(
+                "warning",
+                "ir_windows",
+                f"REW-Fensterung nicht abrufbar ({exc}) - import-rew setzt den Endpunkt voraus",
+            )
+        )
 
     for finding in qc_findings:
         print_fn(str(finding))
