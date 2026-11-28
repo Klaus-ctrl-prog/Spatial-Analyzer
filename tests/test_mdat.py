@@ -178,9 +178,11 @@ class TestMdatParserRoomDimensions:
         assert record.room_dimensions is None
 
 
-class TestMdatParserBytesNotImplemented:
-    def test_parse_bytes_raises_not_implemented(self):
-        with pytest.raises(NotImplementedError):
+class TestMdatParserBytesRejectsGarbage:
+    # Frueher NotImplementedError (Issue #7); seit 29.11.2026 implementiert,
+    # Detailtests in tests/test_mdat_bytes.py.
+    def test_parse_bytes_rejects_non_java_stream(self):
+        with pytest.raises(MdatValidationError):
             MdatParser().parse_bytes(b"\x00\x01\x02")
 
 

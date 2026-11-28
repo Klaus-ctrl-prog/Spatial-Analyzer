@@ -144,8 +144,9 @@ selbst (siehe Leitplanke unten).
    durchgaengig stumme Samples, Peak exakt/knapp unter dem dokumentierten
    Faktor-3-Schwellenwert) ergaenzt; dabei einen kleinen Typ-Inkonsistenz-
    Fund behoben (ein Rueckgabepfad lieferte `np.bool_` statt `bool`).
-3. **Strikte Leitplanke zu `parse_bytes()` (Issue #7, unveraendert):**
-   `parse_bytes()` bleibt weiterhin bewusst NICHT implementiert. Diese
+3. **Leitplanke zu `parse_bytes()` (Issue #7; aufgehoben am 2026-11-29,
+   siehe Abschnitt "Zurueckgestellt" unten):** Damals blieb `parse_bytes()`
+   bewusst NICHT implementiert. Diese
    Haertungsrunde betrifft ausschliesslich den bereits nutzbaren
    `parse_dict()`-Pfad und ist KEINE Byte-Level-Verifikation gegen eine
    echte REW-.mdat-Datei. Issue #7 selbst bleibt offen und blockiert bis
@@ -387,7 +388,12 @@ Wohnzimmer- bzw. Fahrzeugmessdaten nicht sinnvoll abschliessbar sind:
 
 - **Issue #7** - Jede Validierung gegen eine echte, unveraenderte
   REW-`.mdat`-Datei (`mdat.py` Abschnitt G.4 der Spezifikation;
-  `parse_bytes()` bleibt bis dahin bewusst `NotImplementedError`; siehe
+  Stand 2026-11-29: `parse_bytes()`/`parse_bytes_all()` implementiert
+  (`javaser.py`), gegen 38 echte Fahrzeug-`.mdat`-Dateien (REW 5.20/5.30/
+  5.40, 372 Messungen) und die REW-API validiert: UUID, IR und IR-Startzeit
+  exakt, linear gespeicherter Frequenzgang exakt; log gespeicherte
+  Frequenzgaenge sind geglaettet und werden nicht uebernommen. Offen:
+  Wohnzimmer-Messungen 2027, Verdrahtung mit `pipeline.py`; siehe
   auch Prioritaet 4 oben, die sich auf dieses Issue bezieht, es aber
   ausdruecklich nicht schliesst). Dazu gehoert auch die unabhaengige
   Plausibilisierung von `mdat.py`/`models.py` gegen den REW-Text-Export
