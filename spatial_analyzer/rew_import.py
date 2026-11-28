@@ -77,6 +77,8 @@ class _RewClient(Protocol):
 
     def get_impulse_response(self, uuid: str) -> dict[str, Any]: ...
 
+    def get_ir_windows(self, uuid: str) -> dict[str, Any]: ...
+
 
 def _select_entries(manifest: dict[str, Any]) -> dict[str, dict[str, dict[str, Any]]]:
     """Gibt {position_id: {kanal: eintrag}} der verwertbaren Messungen zurueck."""
@@ -188,6 +190,18 @@ def _refine_for_phase(
     )
 
 
+def _require_plain_windows(windows: dict[str, Any], name: str) -> None:
+    """REW berechnet den Frequenzgang aus der gefensterten IR. Mit FDW/MTW
+    waere er bereits frequenzabhaengig gefenstert (doppelt zu `fdw.py`).
+    Allow-List: nur das belegte `false` ist zulaessig, alles andere sperrt."""
+    for key, label in (("add_fdw", "FDW"), ("add_mtw", "MTW")):
+        if windows.get(key) is not False:
+            raise RewImportError(
+                f"{name}: REW-Fensterung {label} ist nicht als inaktiv belegt "
+                f"({key}={windows.get(key)!r}) - in REW deaktivieren"
+            )
+
+
 def _windowed_ir(ir: dict[str, Any], name: str) -> dict[str, Any]:
     samples = np.asarray(ir["samples"], dtype=np.float64)
     dt = float(ir["sample_interval_s"])
@@ -216,6 +230,7 @@ def build_pipeline_input(
         for channel, entry in sorted(selected[source_id].items()):
             name = str(entry.get("measurement_name") or f"{source_id}_{channel}")
             try:
+                _require_plain_windows(client.get_ir_windows(entry["uuid"]), name)
                 data = _resample_channel(client.get_frequency_response(entry["uuid"]), name, with_phase)
                 if is_reference and channel in ("l", "r"):
                     data["impulse_response"] = _windowed_ir(client.get_impulse_response(entry["uuid"]), name)

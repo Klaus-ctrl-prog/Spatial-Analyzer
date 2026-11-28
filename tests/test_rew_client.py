@@ -113,6 +113,23 @@ class TestReadOnlyRewClientWithMockedTransport:
         assert result[0].is_sweep is True
         assert result[1].title == "Sofa R"
 
+    def test_get_ir_windows_uses_uuid_path_and_decodes(self, monkeypatch):
+        client = ReadOnlyRewClient()
+        calls = []
+
+        def fake_request(path, raw=False):
+            calls.append((path, raw))
+            return {"addFDW": False, "addMTW": True}
+
+        monkeypatch.setattr(client, "_request", fake_request)
+        out = client.get_ir_windows("u1")
+        assert calls == [("/measurements/u1/ir-windows", False)]
+        assert out["add_fdw"] is False and out["add_mtw"] is True
+
+    def test_get_ir_windows_requires_uuid(self):
+        with pytest.raises(ValueError):
+            ReadOnlyRewClient().get_ir_windows("")
+
     def test_list_measurements_supports_wrapped_dict_and_empty(self, monkeypatch):
         client = ReadOnlyRewClient()
         payloads = iter([{"measurements": {"1": {"uuid": "u9"}}}, {}, []])
@@ -257,3 +274,33 @@ class TestReadOnlyRewClientWithMockedTransport:
         monkeypatch.setattr(client, "_session", _Session())
         with pytest.raises(RewApiError):
             client.get_measurement_meta("some-uuid")
+
+
+class TestDecodeIrWindows:
+    REAL_540 = {  # REW 5.40 Beta 135, API 0.9.8, 29.11.2026
+        "leftWindowType": "Tukey 0.25", "rightWindowType": "Rectangular",
+        "leftWindowWidthms": 500.0, "rightWindowWidthms": 500.0,
+        "refTimems": 0.0, "addFDW": False, "addMTW": False,
+    }
+
+    def test_real_format(self):
+        from spatial_analyzer.rew_client import decode_ir_windows
+        out = decode_ir_windows(self.REAL_540)
+        assert out["add_fdw"] is False and out["add_mtw"] is False
+        assert out["raw"] == self.REAL_540
+
+    @pytest.mark.parametrize("value", ["false", 0, None])
+    def test_non_bool_flags_become_unknown(self, value):
+        from spatial_analyzer.rew_client import decode_ir_windows
+        out = decode_ir_windows({**self.REAL_540, "addFDW": value})
+        assert out["add_fdw"] is None
+
+    def test_missing_flags_become_unknown(self):
+        from spatial_analyzer.rew_client import decode_ir_windows
+        out = decode_ir_windows({})
+        assert out["add_fdw"] is None and out["add_mtw"] is None
+
+    def test_non_object_rejected(self):
+        from spatial_analyzer.rew_client import RewApiError, decode_ir_windows
+        with pytest.raises(RewApiError):
+            decode_ir_windows([])
