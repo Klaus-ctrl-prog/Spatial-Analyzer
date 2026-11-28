@@ -55,6 +55,10 @@ SC_EXTERNALIZABLE = 0x04
 SC_BLOCK_DATA = 0x08
 
 MAX_DEPTH = 64
+# Obergrenze fuer Handles (Objekte, Arrays, Strings, Klassen). Echte REW-
+# Dateien brauchen <= 134 (gemessen 29.11.2026); begrenzt den Speicher bei
+# vielen kleinen Objekten, bevor ein nachgelagertes Budget greifen kann.
+MAX_HANDLES = 100_000
 
 # Typcode -> (struct-Format, Groesse, numpy-dtype)
 _PRIMITIVES: dict[str, tuple[str, int, str]] = {
@@ -147,6 +151,8 @@ class _Reader:
         return _decode_modified_utf8(self._bytes(self._unpack(">H", 2)))
 
     def _new_handle(self, obj: Any) -> int:
+        if len(self._handles) >= MAX_HANDLES:
+            raise JavaStreamError(f"Mehr als {MAX_HANDLES} Objekte im Stream")
         self._handles.append(obj)
         return len(self._handles) - 1
 
@@ -215,6 +221,8 @@ class _Reader:
             desc = self._class_desc()
             handle = self._new_handle(None)
             name = self._object()
+            if not isinstance(name, str):
+                raise JavaStreamError("Enum-Konstante ohne String-Namen")
             value = f"{desc.name if desc else '?'}.{name}"
             self._handles[handle] = value
             return value

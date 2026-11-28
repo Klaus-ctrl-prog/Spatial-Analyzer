@@ -236,6 +236,12 @@ def _bool_or_none(value: Any) -> bool | None:
     return value if isinstance(value, bool) else None
 
 
+def _str_or_none(value: Any) -> str | None:
+    """Nur echte Strings uebernehmen: verschachtelte Objekt-Arrays mit
+    gegenseitigen Referenzen wuerden bei str() exponentiell wachsen."""
+    return value if isinstance(value, str) else None
+
+
 def _java_uuid(value: Any) -> str | None:
     if not isinstance(value, JavaObject):
         return None
@@ -259,7 +265,7 @@ def _meas_data_to_dict(meas: JavaObject, header: str) -> dict[str, Any]:
             "valid_end_hz": end,
             "ppo": unwrap(f.get("ppo")) if is_log else None,
         },
-        "notes": unwrap(f.get("measNotes")) or "",
+        "notes": _str_or_none(f.get("measNotes")) or "",
     }
     major, minor = unwrap(f.get("rewVersion")), unwrap(f.get("rewSubVersion"))
     if isinstance(major, int) and isinstance(minor, int):
@@ -271,6 +277,7 @@ def _meas_data_to_dict(meas: JavaObject, header: str) -> dict[str, Any]:
         is_log is False
         and isinstance(spl, np.ndarray)
         and isinstance(step, float)
+        and np.isfinite(step)
         and step > 0
         and isinstance(start, float)
     ):
@@ -296,7 +303,7 @@ def _meas_data_to_dict(meas: JavaObject, header: str) -> dict[str, Any]:
             }
     data["rew_measurement"] = {
         "file_header": header,
-        "title": unwrap(f.get("shortDesc")),
+        "title": _str_or_none(f.get("shortDesc")),
         "uuid": _java_uuid(f.get("uuid")),
         "is_from_rta": _bool_or_none(f.get("isFromRTA")),
         "used_timing_reference": timing_ref,
@@ -391,7 +398,8 @@ class MdatParser:
             raise MdatValidationError(f"Kein gueltiger .mdat-Datenstrom: {exc}") from exc
         header = items[0] if items else None
         if not isinstance(header, str) or not header.startswith(MDAT_HEADER_PREFIX):
-            raise MdatValidationError(f"Unbekannte .mdat-Kopfzeile: {header!r}")
+            shown = header[:80] if isinstance(header, str) else type(header).__name__
+            raise MdatValidationError(f"Unbekannte .mdat-Kopfzeile: {shown!r}")
         records: list[MdatRecord] = []
         skipped: list[tuple[str, str]] = []
         # Gemeinsames Budget fuer die ganze Datei: per TC_REFERENCE koennen
@@ -400,7 +408,7 @@ class MdatParser:
         file_budget = AllocationBudget(max_bytes=self._max_allocation_bytes)
         seen_arrays: set[int] = set()
         for meas in iter_objects(items, "roomeqwizard.MeasData"):
-            title = str(unwrap(meas.fields.get("shortDesc")) or "?")
+            title = _str_or_none(meas.fields.get("shortDesc")) or "?"
             try:
                 data = _meas_data_to_dict(meas, header)
                 arrays = [
@@ -453,9 +461,11 @@ class MdatParser:
             return None
         try:
             return float(value)
-        except (TypeError, ValueError) as exc:
+        except (TypeError, ValueError, OverflowError) as exc:
+            # Nur den Typ nennen: repr() verschachtelter Strukturen kann
+            # beliebig gross werden (Review PR #39).
             raise MdatValidationError(
-                f"{field_label} ist nicht in eine Zahl konvertierbar: {value!r}"
+                f"{field_label} ist nicht in eine Zahl konvertierbar (Typ {type(value).__name__})"
             ) from exc
 
     @staticmethod
@@ -464,9 +474,9 @@ class MdatParser:
             return None
         try:
             return int(value)
-        except (TypeError, ValueError) as exc:
+        except (TypeError, ValueError, OverflowError) as exc:
             raise MdatValidationError(
-                f"{field_label} ist nicht in eine Ganzzahl konvertierbar: {value!r}"
+                f"{field_label} ist nicht in eine Ganzzahl konvertierbar (Typ {type(value).__name__})"
             ) from exc
 
     @staticmethod
@@ -528,7 +538,7 @@ class MdatParser:
                 n_elements = len(arr_np) if arr_np.ndim > 0 else 1
             except (TypeError, ValueError) as exc:
                 raise MdatValidationError(
-                    f"frequency_response.{label} ist kein numerisches Array: {arr!r}"
+                    f"frequency_response.{label} ist kein numerisches Array (Typ {type(arr).__name__})"
                 ) from exc
             if arr_np.shape != freq.shape:
                 raise MdatValidationError(

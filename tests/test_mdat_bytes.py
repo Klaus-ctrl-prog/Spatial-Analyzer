@@ -114,6 +114,8 @@ def _meas(
     interval=1 / 48000,
     start_freq=20.0,
     ir_override=None,
+    step=0.5,
+    title_writer=None,
 ):
     ir = ir_override
     if with_ir and ir_override is None:
@@ -143,8 +145,8 @@ def _meas(
          ("L", "irData", "Lroomeqwizard/IRData;"), ("L", "measNotes", "Ljava/lang/String;"),
          ("L", "rewSubVersion", "Ljava/lang/Integer;"), ("L", "rewVersion", "Ljava/lang/Integer;"),
          ("L", "shortDesc", "Ljava/lang/String;"), ("[", "splValues", "[F")],
-        {"endFreq": 22000.0, "freqStep": 0.5, "isFromRTA": not with_ir, "isLogSpaced": log, "ppo": 96,
-         "startFreq": start_freq, "irData": ir, "measNotes": "Sofa", "shortDesc": title,
+        {"endFreq": 22000.0, "freqStep": step, "isFromRTA": not with_ir, "isLogSpaced": log, "ppo": 96,
+         "startFreq": start_freq, "irData": ir, "measNotes": "Sofa", "shortDesc": title_writer or title,
          "rewSubVersion": lambda w: w.wrapper("java.lang.Integer", "I", 40),
          "rewVersion": lambda w: w.wrapper("java.lang.Integer", "I", 5),
          "splValues": lambda w: w.float_array(list(spl))},
@@ -374,3 +376,69 @@ class TestReviewFindingsPr39:
         obj, after = read_stream(bytes(w.b))
         assert obj.fields == {} and obj.annotations["x.Ext"] == [b"\x07"]
         assert after == "danach"
+
+
+class TestReReviewFindingsPr39:
+    """Regressionstests zum Nach-Review von PR #39 (Befunde A-C, freqStep)."""
+
+    @pytest.mark.parametrize("value", [float("inf"), float("-inf"), float("nan")])
+    def test_non_finite_peak_index_is_validation_error(self, value):
+        # Befund A: int(inf) -> OverflowError darf nicht durchschlagen.
+        with pytest.raises(MdatValidationError):
+            MdatParser._to_int_or_none(value, "impulse_response.peak_index")
+
+    def test_self_referencing_title_arrays_do_not_explode(self):
+        # Befund B: L_k = [L_{k-1}, ref L_{k-1}] -> str() waere 2^k.
+        import time
+
+        def nested(w, depth):
+            w.b += bytes([javaser.TC_ARRAY])
+            w.classdesc("[Ljava.lang.Object;", [])
+            handle = w._h()
+            w.b += struct.pack(">i", 2)
+            if depth == 0:
+                w.null()
+                w.null()
+            else:
+                inner = nested(w, depth - 1)
+                w.ref(inner)
+            return handle
+
+        w = W()
+        w.string(HEADER)
+        _meas(w, title_writer=lambda w: nested(w, 40))
+        start = time.perf_counter()
+        result = MdatParser().parse_bytes_all(bytes(w.b))
+        assert time.perf_counter() - start < 2.0
+        meta = result.records[0].unknown_fields["rew_measurement"]
+        assert meta["title"] is None
+
+    def test_enum_with_non_string_name_rejected(self):
+        w = W()
+        w.b += bytes([javaser.TC_ENUM])
+        w.classdesc("x.E", [])
+        w._h()
+        w.null()
+        with pytest.raises(JavaStreamError, match="Enum"):
+            read_stream(bytes(w.b))
+
+    def test_handle_limit(self, monkeypatch):
+        # Befund C: Speicher durch viele kleine Objekte begrenzen.
+        monkeypatch.setattr(javaser, "MAX_HANDLES", 10)
+        w = W()
+        for i in range(11):
+            w.string(f"s{i}")
+        with pytest.raises(JavaStreamError, match="Mehr als 10"):
+            read_stream(bytes(w.b))
+
+    def test_wrong_header_type_message_stays_small(self):
+        w = W()
+        w.float_array([1.0] * 1000)
+        with pytest.raises(MdatValidationError) as exc:
+            MdatParser().parse_bytes_all(bytes(w.b))
+        assert len(str(exc.value)) < 200
+
+    @pytest.mark.parametrize("step", [float("inf"), float("nan")])
+    def test_non_finite_frequency_step_gives_no_frequency_response(self, step):
+        rec = MdatParser().parse_bytes(_file({"log": False, "step": step}))
+        assert rec.frequency_response is None and rec.impulse_response is not None
