@@ -56,9 +56,11 @@ class _FakeClient:
     genutzten Methoden anbietet - absichtlich kein echter Netzwerk-Client."""
 
     def __init__(
-        self, measurements, freq_responses=None, impulse_responses=None, raise_on_list=None, ir_timing=None
+        self, measurements, freq_responses=None, impulse_responses=None, raise_on_list=None, ir_timing=None,
+        ir_windows=None,
     ):
         self._measurements = measurements
+        self._ir_windows = ir_windows or {}
         self._ir_timing = ir_timing or {}
         self._freq_responses = freq_responses or {}
         self._impulse_responses = impulse_responses or {}
@@ -74,6 +76,12 @@ class _FakeClient:
 
     def get_impulse_response_raw(self, uuid):
         return self._impulse_responses[uuid]
+
+    def get_ir_windows(self, uuid):
+        window = self._ir_windows.get(uuid, {"add_fdw": False, "add_mtw": False})
+        if isinstance(window, Exception):
+            raise window
+        return {**window, "raw": {}}
 
     def get_impulse_response(self, uuid):
         # Standard: t=0 weit hinter den kurzen Test-IRs (10-%-Regel greift).
@@ -1997,3 +2005,46 @@ class TestPaketBCorrections:
         assert main(["--dry-run", "--manifest", str(target), "--notes-dir", str(tmp_path / "n")]) == 2
         assert not target.exists()
         assert "keine Messung gestartet" in capsys.readouterr().err
+
+
+class TestIrWindowsQc:
+    """Sofort-QC der REW-Fensterung (FDW/MTW), Allow-List wie import-rew."""
+
+    def test_check_ok_only_for_proven_false(self):
+        from spatial_analyzer.guided_session import check_ir_windows
+
+        assert check_ir_windows({"add_fdw": False, "add_mtw": False}).severity == "ok"
+        for flags in ({"add_fdw": True, "add_mtw": False}, {"add_fdw": False, "add_mtw": True},
+                      {"add_fdw": None, "add_mtw": False}, {}):
+            finding = check_ir_windows(flags)
+            assert finding.severity == "warning" and finding.check == "ir_windows"
+            assert "import-rew" in finding.message
+
+    def _qc(self, ir_windows):
+        from spatial_analyzer.guided_session import _detect_and_qc
+
+        client = _FakeClient(
+            measurements=[_meta("u1")],
+            freq_responses={"u1": {"freq_hz": [20.0, 40.0], "spl_db": [70.0, 70.0]}},
+            impulse_responses={"u1": np.zeros(2000)},
+            ir_windows={"u1": ir_windows},
+        )
+        messages = []
+        _, findings, _, _ = _detect_and_qc(
+            client=client, known_uuids=set(), qc_thresholds=QcThresholds(), dry_run=False,
+            print_fn=messages.append,
+        )
+        return [f for f in findings if f.check == "ir_windows"], messages
+
+    def test_session_warns_immediately_when_fdw_active(self):
+        findings, messages = self._qc({"add_fdw": True, "add_mtw": False})
+        assert len(findings) == 1 and findings[0].severity == "warning"
+        assert any("ir_windows" in m and "WARNUNG" in m for m in messages)
+
+    def test_session_ok_when_windows_plain(self):
+        findings, _ = self._qc({"add_fdw": False, "add_mtw": False})
+        assert [f.severity for f in findings] == ["ok"]
+
+    def test_endpoint_missing_is_warning_not_crash(self):
+        findings, _ = self._qc(RewApiError("HTTP 404"))
+        assert findings[0].severity == "warning" and "nicht abrufbar" in findings[0].message
