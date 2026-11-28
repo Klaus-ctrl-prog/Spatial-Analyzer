@@ -113,6 +113,23 @@ class TestReadOnlyRewClientWithMockedTransport:
         assert result[0].is_sweep is True
         assert result[1].title == "Sofa R"
 
+    def test_get_ir_windows_uses_uuid_path_and_decodes(self, monkeypatch):
+        client = ReadOnlyRewClient()
+        calls = []
+
+        def fake_request(path, raw=False):
+            calls.append((path, raw))
+            return {"addFDW": False, "addMTW": True}
+
+        monkeypatch.setattr(client, "_request", fake_request)
+        out = client.get_ir_windows("u1")
+        assert calls == [("/measurements/u1/ir-windows", False)]
+        assert out["add_fdw"] is False and out["add_mtw"] is True
+
+    def test_get_ir_windows_requires_uuid(self):
+        with pytest.raises(ValueError):
+            ReadOnlyRewClient().get_ir_windows("")
+
     def test_list_measurements_supports_wrapped_dict_and_empty(self, monkeypatch):
         client = ReadOnlyRewClient()
         payloads = iter([{"measurements": {"1": {"uuid": "u9"}}}, {}, []])
