@@ -15,10 +15,19 @@ gesperrt, bis ein Beleg vorliegt und bewusst eingetragen wird.
 from __future__ import annotations
 
 import re
+import uuid as _uuid
 from pathlib import Path
 from typing import Any
 
 _TIMING_KEY = re.compile(r"timing|irstart|irshift", re.IGNORECASE)
+
+
+def _norm_uuid(value: Any) -> str:
+    """UUID einheitlich klein und ohne Klammern; Ungueltiges bleibt als Text."""
+    try:
+        return str(_uuid.UUID(str(value)))
+    except (ValueError, TypeError, AttributeError):
+        return str(value).strip().lower()
 
 
 def collect_api(client: Any) -> list[dict[str, Any]]:
@@ -30,14 +39,17 @@ def collect_api(client: Any) -> list[dict[str, Any]]:
         row: dict[str, Any] = {"uuid": meta.uuid, "title": meta.title}
         try:
             detail = client.get_measurement_meta(meta.uuid)
-            fields = {k: v for k, v in (detail or {}).items() if _TIMING_KEY.search(k)}
+            if not isinstance(detail, dict):
+                raise TypeError(f"Metadaten sind kein Objekt ({type(detail).__name__})")
+            fields = {k: v for k, v in detail.items() if isinstance(k, str) and _TIMING_KEY.search(k)}
             text = fields.get("timingReference")
             if text is None:
-                text = client.get_impulse_response(meta.uuid).get("timing_reference")
+                ir = client.get_impulse_response(meta.uuid)
+                text = ir.get("timing_reference") if isinstance(ir, dict) else None
             row["timing_reference"] = text
             row["api_timing_fields"] = fields
-        except RewApiError as exc:
-            row["error"] = str(exc)
+        except (RewApiError, ValueError, TypeError, KeyError) as exc:
+            row["error"] = f"{type(exc).__name__}: {exc}"
         rows.append(row)
     return rows
 
@@ -55,15 +67,24 @@ def collect_mdat(paths: list[str | Path]) -> tuple[dict[str, dict[str, Any]], li
         except (OSError, MdatValidationError, MemoryError) as exc:
             errors.append(f"{path}: {exc}")
             continue
+        for title, reason in result.skipped:
+            errors.append(f"{path}: Messung {title!r} uebersprungen ({reason})")
         for rec in result.records:
             meta = rec.unknown_fields.get("rew_measurement", {})
-            uuid = meta.get("uuid")
-            if uuid:
-                by_uuid[uuid] = {
-                    "file": str(path),
-                    "title": meta.get("title"),
-                    "used_timing_reference": meta.get("used_timing_reference"),
-                }
+            if not meta.get("uuid"):
+                errors.append(f"{path}: Messung {meta.get('title')!r} ohne UUID")
+                continue
+            uuid = _norm_uuid(meta["uuid"])
+            entry = {
+                "file": str(path),
+                "title": meta.get("title"),
+                "used_timing_reference": meta.get("used_timing_reference"),
+            }
+            prev = by_uuid.get(uuid)
+            if prev is not None and prev["used_timing_reference"] != entry["used_timing_reference"]:
+                errors.append(f"{uuid}: widerspruechliches usedTimingRef in {prev['file']} und {path}")
+                entry["used_timing_reference"] = None  # nicht als Beleg werten
+            by_uuid[uuid] = entry
     return by_uuid, errors
 
 
@@ -73,7 +94,7 @@ def build_report(api_rows: list[dict[str, Any]], mdat: dict[str, dict[str, Any]]
     mapping: dict[str, set[bool]] = {}
     for api in api_rows:
         row = dict(api)
-        hit = mdat.get(api["uuid"])
+        hit = mdat.get(_norm_uuid(api["uuid"]))
         flag = hit["used_timing_reference"] if hit else None
         row["mdat_used_timing_reference"] = flag
         row["mdat_file"] = hit["file"] if hit else None
@@ -82,15 +103,22 @@ def build_report(api_rows: list[dict[str, Any]], mdat: dict[str, dict[str, Any]]
         if isinstance(text, str) and isinstance(flag, bool):
             mapping.setdefault(text, set()).add(flag)
 
-    api_uuids = {r["uuid"] for r in api_rows}
+    api_uuids = {_norm_uuid(r["uuid"]) for r in api_rows}
     conflicts = sorted(t for t, flags in mapping.items() if len(flags) > 1)
     active = sorted(t for t, flags in mapping.items() if flags == {True})
+    inactive = sorted(t for t, flags in mapping.items() if flags == {False})
     if conflicts:
         verdict = "WIDERSPRUCH"
         reason = f"derselbe Text mit true und false: {conflicts}"
-    elif active:
+    elif active and inactive:
+        # BELEGT nur mit Gegenprobe: ein anderer Text muss bei false stehen,
+        # sonst koennte ein unveraenderlicher Text (z. B. "Keine ...") als
+        # Beleg durchgehen.
         verdict = "BELEGT"
-        reason = f"Text bei usedTimingRef=true: {active}"
+        reason = f"Text bei usedTimingRef=true: {active}; Gegenprobe false: {inactive}"
+    elif active:
+        verdict = "UNVOLLSTAENDIG"
+        reason = f"Text bei true {active}, aber keine Gegenprobe (Messung ohne Timing-Referenz) zugeordnet"
     else:
         verdict = "NICHT_BELEGT"
         reason = "keine zugeordnete Messung mit usedTimingRef=true"

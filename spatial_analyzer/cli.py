@@ -69,7 +69,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     probe = subparsers.add_parser(
         "timing-probe",
-        help="Beleg Timing-Referenz: REW-Text 'timingReference' je Messung neben .mdat 'usedTimingRef' (nur lesen).",
+        help="Beleg Timing-Referenz: REW-Text 'timingReference' je Messung neben .mdat 'usedTimingRef' (nur lesen). Exitcode 2 bei WIDERSPRUCH.",
     )
     probe.add_argument("--mdat", nargs="*", default=[], help=".mdat-Dateien derselben Messungen (aus REW gespeichert)")
     probe.add_argument("--out", default=None, help="Beleg als JSON speichern")
@@ -98,7 +98,11 @@ def _run_timing_probe(mdat_paths: list[str], out: str | None, base_url: str | No
         print(f"Hinweis .mdat: {err}")
     print(f"Ergebnis: {report['verdict']} - {report['reason']}")
     if out:
-        Path(out).write_text(json.dumps(report, indent=2, ensure_ascii=False, default=str), encoding="utf-8")
+        try:
+            Path(out).write_text(json.dumps(report, indent=2, ensure_ascii=False, default=str), encoding="utf-8")
+        except OSError as exc:
+            print(f"Beleg konnte nicht gespeichert werden: {exc}")
+            return 1
         print(f"Beleg gespeichert: {out}")
     return 2 if report["verdict"] == "WIDERSPRUCH" else 0
 
