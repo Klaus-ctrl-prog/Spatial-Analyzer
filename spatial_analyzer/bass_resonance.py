@@ -295,12 +295,14 @@ def narrowband_decay_time(
     if slope >= 0:
         return float("nan")  # kein Abklingen erkennbar
     decay_time_s = float(-60.0 / slope)
-    # Konsistenzpruefung: Eine Abklingzeit laenger als der beobachtete
-    # Abklingabschnitt (Peak bis globales Minimum) ist durch die Daten nicht
-    # belegt, sondern Folge eines flachen Fits ueber Rauschen/Nachschwingen.
-    # Belegt an realen REW-IRs (29.11.2026, Gegenprobe phonometry ISO 3382):
-    # 52-228 s bei 24 s IR-Laenge. Dann NaN statt eines Scheinwerts.
-    if decay_time_s > decay_db.size * sample_interval_s:
+    # Konsistenzpruefung: Die gefittete Gerade muss die untere Fit-Grenze
+    # innerhalb des beobachteten Abklingabschnitts (Peak bis globales Minimum)
+    # erreichen. Sonst ist die Abklingzeit nicht durch die Daten belegt,
+    # sondern Folge eines flachen Fits ueber Rauschen/Nachschwingen (reale
+    # REW-IRs, 29.11.2026: 52-228 s). Nicht `T60 > Abschnitt` pruefen: der
+    # Abschnitt endet am Rauschboden und ist bei einer sauberen Abklingkurve
+    # nur T60 * Rauschabstand/60 lang -> gueltige Werte wuerden verworfen.
+    if decay_time_s * abs(lower_db) / 60.0 > decay_db.size * sample_interval_s:
         return float("nan")
     return decay_time_s
 
