@@ -402,6 +402,15 @@ def _lr_sum_consistency(positions: list[dict[str, Any]]) -> dict[str, Any] | Non
     }
 
 
+def _finite_mean_or_none(values: Any) -> float | None:
+    """Mittelwert der endlichen Werte; `None`, wenn es keine gibt (z. B. nur
+    eine Messposition: Streuung undefiniert). Verhindert `NaN` in report.json,
+    das kein gueltiges JSON ist."""
+    arr = np.asarray(values, dtype=float)
+    finite = arr[np.isfinite(arr)]
+    return float(finite.mean()) if finite.size else None
+
+
 def run_pipeline(input_path: str | Path, output_dir: str | Path) -> Report:
     data = json.loads(Path(input_path).read_text(encoding="utf-8"))
     positions = data["positions"]
@@ -599,8 +608,8 @@ def run_pipeline(input_path: str | Path, output_dir: str | Path) -> Report:
             ),
             "n_positions_l": len(l_data.position_ids),
             "n_positions_r": len(r_data.position_ids),
-            "l_spread_db_mean": float(np.nanmean(spread_l.std_db)),
-            "r_spread_db_mean": float(np.nanmean(spread_r.std_db)),
+            "l_spread_db_mean": _finite_mean_or_none(spread_l.std_db),
+            "r_spread_db_mean": _finite_mean_or_none(spread_r.std_db),
         },
         mode_confirmations=confirmations_l,
         mode_confirmations_l=confirmations_l,

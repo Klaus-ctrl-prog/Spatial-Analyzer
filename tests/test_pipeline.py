@@ -514,3 +514,25 @@ def test_pipeline_uses_each_channels_own_reference_impulse_response(tmp_path, mo
     assert len(seen) == 2
     assert seen[0]["samples"] == [0.0, 1.0, 0.0]
     assert seen[1]["samples"] == [0.0, 2.0, 0.0]
+
+
+class TestSinglePosition:
+    """Bei nur einer Position ist die Streuung undefiniert: report.json muss
+    trotzdem gueltiges JSON sein (null statt NaN). Gefunden im Testlauf mit
+    echten REW-5.40-Daten am 29.11.2026."""
+
+    def test_report_json_has_no_nan(self, tmp_path, recwarn):
+        input_path = tmp_path / "input.json"
+        _write_input(input_path, [_synthetic_position("sofa_mitte", with_ir=True)])
+        report = run_pipeline(input_path, tmp_path / "out")
+
+        def reject(token):
+            raise ValueError(f"ungueltiges JSON-Token {token}")
+
+        data = json.loads((tmp_path / "out" / "report.json").read_text(encoding="utf-8"), parse_constant=reject)
+        summary = report.measurement_summary
+        assert summary["n_positions_l"] == 1
+        assert summary["l_spread_db_mean"] is None and summary["r_spread_db_mean"] is None
+        assert data is not None
+        assert not [w for w in recwarn if "Mean of empty slice" in str(w.message)]
+
