@@ -101,6 +101,29 @@ class TestNarrowbandDecayTime:
         ir = 10 ** (envelope_db / 20.0) * np.sin(2 * np.pi * f0 * t)
         assert np.isnan(narrowband_decay_time(ir, dt, center_freq_hz=f0, bandwidth_oct=1.0))
 
+    def test_truncated_clean_decay_is_not_rejected(self):
+        # Regression zu PR #43: IR kuerzer als T60 (z. B. REW-IR-Fenster
+        # kuerzer als die Bass-Abklingzeit). Der Abschnitt bis zum Minimum ist
+        # dann kuerzer als T60; ein sauber gemessener Abfall (-5..-25 dB liegt
+        # vollstaendig in den Daten) darf trotzdem nicht als NaN verworfen werden.
+        fs = 4000.0
+        dt = 1.0 / fs
+        t = np.arange(int(0.6 * fs)) * dt
+        f0, t60 = 60.0, 0.8
+        ir = 10 ** (-60.0 * t / t60 / 20.0) * np.sin(2 * np.pi * f0 * t)
+        decay = narrowband_decay_time(ir, dt, center_freq_hz=f0, bandwidth_oct=1.0)
+        assert decay == pytest.approx(t60, rel=0.3)
+
+    def test_very_short_ir_edge_artifact_is_nan(self):
+        # Review PR #45, Befund 1: IR (0,16 s) kuerzer als die Zeit bis -25 dB
+        # (T60 0,8 s -> 0,33 s). Der Randeffekt von sosfiltfilt erzeugte einen
+        # kuenstlichen Abfall und damit 0,14 s statt "nicht beobachtbar".
+        fs = 4000.0
+        dt = 1.0 / fs
+        t = np.arange(int(0.16 * fs)) * dt
+        ir = 10 ** (-60.0 * t / 0.8 / 20.0) * np.sin(2 * np.pi * 60.0 * t)
+        assert np.isnan(narrowband_decay_time(ir, dt, center_freq_hz=60.0))
+
     def test_raises_on_invalid_band(self):
         ir = np.zeros(100)
         with pytest.raises(ValueError):

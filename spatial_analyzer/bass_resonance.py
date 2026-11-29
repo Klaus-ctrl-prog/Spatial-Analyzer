@@ -284,6 +284,14 @@ def narrowband_decay_time(
     decay_db = decay_db[: global_min_idx + 1]
 
     upper_db, lower_db = max(fit_range_db), min(fit_range_db)
+    # Randeffekt: `sosfiltfilt` erzeugt in den letzten ~3/Bandbreite Sekunden
+    # einen kuenstlichen Abfall. Erreichen die Daten `lower_db` erst dort, ist
+    # der Abfall nicht beobachtet (z. B. IR kuerzer als die Abklingzeit) ->
+    # NaN statt eines zu kleinen Scheinwerts (Review PR #45, Befund 1).
+    edge_samples = int(np.ceil(3.0 / (high - low) / sample_interval_s))
+    reached_lower = np.flatnonzero(decay_db <= lower_db)
+    if reached_lower.size == 0 or peak_idx + int(reached_lower[0]) >= ir_samples.size - edge_samples:
+        return float("nan")
     valid_mask = (decay_db <= upper_db) & (decay_db >= lower_db)
     if np.sum(valid_mask) < 2:
         return float("nan")
@@ -295,12 +303,14 @@ def narrowband_decay_time(
     if slope >= 0:
         return float("nan")  # kein Abklingen erkennbar
     decay_time_s = float(-60.0 / slope)
-    # Konsistenzpruefung: Eine Abklingzeit laenger als der beobachtete
-    # Abklingabschnitt (Peak bis globales Minimum) ist durch die Daten nicht
-    # belegt, sondern Folge eines flachen Fits ueber Rauschen/Nachschwingen.
-    # Belegt an realen REW-IRs (29.11.2026, Gegenprobe phonometry ISO 3382):
-    # 52-228 s bei 24 s IR-Laenge. Dann NaN statt eines Scheinwerts.
-    if decay_time_s > decay_db.size * sample_interval_s:
+    # Konsistenzpruefung: Die gefittete Gerade muss die untere Fit-Grenze
+    # innerhalb des beobachteten Abklingabschnitts (Peak bis globales Minimum)
+    # erreichen. Sonst ist die Abklingzeit nicht durch die Daten belegt,
+    # sondern Folge eines flachen Fits ueber Rauschen/Nachschwingen (reale
+    # REW-IRs, 29.11.2026: 52-228 s). Nicht `T60 > Abschnitt` pruefen: der
+    # Abschnitt endet am Rauschboden und ist bei einer sauberen Abklingkurve
+    # nur T60 * Rauschabstand/60 lang -> gueltige Werte wuerden verworfen.
+    if decay_time_s * abs(lower_db) / 60.0 > decay_db.size * sample_interval_s:
         return float("nan")
     return decay_time_s
 
