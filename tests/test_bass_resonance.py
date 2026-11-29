@@ -88,6 +88,19 @@ class TestNarrowbandDecayTime:
         decay = narrowband_decay_time(ir, dt, center_freq_hz=f0, bandwidth_oct=1.0)
         assert decay == pytest.approx(true_tau_60db, rel=0.3)
 
+    def test_decay_longer_than_observed_segment_is_nan(self):
+        # Realfall (REW-IRs, 29.11.2026): kurzer Abfall, danach ein langer,
+        # fast flacher Abschnitt im Fit-Bereich (-5..-25 dB). Der Fit wurde
+        # dadurch flach und lieferte 52-228 s bei 24 s IR-Laenge.
+        fs = 4000.0
+        dt = 1.0 / fs
+        t = np.arange(int(2.0 * fs)) * dt
+        f0 = 60.0
+        envelope_db = np.where(t < 0.05, -240.0 * t, -12.0 - 4.0 * (t - 0.05))
+        envelope_db[-200:] = -60.0  # globales Minimum am Ende
+        ir = 10 ** (envelope_db / 20.0) * np.sin(2 * np.pi * f0 * t)
+        assert np.isnan(narrowband_decay_time(ir, dt, center_freq_hz=f0, bandwidth_oct=1.0))
+
     def test_raises_on_invalid_band(self):
         ir = np.zeros(100)
         with pytest.raises(ValueError):
