@@ -294,7 +294,15 @@ def narrowband_decay_time(
     slope, _intercept = np.polyfit(t, y, 1)
     if slope >= 0:
         return float("nan")  # kein Abklingen erkennbar
-    return float(-60.0 / slope)
+    decay_time_s = float(-60.0 / slope)
+    # Konsistenzpruefung: Eine Abklingzeit laenger als der beobachtete
+    # Abklingabschnitt (Peak bis globales Minimum) ist durch die Daten nicht
+    # belegt, sondern Folge eines flachen Fits ueber Rauschen/Nachschwingen.
+    # Belegt an realen REW-IRs (29.11.2026, Gegenprobe phonometry ISO 3382):
+    # 52-228 s bei 24 s IR-Laenge. Dann NaN statt eines Scheinwerts.
+    if decay_time_s > decay_db.size * sample_interval_s:
+        return float("nan")
+    return decay_time_s
 
 
 def perceptual_threshold_s(freq_hz: float) -> float:
