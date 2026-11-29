@@ -119,6 +119,7 @@ def _meas(
     title_writer=None,
     uuid=None,
     uuid2=None,
+    uuid2_writer=None,
 ):
     ir = ir_override
     if with_ir and ir_override is None:
@@ -155,7 +156,7 @@ def _meas(
          "rewVersion": lambda w: w.wrapper("java.lang.Integer", "I", 5),
          "splValues": lambda w: w.float_array(list(spl)),
          "uuid": _java_util_uuid(uuid) if uuid else None,
-         "uuid2": _rew_uuid(uuid2) if uuid2 else None},
+         "uuid2": uuid2_writer or (_rew_uuid(uuid2) if uuid2 else None)},
     )
 
 
@@ -492,6 +493,30 @@ class TestMeasurementUuid:
 
     def test_conflicting_fields_give_no_uuid(self):
         assert self._uuid(uuid=self.U1, uuid2=self.U2) is None
+
+    def test_positive_msb_lsb(self):
+        u = "12345678-1234-4234-1234-123456789abc"  # Vorzeichenbit in msb und lsb nicht gesetzt
+        assert self._uuid(uuid2=u) == u
+
+    def test_invalid_uuid2_falls_back_to_uuid(self):
+        bad = lambda w: w.obj("roomeqwizard.UUID", [("[", "value", "[I")],  # noqa: E731
+                              {"value": lambda w: w.float_array([1, 2], code="I")})
+        # int[2] statt long[2] in uuid2 -> uuid2 ungueltig, uuid gilt
+        w2 = W()
+        w2.string(HEADER)
+        w2.block(struct.pack(">ii", 5, 1))
+        _meas(w2, uuid=self.U1, uuid2_writer=bad)
+        rec = MdatParser().parse_bytes(bytes(w2.b))
+        assert rec.unknown_fields["rew_measurement"]["uuid"] == self.U1
+
+    def test_int_array_uuid2_alone_gives_no_uuid(self):
+        bad = lambda w: w.obj("roomeqwizard.UUID", [("[", "value", "[I")],  # noqa: E731
+                              {"value": lambda w: w.float_array([1, 2], code="I")})
+        w = W()
+        w.string(HEADER)
+        w.block(struct.pack(">ii", 5, 1))
+        _meas(w, uuid2_writer=bad)
+        assert MdatParser().parse_bytes(bytes(w.b)).unknown_fields["rew_measurement"]["uuid"] is None
 
     def test_no_uuid_fields(self):
         assert self._uuid() is None

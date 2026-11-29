@@ -252,7 +252,7 @@ def _java_uuid(value: Any) -> str | None:
     msb, lsb = value.fields.get("mostSigBits"), value.fields.get("leastSigBits")
     if msb is None and lsb is None:
         arr = value.fields.get("value")
-        if isinstance(arr, np.ndarray) and arr.shape == (2,) and arr.dtype.kind == "i":
+        if isinstance(arr, np.ndarray) and arr.shape == (2,) and arr.dtype.kind == "i" and arr.dtype.itemsize == 8:
             msb, lsb = int(arr[0]), int(arr[1])
     if not isinstance(msb, int) or not isinstance(lsb, int):
         return None
