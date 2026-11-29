@@ -114,6 +114,16 @@ class TestNarrowbandDecayTime:
         decay = narrowband_decay_time(ir, dt, center_freq_hz=f0, bandwidth_oct=1.0)
         assert decay == pytest.approx(t60, rel=0.3)
 
+    def test_very_short_ir_edge_artifact_is_nan(self):
+        # Review PR #45, Befund 1: IR (0,16 s) kuerzer als die Zeit bis -25 dB
+        # (T60 0,8 s -> 0,33 s). Der Randeffekt von sosfiltfilt erzeugte einen
+        # kuenstlichen Abfall und damit 0,14 s statt "nicht beobachtbar".
+        fs = 4000.0
+        dt = 1.0 / fs
+        t = np.arange(int(0.16 * fs)) * dt
+        ir = 10 ** (-60.0 * t / 0.8 / 20.0) * np.sin(2 * np.pi * 60.0 * t)
+        assert np.isnan(narrowband_decay_time(ir, dt, center_freq_hz=60.0))
+
     def test_raises_on_invalid_band(self):
         ir = np.zeros(100)
         with pytest.raises(ValueError):

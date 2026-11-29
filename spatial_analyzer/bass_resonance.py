@@ -284,6 +284,14 @@ def narrowband_decay_time(
     decay_db = decay_db[: global_min_idx + 1]
 
     upper_db, lower_db = max(fit_range_db), min(fit_range_db)
+    # Randeffekt: `sosfiltfilt` erzeugt in den letzten ~3/Bandbreite Sekunden
+    # einen kuenstlichen Abfall. Erreichen die Daten `lower_db` erst dort, ist
+    # der Abfall nicht beobachtet (z. B. IR kuerzer als die Abklingzeit) ->
+    # NaN statt eines zu kleinen Scheinwerts (Review PR #45, Befund 1).
+    edge_samples = int(np.ceil(3.0 / (high - low) / sample_interval_s))
+    reached_lower = np.flatnonzero(decay_db <= lower_db)
+    if reached_lower.size == 0 or peak_idx + int(reached_lower[0]) >= ir_samples.size - edge_samples:
+        return float("nan")
     valid_mask = (decay_db <= upper_db) & (decay_db >= lower_db)
     if np.sum(valid_mask) < 2:
         return float("nan")
