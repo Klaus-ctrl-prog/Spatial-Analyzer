@@ -243,12 +243,29 @@ def _str_or_none(value: Any) -> str | None:
 
 
 def _java_uuid(value: Any) -> str | None:
+    """`java.util.UUID` (mostSigBits/leastSigBits) oder `roomeqwizard.UUID`
+    (Feld `value` = long[2]: msb, lsb). REW 5.40 schreibt nur noch `uuid2`
+    als `roomeqwizard.UUID`; REW 5.20 schreibt teils beide Felder mit
+    identischem Wert (belegt an 35 echten Messungen, 29.11.2026)."""
     if not isinstance(value, JavaObject):
         return None
     msb, lsb = value.fields.get("mostSigBits"), value.fields.get("leastSigBits")
+    if msb is None and lsb is None:
+        arr = value.fields.get("value")
+        if isinstance(arr, np.ndarray) and arr.shape == (2,) and arr.dtype.kind == "i":
+            msb, lsb = int(arr[0]), int(arr[1])
     if not isinstance(msb, int) or not isinstance(lsb, int):
         return None
     return str(uuid.UUID(int=((msb & (2**64 - 1)) << 64) | (lsb & (2**64 - 1))))
+
+
+def _measurement_uuid(f: dict[str, Any]) -> str | None:
+    """UUID aus `uuid` bzw. `uuid2`; widersprechen sich beide, keine UUID
+    (lieber keine Zuordnung als eine falsche)."""
+    first, second = _java_uuid(f.get("uuid")), _java_uuid(f.get("uuid2"))
+    if first and second and first != second:
+        return None
+    return first or second
 
 
 def _meas_data_to_dict(meas: JavaObject, header: str) -> dict[str, Any]:
@@ -304,7 +321,7 @@ def _meas_data_to_dict(meas: JavaObject, header: str) -> dict[str, Any]:
     data["rew_measurement"] = {
         "file_header": header,
         "title": _str_or_none(f.get("shortDesc")),
-        "uuid": _java_uuid(f.get("uuid")),
+        "uuid": _measurement_uuid(f),
         "is_from_rta": _bool_or_none(f.get("isFromRTA")),
         "used_timing_reference": timing_ref,
         "fdw_enabled": fdw,

@@ -8,6 +8,7 @@ SPATIAL_ANALYZER_MDAT_DIR auf einen Ordner mit .mdat-Dateien setzen.
 
 import os
 import struct
+import uuid as _uuid
 from pathlib import Path
 
 import numpy as np
@@ -72,7 +73,7 @@ class W:
         self.b += bytes([javaser.TC_ARRAY])
         self.classdesc("[" + code, [])
         self._h()
-        fmt = {"F": ">f", "D": ">d", "I": ">i"}[code]
+        fmt = {"F": ">f", "D": ">d", "I": ">i", "J": ">q"}[code]
         self.b += struct.pack(">i", len(values)) + b"".join(struct.pack(fmt, v) for v in values)
 
     def obj(self, name, fields, values, flags=javaser.SC_SERIALIZABLE, annotation=None):
@@ -116,6 +117,8 @@ def _meas(
     ir_override=None,
     step=0.5,
     title_writer=None,
+    uuid=None,
+    uuid2=None,
 ):
     ir = ir_override
     if with_ir and ir_override is None:
@@ -144,13 +147,37 @@ def _meas(
          ("Z", "isLogSpaced", None), ("I", "ppo", None), ("F", "startFreq", None),
          ("L", "irData", "Lroomeqwizard/IRData;"), ("L", "measNotes", "Ljava/lang/String;"),
          ("L", "rewSubVersion", "Ljava/lang/Integer;"), ("L", "rewVersion", "Ljava/lang/Integer;"),
-         ("L", "shortDesc", "Ljava/lang/String;"), ("[", "splValues", "[F")],
+         ("L", "shortDesc", "Ljava/lang/String;"), ("[", "splValues", "[F"),
+         ("L", "uuid", "Ljava/util/UUID;"), ("L", "uuid2", "Lroomeqwizard/UUID;")],
         {"endFreq": 22000.0, "freqStep": step, "isFromRTA": not with_ir, "isLogSpaced": log, "ppo": 96,
          "startFreq": start_freq, "irData": ir, "measNotes": "Sofa", "shortDesc": title_writer or title,
          "rewSubVersion": lambda w: w.wrapper("java.lang.Integer", "I", 40),
          "rewVersion": lambda w: w.wrapper("java.lang.Integer", "I", 5),
-         "splValues": lambda w: w.float_array(list(spl))},
+         "splValues": lambda w: w.float_array(list(spl)),
+         "uuid": _java_util_uuid(uuid) if uuid else None,
+         "uuid2": _rew_uuid(uuid2) if uuid2 else None},
     )
+
+
+def _msb_lsb(text):
+    n = _uuid.UUID(text).int
+    return _signed64(n >> 64), _signed64(n & (2**64 - 1))
+
+
+def _signed64(v):
+    return v - 2**64 if v >= 2**63 else v
+
+
+def _java_util_uuid(text):
+    msb, lsb = _msb_lsb(text)
+    return lambda w: w.obj("java.util.UUID", [("J", "leastSigBits", None), ("J", "mostSigBits", None)],
+                           {"leastSigBits": lsb, "mostSigBits": msb})
+
+
+def _rew_uuid(text):
+    msb, lsb = _msb_lsb(text)
+    return lambda w: w.obj("roomeqwizard.UUID", [("[", "value", "[J")],
+                           {"value": lambda w: w.float_array([msb, lsb], code="J")})
 
 
 def _file(*measurements):
@@ -442,3 +469,43 @@ class TestReReviewFindingsPr39:
     def test_non_finite_frequency_step_gives_no_frequency_response(self, step):
         rec = MdatParser().parse_bytes(_file({"log": False, "step": step}))
         assert rec.frequency_response is None and rec.impulse_response is not None
+
+
+class TestMeasurementUuid:
+    """REW 5.40 speichert die UUID nur in `uuid2` (roomeqwizard.UUID, long[2])."""
+
+    U1 = "e7e8b584-50da-4911-b5c3-4357a75a975e"  # echte REW-5.40-UUID (TREF_an, 29.11.2026)
+    U2 = "8d8e3649-f985-4794-b8f5-5fa6a09e91df"
+
+    def _uuid(self, **kw):
+        rec = MdatParser().parse_bytes(_file(kw))
+        return rec.unknown_fields["rew_measurement"]["uuid"]
+
+    def test_uuid2_only_rew_540(self):
+        assert self._uuid(uuid2=self.U1) == self.U1
+
+    def test_java_util_uuid_only(self):
+        assert self._uuid(uuid=self.U2) == self.U2
+
+    def test_both_fields_identical_rew_520(self):
+        assert self._uuid(uuid=self.U1, uuid2=self.U1) == self.U1
+
+    def test_conflicting_fields_give_no_uuid(self):
+        assert self._uuid(uuid=self.U1, uuid2=self.U2) is None
+
+    def test_no_uuid_fields(self):
+        assert self._uuid() is None
+
+    def test_timing_probe_matches_uuid2_with_api(self):
+        from spatial_analyzer.timing_probe import collect_mdat
+
+        data = _file({"title": "TREF_an", "uuid2": self.U1, "timing_ref": True},
+                     {"title": "TREF_aus", "uuid2": self.U2, "timing_ref": False})
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "TREF.mdat"
+            path.write_bytes(data)
+            mdat, errors = collect_mdat([path])
+        assert errors == []
+        assert mdat[self.U1]["used_timing_reference"] is True
+        assert mdat[self.U2]["used_timing_reference"] is False
