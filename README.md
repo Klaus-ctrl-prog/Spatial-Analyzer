@@ -1,5 +1,63 @@
 # Spatial Analyzer
 
+[![CI](https://github.com/Klaus-ctrl-prog/Spatial-Analyzer/actions/workflows/ci.yml/badge.svg)](https://github.com/Klaus-ctrl-prog/Spatial-Analyzer/actions/workflows/ci.yml)
+
+**Spatial room acoustics analysis — understand how bass behaves across a room.**
+
+## In short (English)
+
+A single REW measurement shows the bass at one point. Room modes make the bass
+look very different a few decimetres away, so EQ tuned to one position can make
+other seats worse. Spatial Analyzer combines REW measurements from several
+microphone positions and reports what holds across all of them.
+
+What is on `main`:
+
+- Multi-position analysis of REW impulse responses: energetic averaging, spread
+  between positions, bass resonance and subwoofer alignment analysis.
+- Fail-closed quality checks: values that cannot be trusted are reported as
+  missing, not estimated. One example is `validated_decay_time`, which gives a
+  narrow-band decay time only when a 2/3-octave cross-check agrees.
+- A "do no harm" gate. An EQ/filter proposal is marked `SAFE`, `UNSAFE` or
+  `INCONCLUSIVE` across all positions, and exports that have not been released
+  are labelled as such.
+- Export of filter proposals for the Saxx DS 120 and Mosconi DSPs. The exports are
+  not yet verified on the hardware.
+- Synthetic ground-truth tests (`tests/synthetic_rooms.py`) and CI on every PR.
+
+Experimental (branch `prototype/paket-d-modalfit`, not merged): a joint modal fit
+over all positions (multi-channel ESPRIT with a shift-artifact gate), see
+`docs/MODALFIT_IDENTIFIZIERBARKEIT.md`.
+
+Limits: this tool does not replace REW. It needs REW for measuring and reads REW's
+data through the REW API (read-only) or `.mdat` files, and it does not create an
+automatic EQ. Validation against real multi-position measurements is still
+pending (planned spring 2027). Until then, treat all results as provisional.
+
+```mermaid
+flowchart LR
+    REW[REW measurements<br/>several positions] -->|API GET / .mdat| IMP[import-rew]
+    IMP --> AN[analyze<br/>averaging, modes, decay]
+    AN --> QC{quality gates<br/>fail-closed}
+    QC --> REP[report<br/>HTML / CSV / JSON]
+    QC --> GATE{do-no-harm gate}
+    GATE -->|SAFE| EXP[DSP export<br/>Saxx / Mosconi]
+```
+
+Quickstart (Python 3.12+):
+
+```bash
+pip install -e ".[dev]"
+python -m spatial_analyzer.guided_session --help   # guided REW measurement session
+python -m spatial_analyzer import-rew session_manifest.json input.json
+python -m spatial_analyzer analyze input.json out/
+pytest                                             # full test suite
+```
+
+License: MIT. Detailed documentation is in German (below and in `docs/`).
+
+---
+
 Mehrpositions-Analyzer fuer REW-Messungen (Room EQ Wizard) der Wohnzimmer-Anlage
 KEF LS50 Wireless Gen1 + Saxx deepSOUND DS 120 DSP. Getrennte L/R-Auswertung
 ueber mehrere Messpositionen (Messplan seit Rev. 27: Sofamitte + 6 Positionen,
