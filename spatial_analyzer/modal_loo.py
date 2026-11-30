@@ -13,8 +13,9 @@ Methode (festgelegt 30.11.2026 an fremden Daten, ISOBEL; vor der eigenen Wohnzim
    fail-closed) aus der Summe der Moden (geschlossene
    Form fuer endliche Dauer).
 4. Messung: Spektrum desselben Ausklingteils der gemessenen IR an p.
-5. Pegel in dB mit 1/12-Oktav-Glaettung (Energiemittel) an den Pruef-Frequenzen = Frequenzen der
-   bestaetigten Moden im Bereich `F_LO`-`F_HI`. Dieselbe Mode aus Nachbarbaendern zaehlt einmal. Fehler je Durchlauf = Median |Modell - Messung|;
+5. Pegel in dB mit 1/12-Oktav-Glaettung (Energiemittel) an den Pruef-Frequenzen = Frequenzen ALLER
+   bestaetigten Moden des Durchlaufs im Bereich `F_LO`-`F_HI`, auch ohne passende Form (Korrektur laut
+   Kalibrierprotokoll 30.11.2026). Dieselbe Mode aus Nachbarbaendern zaehlt einmal. Fehler je Durchlauf = Median |Modell - Messung|;
    Basislinie = energetischer Mittelwert der Trainingspositionen.
 6. K1 (Fassung 30.11.2026, Kontrollinstanz 3a): BESTANDEN, wenn der Median der Modellfehler ueber
    alle Durchlaeufe kleiner ist als der Median der Basislinienfehler UND <= 3 dB. Durchlaeufe mit
@@ -31,7 +32,7 @@ from __future__ import annotations
 
 import itertools
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 
@@ -39,6 +40,7 @@ from spatial_analyzer.modal_fit import (
     DEFAULT_DURATION_S,
     DEFAULT_START_OFFSET_S,
     LN_1000,
+    ModalComponent,
     common_start_s,
     fit_modes,
 )
@@ -50,6 +52,22 @@ SHAPE_REL_TOL = 0.08
 MAX_SHAPE_RESIDUAL = 0.7
 SMOOTH_POINTS = 15
 K1_MAX_MEDIAN_DB = 3.0
+
+
+@dataclass(frozen=True)
+class LooParams:
+    """Stellgroessen nach dem Modalfit (Kalibrierprotokoll, docs/MODALFIT_KALIBRIERUNG_PROTOKOLL.md)."""
+    max_shape_residual: float = MAX_SHAPE_RESIDUAL
+    shape_rel_tol: float = SHAPE_REL_TOL
+    fallback: bool = False  # Moden ohne passende Form: an ihrer Frequenz Basislinie statt Modell
+
+
+@dataclass(frozen=True)
+class FoldFits:
+    """Ergebnis der teuren Fit-Stufe (zwischenspeicherbar): Fit ueber alle Positionen und je Durchlauf."""
+    full: tuple[ModalComponent, ...]
+    folds: tuple[tuple[ModalComponent, ...], ...]
+    meta: dict = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -119,12 +137,12 @@ def fit_all_bands(irs, sample_interval_s, centers, f_lo=F_LO, f_hi=F_HI, map_fn=
     return [m for m, _ in out]
 
 
-def assign_shape(mode, positions, room, candidates):
+def assign_shape(mode, positions, room, candidates, params: LooParams = LooParams()):
     """(n, A, Restabweichung) der am besten passenden Rechteckmode oder None."""
     a = np.array(mode.analytic_amplitudes)
     best = None
     for f, n in candidates:
-        if abs(f - mode.freq_hz) > SHAPE_REL_TOL * mode.freq_hz:
+        if abs(f - mode.freq_hz) > params.shape_rel_tol * mode.freq_hz:
             continue
         psi = np.array([mode_shape(n, p, room) for p in positions])
         den = float(np.sum(psi ** 2))
@@ -134,7 +152,7 @@ def assign_shape(mode, positions, room, candidates):
         resid = float(np.linalg.norm(a - amp * psi) / max(np.linalg.norm(a), 1e-300))
         if best is None or resid < best[2]:
             best = (n, amp, resid)
-    if best is None or best[2] > MAX_SHAPE_RESIDUAL:
+    if best is None or best[2] > params.max_shape_residual:
         return None
     return best
 
@@ -177,42 +195,91 @@ def _db_err(p_a, p_b) -> float:
     return float(np.median(np.abs(10 * np.log10(np.maximum(p_a, 1e-300) / np.maximum(p_b, 1e-300)))))
 
 
-def loo_k1(irs, positions, room, sample_interval_s, centers, *, duration_s=DEFAULT_DURATION_S,
-           map_fn=map, **fit_kwargs) -> K1Result:
-    """Leave-One-Out ueber alle Positionen und K1-Urteil (siehe Moduldoc)."""
-    candidates = rect_modes(room, F_HI * (1 + SHAPE_REL_TOL) + 5)
+def fit_folds(irs, sample_interval_s, centers, *, duration_s=DEFAULT_DURATION_S, map_fn=map,
+              **fit_kwargs) -> FoldFits:
+    """Teure Stufe: Modalfit ueber alle Positionen und je zurueckgehaltener Position."""
     fit_kwargs.setdefault("duration_s", duration_s)
-    start_offset_s = fit_kwargs.get("start_offset_s", DEFAULT_START_OFFSET_S)
     full = fit_all_bands(irs, sample_interval_s, centers, map_fn=map_fn, **fit_kwargs)
-    if len(full) < 2:
-        return K1Result("NICHT BEWERTBAR", 0.0, None, None, ())
     folds = []
-    for i in range(len(irs)):
+    if len(full) >= 2:
+        for i in range(len(irs)):
+            train = [ir for j, ir in enumerate(irs) if j != i]
+            folds.append(tuple(fit_all_bands(train, sample_interval_s, centers, map_fn=map_fn, **fit_kwargs)))
+    return FoldFits(tuple(full), tuple(folds),
+                    {"duration_s": duration_s,
+                     "start_offset_s": fit_kwargs.get("start_offset_s", DEFAULT_START_OFFSET_S)})
+
+
+def predict_folds(irs, positions, room, sample_interval_s, fits: FoldFits,
+                  params: LooParams = LooParams()) -> K1Result:
+    """Billige Stufe: Vorhersage je Durchlauf aus (zwischengespeicherten) Fits und K1-Urteil.
+
+    Pruef-Frequenzen sind ALLE bestaetigten Moden des Durchlaufs (Kontrollinstanz 3a), unabhaengig
+    von den Stellgroessen. Moden ohne passende Form fehlen im Modell; bei `fallback` wird an ihrer
+    Frequenz die Basislinie eingesetzt."""
+    if len(fits.full) < 2:
+        return K1Result("NICHT BEWERTBAR", 0.0, None, None, ())
+    duration_s = fits.meta.get("duration_s", DEFAULT_DURATION_S)
+    start_offset_s = fits.meta.get("start_offset_s", DEFAULT_START_OFFSET_S)
+    candidates = rect_modes(room, F_HI * (1 + params.shape_rel_tol) + 5)
+    out = []
+    for i, modes in enumerate(fits.folds):
         train = [ir for j, ir in enumerate(irs) if j != i]
         train_pos = [p for j, p in enumerate(positions) if j != i]
-        modes = fit_all_bands(train, sample_interval_s, centers, map_fn=map_fn, **fit_kwargs)
-        used, amps = [], []
+        freqs = [m.freq_hz for m in modes]
+        shaped, amps, has_shape = [], [], []
         for m in modes:
-            shape = assign_shape(m, train_pos, room, candidates)
+            shape = assign_shape(m, train_pos, room, candidates, params)
+            has_shape.append(shape is not None)
             if shape is not None:
-                used.append(m)
+                shaped.append(m)
                 amps.append(shape[1] * mode_shape(shape[0], positions[i], room))
-        freqs = [m.freq_hz for m in used]
-        if len(used) < 2:
-            folds.append(FoldResult(i, len(used), tuple(freqs), None, None))
+        if len(freqs) < 2:
+            out.append(FoldResult(i, len(shaped), tuple(freqs), None, None))
             continue
         t_start = common_start_s(train, sample_interval_s, start_offset_s)
         # gleiche Fensterlaenge fuer Messung, Basislinie und Vorhersage; zu kurze IRs -> fail-closed
-        d_eff = min([duration_s] + [len(ir) * sample_interval_s - t_start for ir in irs])
-        if d_eff < 0.5:
+        duration = min([duration_s] + [len(ir) * sample_interval_s - t_start for ir in irs])
+        if duration < 0.5:
             raise ValueError("IR zu kurz fuer den Ausklingteil")
-        duration = d_eff
         meas = measured_tail_power(irs[i], sample_interval_s, t_start, duration, freqs)
-        pred = predicted_tail_power(used, amps, t_start, duration, freqs)
         base = np.mean([measured_tail_power(ir, sample_interval_s, t_start, duration, freqs) for ir in train],
                        axis=0)
-        folds.append(FoldResult(i, len(used), tuple(freqs), _db_err(pred, meas), _db_err(base, meas)))
-    return k1_verdict(folds)
+        pred = predicted_tail_power(shaped, amps, t_start, duration, freqs)
+        if params.fallback:
+            pred = np.where(np.array(has_shape), pred, base)
+        out.append(FoldResult(i, len(shaped), tuple(freqs), _db_err(pred, meas), _db_err(base, meas)))
+    return k1_verdict(out)
+
+
+def loo_k1(irs, positions, room, sample_interval_s, centers, *, duration_s=DEFAULT_DURATION_S,
+           map_fn=map, params: LooParams = LooParams(), **fit_kwargs) -> K1Result:
+    """Leave-One-Out ueber alle Positionen und K1-Urteil (siehe Moduldoc)."""
+    fits = fit_folds(irs, sample_interval_s, centers, duration_s=duration_s, map_fn=map_fn, **fit_kwargs)
+    return predict_folds(irs, positions, room, sample_interval_s, fits, params)
+
+
+def component_to_dict(m: ModalComponent) -> dict:
+    return {"freq_hz": m.freq_hz, "t60_s": m.t60_s, "t60_ci_s": list(m.t60_ci_s) if m.t60_ci_s else None,
+            "amplitudes": list(m.amplitudes), "status": m.status, "t_ref_s": m.t_ref_s,
+            "analytic": [[c.real, c.imag] for c in m.analytic_amplitudes] if m.analytic_amplitudes else None}
+
+
+def component_from_dict(d: dict) -> ModalComponent:
+    return ModalComponent(d["freq_hz"], d["t60_s"], tuple(d["t60_ci_s"]) if d["t60_ci_s"] else None,
+                          tuple(d["amplitudes"]), d["status"],
+                          tuple(complex(r, i) for r, i in d["analytic"]) if d["analytic"] else None,
+                          d["t_ref_s"])
+
+
+def fits_to_dict(fits: FoldFits) -> dict:
+    return {"full": [component_to_dict(m) for m in fits.full],
+            "folds": [[component_to_dict(m) for m in f] for f in fits.folds], "meta": fits.meta}
+
+
+def fits_from_dict(d: dict) -> FoldFits:
+    return FoldFits(tuple(component_from_dict(m) for m in d["full"]),
+                    tuple(tuple(component_from_dict(m) for m in f) for f in d["folds"]), d.get("meta", {}))
 
 
 def k1_verdict(folds) -> K1Result:

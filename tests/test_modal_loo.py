@@ -118,3 +118,41 @@ def test_k1_verdict_unpredictable_folds_count_against_model():
     r = k1_verdict(folds)
     assert r.median_model_err_db == float("inf")
     assert r.verdict == "NICHT BESTANDEN"
+
+
+# --- Aufteilung Fit/Vorhersage, Stellgroessen (Kalibrierprotokoll 30.11.2026) ---
+
+
+@pytest.fixture(scope="module")
+def room_fits():
+    from spatial_analyzer.modal_loo import fit_folds
+
+    rng = np.random.default_rng(1)
+    pos = [(rng.uniform(0.5, 4.5), rng.uniform(0.5, 3.5), 1.1) for _ in range(5)]
+    irs = _room_irs(pos)
+    return irs, pos, fit_folds(irs, DT, [44.0, 50.0, 56.0])
+
+
+def test_fits_roundtrip_through_dict(room_fits):
+    from spatial_analyzer.modal_loo import fits_from_dict, fits_to_dict, predict_folds
+
+    irs, pos, fits = room_fits
+    again = fits_from_dict(fits_to_dict(fits))
+    a = predict_folds(irs, pos, ROOM, DT, fits)
+    b = predict_folds(irs, pos, ROOM, DT, again)
+    assert a.verdict == b.verdict == "BESTANDEN"
+    assert a.median_model_err_db == pytest.approx(b.median_model_err_db)
+
+
+def test_modes_without_shape_stay_test_points(room_fits):
+    """Ohne passende Form (Toleranz praktisch 0) bleiben die Moden Pruefpunkte: ohne Fallback fehlt
+    das Modell (unendlich), mit Fallback ist es genau die Basislinie (nicht besser)."""
+    from spatial_analyzer.modal_loo import LooParams, predict_folds
+
+    irs, pos, fits = room_fits
+    none = predict_folds(irs, pos, ROOM, DT, fits, LooParams(shape_rel_tol=1e-9))
+    assert all(len(f.test_freqs_hz) == 2 and f.n_modes == 0 for f in none.folds)
+    assert none.median_model_err_db == float("inf") and none.verdict == "NICHT BESTANDEN"
+    fb = predict_folds(irs, pos, ROOM, DT, fits, LooParams(shape_rel_tol=1e-9, fallback=True))
+    assert all(f.model_err_db == pytest.approx(f.baseline_err_db) for f in fb.folds)
+    assert fb.verdict == "NICHT BESTANDEN"
