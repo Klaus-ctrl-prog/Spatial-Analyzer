@@ -13,9 +13,11 @@ Schwellen:
 - "musik" (Standard, praxisnah): Mittel ueber zwei Musikstuecke und 75/85 dB SPL, 10 Hoerer,
   Kopfhoerer, simulierter Quaderraum. Gemessen mit kumulativer Grenzfrequenz 63/125/250 Hz,
   alle Moden bis zur Grenze mit gleicher Abklingzeit; die 63-Hz-Schwelle gilt laut Paper bis
-  63 Hz, gilt hier also fuer alle Frequenzen bis 63 Hz. Ueber 250 Hz: keine Schwelle.
-- "kuenstlich" (ungunstigster Fall, Einzeltoene ohne Maskierung): 17 Hoerer, 85 dB SPL.
-  Definiert nur von 32 bis 200 Hz.
+  63 Hz. Unter 63 Hz wird sie nach unten durch die kuenstliche Kurve begrenzt (die Musikschwelle ist
+  laut Paper die tolerantere, also nie niedriger als die kuenstliche; bei 32 Hz liegt diese schon bei
+  0,9 s). Unter 32 Hz und ueber 250 Hz: keine Schwelle.
+- "kuenstlich" (ungunstigster Fall, Einzeltoene ohne Maskierung): 16 ausgewertete Hoerer,
+  Mittelwerte aus 70/85 dB SPL (32 Hz nur 85 dB). Definiert nur von 32 bis 200 Hz.
 Zwischen den Stuetzstellen wird linear ueber log(Frequenz) interpoliert (Annahme; das Paper
 gibt nur die Stuetzstellen).
 """
@@ -40,16 +42,24 @@ NICHT_BEWERTBAR = "nicht bewertbar"      # Mode nicht bestaetigt oder ohne T60
 
 def schwelle_s(freq_hz: float, art: str = "musik") -> float | None:
     """Abklingschwelle in s bei `freq_hz` oder None ausserhalb des gemessenen Bereichs."""
+    if not math.isfinite(freq_hz):
+        return None
     pts = SCHWELLEN_S[art]
     if art == "musik" and freq_hz <= pts[0][0]:
-        return pts[0][1]
+        art_thr = _interp(SCHWELLEN_S["kuenstlich"], freq_hz)
+        return None if art_thr is None else max(pts[0][1], art_thr)
+    return _interp(pts, freq_hz)
+
+
+def _interp(pts, freq_hz: float) -> float | None:
+    """Linear ueber log(Frequenz) zwischen den Stuetzstellen, None ausserhalb."""
     if freq_hz < pts[0][0] or freq_hz > pts[-1][0]:
         return None
     for (f0, t0), (f1, t1) in zip(pts, pts[1:]):
         if f0 <= freq_hz <= f1:
             w = math.log(freq_hz / f0) / math.log(f1 / f0)
             return t0 + w * (t1 - t0)
-    return pts[-1][1]
+    return None
 
 
 def einstufen(mode: ModalComponent, art: str = "musik") -> tuple[str, float | None]:
