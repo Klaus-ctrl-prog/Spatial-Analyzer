@@ -21,3 +21,4 @@ Dauer: etwa 10 Minuten. Voraussetzung: REW 5.40 (mit `/ir-windows`), API aktiv (
 Das Werkzeug liest nur (REW-API nur GET) und verändert keine Pipeline-Logik.
 
 Siehe auch: `docs/REW_540_HINWEISE.md` (Bedienregeln für REW 5.40 vor dem Export).
+Siehe auch: `docs/ZUSATZMESSUNGEN_ZUHAUSE.md` (Klirr der Messkette, Wiederholbarkeit, Temperatur).

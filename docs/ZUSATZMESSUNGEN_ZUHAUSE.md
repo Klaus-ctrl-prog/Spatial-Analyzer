@@ -1,0 +1,51 @@
+# Zusatzmessungen zu Hause (Messkette und Wiederholbarkeit)
+
+Stand: 30.11.2026. Diese Messungen kommen zusätzlich zur Messung mit mehreren Positionen und dauern etwa 20 Minuten. Sie dienen als Grundlage für:
+- die Gegenprüfung der Klirrdaten im rew-distortion-analyzer (Issue #2),
+- die Wiederholbarkeit E0 der Kontrollinstanz.
+
+Code ist dafür nicht nötig.
+
+Vorbereitung:
+- Wie in `docs/REW_540_HINWEISE.md` beschrieben.
+- Atmos und alle Audio-Enhancements AUS, Ausgang über ein „EXCL:“-Gerät, UMIK-1-Kalibrierdatei geladen.
+- Pegel moderat halten, höchstens etwa 95 dB SPL am Mikrofon, bei längeren Tönen Gehörschutz tragen.
+
+## C. UMIK-1-Abstandstest (Klirr des Mikrofons oder des Lautsprechers?)
+
+Prinzip: Bleibt die Ansteuerung gleich, bleibt auch der relative Klirr des Lautsprechers im Fernfeld gleich. Ändert sich der Klirr mit dem Schalldruck am Mikrofon, stammt er vom Mikrofon.
+
+1. Ein Lautsprecher (KEF links), Mikrofon auf Achse, **Abstand 1 m**. Sweep mit Distortion-Auswertung, Titel `MK_1m_L1`.
+2. Ansteuerung **unverändert lassen**, Mikrofon auf **0,5 m** (etwa +6 dB am Mikrofon). Titel `MK_05m_L1`.
+3. Pegel um 6 dB anheben und beide Abstände wiederholen (`MK_1m_L2`, `MK_05m_L2`).
+4. Auswertung: H2 und H3 in % im Bereich 300 Hz–3 kHz vergleichen. Den Bass nicht verwenden, dort dominiert der Raum.
+   - Gleicher Klirr bei gleicher Ansteuerung, unabhängig vom Abstand: Der Klirr kommt vom Lautsprecher.
+   - Der Klirr steigt mit dem Schalldruck am Mikrofon: Das Mikrofon trägt bei. Diesen Pegel als Grenze der Messkette notieren.
+
+## D. Zwei-Lautsprecher-IMD (Eigen-IMD des Mikrofons ohne Referenzmikrofon)
+
+Prinzip: Jeder Lautsprecher spielt nur einen Ton. In keinem Lautsprecher können dabei Intermodulationsprodukte entstehen. Was am Mikrofon trotzdem an IMD erscheint, entsteht im Mikrofon. Der Beitrag der Luft ist bei diesen Pegeln vernachlässigbar.
+
+1. REW 5.40, Signal-Generator „Dual tone“ mit der Option **f1 und f2 auf getrennte Ausgänge**: f1 = 1000 Hz auf KEF links, f2 = 1100 Hz auf KEF rechts. Zusätzlich **Frequenzen auf FFT-Bins locken**.
+2. RTA mit Rectangular-Fenster und kohärenter Mittelung, Mikrofon mittig zwischen beiden Lautsprechern. Pegel der Produkte ablesen:
+   - f2−f1 = 100 Hz,
+   - 2f1−f2 = 900 Hz,
+   - 2f2−f1 = 1200 Hz.
+
+   Bei zwei Pegeln wiederholen, z. B. 85 und 95 dB SPL. RTA-Messungen speichern als `IMD2LS_85`, `IMD2LS_95`.
+3. Gegenprobe: beide Töne über **einen** Lautsprecher (`IMD1LS_85`, `IMD1LS_95`).
+4. Auswertung:
+   - Die IMD aus der Messung mit zwei Lautsprechern ist die Grenze der Messkette (Mikrofon plus Raum).
+   - Liegt die IMD mit einem Lautsprecher deutlich darüber, stammt sie vom Lautsprecher.
+   - Sind beide etwa gleich, dominiert die Messkette, und die IMD des Lautsprechers ist mit dieser Kette nicht messbar.
+
+## E. Temperatur und Wiederholbarkeit
+
+1. **Raumtemperatur** zu Beginn und am Ende notieren, z. B. in den Notizen der ersten und letzten Messung. Die Modenfrequenzen verschieben sich um etwa 0,09 %/K.
+2. **Eine Position dreimal messen** (Hörplatz, Mikrofon nicht bewegen; Titel `REP_1`, `REP_2`, `REP_3`). Zum Schluss noch einmal nach erneutem Aufstellen messen (`REP_4`).
+   - REP_1 bis REP_3 zeigen das Messrauschen.
+   - REP_4 zeigt den Einfluss der Positionierung.
+
+## Ablage
+
+Alles in einer eigenen `.mdat` speichern, z. B. `Zusatz_YYYYMMDD.mdat`, im Messdaten-Ordner außerhalb des Repos. Dazu ein Textfile mit Pegeln, Abständen und Temperaturen.
