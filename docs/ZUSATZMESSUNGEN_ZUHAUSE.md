@@ -1,6 +1,6 @@
 # Zusatzmessungen zu Hause (Messkette und Wiederholbarkeit)
 
-Stand: 30.11.2026. Diese Messungen kommen zusätzlich zur Messung mit mehreren Positionen und dauern etwa 25 Minuten. Sie dienen als Grundlage für:
+Stand: 30.11.2026. Diese Messungen kommen zusätzlich zur Messung mit mehreren Positionen und dauern etwa 25 Minuten (mit dem optionalen Teil G etwa 30). Sie dienen als Grundlage für:
 - die Gegenprüfung der Klirrdaten im rew-distortion-analyzer (Issue #2),
 - die Wiederholbarkeit E0 der Kontrollinstanz.
 
@@ -75,6 +75,20 @@ Ziel: herausfinden, ob ein DSP-Limiter in der KEF eingreift, und ihn von mechani
 4. Zusätzlich den Zeitverlauf prüfen: Den höchsten Schritt (≤ 85 dB) 30 s halten. Ändert sich der 1-kHz-Pegel in den ersten Sekunden (Attack/Release), ist das ein DSP. Langsames Absinken über Minuten deutet auf Wärme hin.
 
 Speichern als RTA-Messungen `LIM_00`, `LIM_03`, `LIM_06` usw. (Zahl = dB über dem Startpegel von 40 Hz).
+
+## G. Nahfeldmessung (optional, etwa 5 Minuten): Lautsprecher oder Wandauslöschung?
+
+Ziel: Ein Dip, der an allen Hörpositionen bei derselben Frequenz liegt, kann vom Lautsprecher stammen oder von einer Auslöschung durch die Wand hinter dem Lautsprecher (SBIR). Mit dem Mikrofonabstand allein lässt sich das nicht trennen. Im Nahfeld fehlt die Wandreflexion praktisch.
+
+1. **Pegel zuerst stark absenken:** Direkt an der Membran ist es viel lauter als am Hörplatz. Ansteuerung so wählen, dass am Mikrofon höchstens 85 dB anliegen, also am Hörplatz nur etwa 50–55 dB.
+2. UMIK-1 etwa **1–2 cm vor die Mitte des Tief-/Mitteltonkonus** (KEF links) halten, nicht vor den Hochtöner in der Mitte. Sweep, Titel `NF_L`.
+3. Auswertung nur **100–500 Hz**:
+   - Darunter fehlt im Nahfeld des Konus der Anteil des Bassreflexrohrs.
+   - Darüber gilt die Nahfeldnäherung nicht mehr.
+   - Nur die **Form** vergleichen, den Pegel nicht.
+4. Bewertung:
+   - Dip an allen Hörpositionen, aber **nicht** in `NF_L`: Wandauslöschung (SBIR). Der Dip hängt vom Wandabstand ab (bei 0,3–0,9 m etwa 95–285 Hz). Abhilfe ist die Aufstellung. Den Dip nicht stark per EQ anheben.
+   - Dip auch in `NF_L`: Eigenschaft des Lautsprechers bzw. seiner Weiche.
 
 ## Ablage
 
