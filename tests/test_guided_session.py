@@ -101,7 +101,7 @@ class _FakeClient:
 class TestProfiles:
     def test_wohnzimmer_profile_has_11_positions_and_lr_channels(self):
         profile = PROFILES["wohnzimmer"]
-        assert profile.position_ids == tuple(f"P{i:02d}" for i in range(1, 12))
+        assert profile.position_ids == tuple(f"P{i:02d}" for i in range(1, 8))
         assert profile.channels == ("L", "R")
         assert profile.supports_aba is True
 
@@ -114,14 +114,14 @@ class TestProfiles:
     def test_build_plan_wohnzimmer_lr(self):
         profile = PROFILES["wohnzimmer"]
         plan = build_plan(profile, use_aba=False)
-        assert len(plan) == 11 * 2
+        assert len(plan) == 7 * 2
         assert plan[0] == SessionStep("P01", "L", None)
         assert plan[1] == SessionStep("P01", "R", None)
 
     def test_build_plan_wohnzimmer_aba(self):
         profile = PROFILES["wohnzimmer"]
         plan = build_plan(profile, use_aba=True)
-        assert len(plan) == 11 * 3
+        assert len(plan) == 7 * 3
         assert plan[0] == SessionStep("P01", None, "A1")
         assert plan[1] == SessionStep("P01", None, "B")
         assert plan[2] == SessionStep("P01", None, "A2")
@@ -473,7 +473,7 @@ class TestRunGuidedSessionDryRun:
             print_fn=lambda _: None,
         )
 
-        assert len(manifest.entries) == 11 * 2
+        assert len(manifest.entries) == 7 * 2
         assert all(e.detection_status == "none_found" for e in manifest.entries)
         assert (tmp_path / "manifest.json").exists()
 
@@ -526,8 +526,8 @@ class TestRunGuidedSessionWithFakeClient:
     def test_skip_is_logged_as_skipped_entry_without_detection(self, tmp_path):
         profile = PROFILES["wohnzimmer"]
         client = _FakeClient(measurements=[])
-        # 22 Schritte (11 Positionen x L/R) - jeden ueberspringen, dann quit
-        inputs = iter(["s"] * 22)
+        # 14 Schritte (7 Positionen x L/R) - jeden ueberspringen, dann quit
+        inputs = iter(["s"] * 14)
 
         manifest = run_guided_session(
             profile,
@@ -540,7 +540,7 @@ class TestRunGuidedSessionWithFakeClient:
             input_fn=lambda _: next(inputs),
             print_fn=lambda _: None,
         )
-        assert len(manifest.entries) == 22
+        assert len(manifest.entries) == 14
         assert all(e.status == "skipped" for e in manifest.entries)
         assert all(e.uuid is None and e.detection_status is None for e in manifest.entries)
 
@@ -829,7 +829,7 @@ class TestResume:
         assert names == ["P01_L", "P01_R", "P02_L"]  # fortgesetzt bei Schritt 3, keine Duplikate
         assert resumed is first  # dieselbe, erweiterte Manifest-Instanz
         assert [e.uuid for e in resumed.entries] == ["u1", "u2", "u3"]
-        assert any("2 von 22 Schritten bereits abgeschlossen" in m for m in messages)
+        assert any("2 von 14 Schritten bereits abgeschlossen" in m for m in messages)
         assert any("Fortsetzung bei: P02_L" in m for m in messages)
         assert not any("=== P01_L ===" in m or "=== P01_R ===" in m for m in messages)
         # Auch der fortgesetzte Stand liegt sofort auf der Platte.
@@ -846,7 +846,7 @@ class TestResume:
 
         messages = []
         _run(profile, client, path, tmp_path, ["q"], resume=first, messages=messages)
-        assert any("0 von 22 Schritten bereits abgeschlossen" in m for m in messages)
+        assert any("0 von 14 Schritten bereits abgeschlossen" in m for m in messages)
         assert any("=== P01_L ===" in m for m in messages)  # wird erneut angeboten
 
     def test_resume_with_all_steps_completed_does_nothing_more(self, tmp_path):
@@ -912,14 +912,14 @@ class TestResume:
         )
         assert exit_code == 0
         out = capsys.readouterr().out
-        assert "Fortsetzung: 0 von 33 Schritten bereits abgeschlossen" in out
+        assert "Fortsetzung: 0 von 21 Schritten bereits abgeschlossen" in out
 
         loaded = load_manifest(path)
         assert loaded.profile == "wohnzimmer"
         assert loaded.use_aba is True
         assert loaded.port_state == "offen"
         assert loaded.signal_path == "Bluetooth"
-        assert len(loaded.entries) == 33
+        assert len(loaded.entries) == 21
         assert loaded.entries[0].measurement_name == "ABA_A1_P01"
 
     def test_main_resume_with_missing_manifest_exits(self, tmp_path):
@@ -944,10 +944,10 @@ class TestResume:
 # ---------------------------------------------------------------------------
 
 _BLOCK_EXPECTED = {
-    1: {"steps": 22, "aba": False, "port": "stopfen_ein", "sweep": "20 Hz - 20.000 Hz", "first": "P01_L"},
-    2: {"steps": 33, "aba": True, "port": "stopfen_ein", "sweep": "15 Hz - 500 Hz", "first": "ABA_A1_P01"},
-    3: {"steps": 33, "aba": True, "port": "offen", "sweep": "15 Hz - 500 Hz", "first": "ABA_A1_P01"},
-    4: {"steps": 22, "aba": False, "port": "offen", "sweep": "20 Hz - 20.000 Hz", "first": "P01_L"},
+    1: {"steps": 14, "aba": False, "port": "stopfen_ein", "sweep": "20 Hz - 20.000 Hz", "first": "P01_L"},
+    2: {"steps": 21, "aba": True, "port": "stopfen_ein", "sweep": "15 Hz - 500 Hz", "first": "ABA_A1_P01"},
+    3: {"steps": 21, "aba": True, "port": "offen", "sweep": "15 Hz - 500 Hz", "first": "ABA_A1_P01"},
+    4: {"steps": 14, "aba": False, "port": "offen", "sweep": "20 Hz - 20.000 Hz", "first": "P01_L"},
 }
 
 
@@ -1156,7 +1156,7 @@ class TestSetupNotes:
         loaded = load_manifest(path)
         assert loaded.block == 3 and loaded.setup_notes == "Stand 1"
         assert loaded.port_state == "offen" and loaded.use_aba is True
-        assert len(loaded.entries) == 33
+        assert len(loaded.entries) == 21
         assert "Block: 3" in loaded.entries[0].notes_text
         assert "Setup-Notiz: Stand 1" in loaded.entries[0].notes_text
         assert "REW-Sweep-Hinweis: 15 Hz - 500 Hz" in capsys.readouterr().out
@@ -1182,7 +1182,7 @@ class TestSetupNotes:
         # Session 2 per --resume (Dry-Run): Rest von Block 1, keine Duplikate.
         main(["--resume", str(path), "--dry-run", "--door-state", "5cm_keil", "--saxx-lpf", "aus", "--dynamic-eq", "aus", "--notes-dir", str(tmp_path / "n")])
         names = [e.measurement_name for e in load_manifest(path).entries]
-        assert len(names) == 22 and len(set(names)) == 22
+        assert len(names) == 14 and len(set(names)) == 14
         assert names[:3] == ["P01_L", "P01_R", "P02_L"]
 
 

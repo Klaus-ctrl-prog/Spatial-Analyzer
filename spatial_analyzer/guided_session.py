@@ -14,7 +14,7 @@ echte REW-/KEF-Sitzung.
 und das Starten des Sweeps bleiben Handarbeit, siehe
 `claude/rew_automatisierung_befunde.md`), übernimmt aber die Schritte
 daneben: Erkennung der neu entstandenen Messung über die REW-API, einheitliche
-Benennung (`P01..P11` bzw. `ABA_A1/B/A2_P01..P11` für das Wohnzimmer-Profil,
+Benennung (`P01..P07` bzw. `ABA_A1/B/A2_P01..P07` für das Wohnzimmer-Profil (Rev. 27),
 `C01..C09` für das Smart-453-Profil), Sofort-QC (Clipping, Rauschboden,
 A1/A2-Drift) und ein lokales Session-Manifest.
 
@@ -118,9 +118,11 @@ class SessionProfile:
 
 
 def _wohnzimmer_profile() -> SessionProfile:
-    # P01..P11: Sofamitte + 10 Wanderpositionen, Benennungsschema aus
-    # raum_akustik.md Abschnitt 13 (Kampagne MIMO2703, "P01..P11").
-    position_ids = tuple(f"P{i:02d}" for i in range(1, 12))
+    # P01..P07: Sofamitte + 6 Positionen im Hoerbereich, Messplan
+    # raum_akustik.md Rev. 27 (30.11.2026, Abschnitt 16.7; vorher P01..P11).
+    # Im Tiefbass sind alle Sofapositionen korreliert (lambda/2 ~ 3,4 m bei
+    # 50 Hz); 7 Positionen erfuellen alle Auswerte-Mindestzahlen.
+    position_ids = tuple(f"P{i:02d}" for i in range(1, 8))
     return SessionProfile(
         name="wohnzimmer",
         position_ids=position_ids,
@@ -228,7 +230,7 @@ def build_measurement_name(
     channel: str | None = None,
     aba_state: str | None = None,
 ) -> str:
-    """Benennungsschema: `P01..P11`/`C01..C09` als Basis, `_L`/`_R`-Suffix
+    """Benennungsschema: `P01..P07`/`C01..C09` als Basis, `_L`/`_R`-Suffix
     für Einzelkanal-Messungen, `ABA_`-Präfix für die A-B-A-Folge (siehe
     raum_akustik.md Abschnitt 10 Punkt 19: 'Dateinamen getrennt halten')."""
     if aba_state is not None:

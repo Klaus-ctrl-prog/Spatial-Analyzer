@@ -6,7 +6,7 @@
   - Raummaße: `5,72 × 3,72 × 2,40 m` (theoretische axiale Modenkandidaten als Modellwerte: ~30,0 Hz [1. Länge], ~46,1 Hz [1. Breite], ~60,0 Hz [2. Länge], ~71,5 Hz [1. Höhe]).
   - Wiedergabekette: KEF LS50 Wireless Gen1 + Saxx DS 120 DSP (Einzel-Subwoofer).
   - Messtechnik: UMIK-1 mit 90°-Kalibrierdatei, REW Sinus-Sweeps mit akustischer Timing-Referenz.
-  - Messraster: Sofamitte + 10 Wanderpositionen (11 Positionen), jeweils getrennt für Links (`L`) und Rechts (`R`), plus `L + R`-Summenmessung an der Sofamitte und getrennte Einzelmessungen (`L`, `R`, `Saxx`) für das Subwoofer-Alignment.
+  - Messraster: Sofamitte + 10 Wanderpositionen (11 Positionen; **seit raum_akustik.md Rev. 27 vom 30.11.2026: 7 Positionen P01–P07**, die Auswertung arbeitet mit jeder Anzahl ab 3), jeweils getrennt für Links (`L`) und Rechts (`R`), plus `L + R`-Summenmessung an der Sofamitte und getrennte Einzelmessungen (`L`, `R`, `Saxx`) für das Subwoofer-Alignment.
 - **Abgrenzung:** Ein möglicher späterer Auto-/Car-Audio-Export (z. B. Mosconi-DSP mit Laufzeit in `ms`/`cm` und Phasentabelle) ist ausdrücklich **nicht** Teil des Projekt-Kerns, sondern nur als offener späterer Erweiterungspunkt (GitHub-Issue) vorgemerkt.
 
 ## 2. Verbindliche Arbeits- & Sicherheitsregeln
