@@ -66,6 +66,22 @@ DEFAULT_OCTAVE_WINDOW = 1.0
 DEFAULT_SPATIAL_TOLERANCE_HZ = 2.0
 DEFAULT_SPATIAL_PRESENCE_THRESHOLD = 0.7
 
+# Gueltigkeitspruefung der Terz-Abklingzeit (validated_decay_time), vermessen
+# an synthetischen Moden-IRs mit bekannter Wahrheit (tests/synthetic_rooms.py,
+# 30.11.2026): Die Terzschaetzung ist nur verlaesslich, wenn das Bandfilter
+# deutlich schneller ausschwingt als der Raum (B*T60 >= ~5). Darunter misst sie
+# das Filter selbst (bis +380 %) oder faellt in dessen Hauptkeule (-40 %).
+# Kriterium: Terz- und 2/3-Oktav-Schaetzung stimmen auf 15 % ueberein UND das aus
+# der Terzschaetzung folgende B*T60 ist >= 4,8. Ergebnis im Sweep (B*T60
+# 1-14, 32-160 Hz, 4 Phasen): max. 9,9 % Fehler bei angenommenen Werten,
+# kein gueltiger Fall (B*T60 >= 5,2) verworfen; Rauschen, Druckknoten und
+# Schwebung mit einer Nachbarmode werden verworfen. 2/3 statt 1 Oktave: eine
+# Nachbarmode ausserhalb der Terz (z. B. 75 Hz neben 63 Hz) verfaelscht die
+# Vergleichsschaetzung sonst und verwirft einen korrekten Terzwert.
+DECAY_VALIDATION_BANDWIDTH_OCT = 2.0 / 3.0
+DECAY_MAX_BAND_DISAGREEMENT = 0.15
+DECAY_MIN_ESTIMATED_BT = 4.8
+
 # Kalibriert gegen Fazenda, Stephenson & Goldberg (2015), Abschnitt
 # "Conclusion", "artificial stimuli"-Mittelwerte (siehe Modul-Docstring für
 # die genauen Zitatstellen und die bewusst nicht aufgeloeste Knick-Frage).
@@ -313,6 +329,44 @@ def narrowband_decay_time(
     if decay_time_s * abs(lower_db) / 60.0 > decay_db.size * sample_interval_s:
         return float("nan")
     return decay_time_s
+
+
+def validated_decay_time(
+    ir_samples: np.ndarray,
+    sample_interval_s: float,
+    center_freq_hz: float,
+    bandwidth_oct: float = 1.0 / 3.0,
+) -> float:
+    """Terz-Abklingzeit mit Gueltigkeitspruefung (fail-closed), sonst NaN.
+
+    `narrowband_decay_time` liefert auch dann einen Wert, wenn das Bandfilter
+    das Ergebnis dominiert (kurze Abklingzeit im tiefen Bass), wenn reines
+    Rauschen eine Scheinabklingzeit erzeugt, oder wenn im Druckknoten bzw.
+    bei Schwebung eine Nachbarmode gemessen wird. Diese Funktion gibt nur
+    dann einen Wert zurueck, wenn
+
+    1. die Schaetzung mit einem 2/3-Oktav-Filter (anderes Filter-Eigenabklingen)
+       auf `DECAY_MAX_BAND_DISAGREEMENT` uebereinstimmt, und
+    2. das Bandbreite-Zeit-Produkt der Schaetzung mindestens
+       `DECAY_MIN_ESTIMATED_BT` betraegt.
+
+    Begruendung und Messwerte siehe Konstanten oben und
+    tests/test_synthetic_ground_truth.py. Bezug: docs/SPECIFICATION.md
+    Abschnitt 3.D.1.
+    """
+    estimate = narrowband_decay_time(ir_samples, sample_interval_s, center_freq_hz, bandwidth_oct)
+    if not np.isfinite(estimate):
+        return float("nan")
+    factor = 2.0 ** (bandwidth_oct / 2.0)
+    bandwidth_hz = center_freq_hz * (factor - 1.0 / factor)
+    if estimate * bandwidth_hz < DECAY_MIN_ESTIMATED_BT:
+        return float("nan")
+    check = narrowband_decay_time(
+        ir_samples, sample_interval_s, center_freq_hz, DECAY_VALIDATION_BANDWIDTH_OCT
+    )
+    if not np.isfinite(check) or abs(estimate / check - 1.0) > DECAY_MAX_BAND_DISAGREEMENT:
+        return float("nan")
+    return estimate
 
 
 def perceptual_threshold_s(freq_hz: float) -> float:

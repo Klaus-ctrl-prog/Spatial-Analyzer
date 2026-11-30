@@ -57,7 +57,7 @@ from spatial_analyzer.bass_resonance import (
     compare_to_room_model,
     evaluate_decay_against_threshold,
     find_peak_candidates,
-    narrowband_decay_time,
+    validated_decay_time,
     spatial_consistency,
 )
 from spatial_analyzer.biquad_preview import PeakingFilter
@@ -309,7 +309,7 @@ def _confirm_mode_candidates(
             ir_samples = np.asarray(reference_ir["samples"], dtype=np.float64)
             dt = float(reference_ir["sample_interval_s"])
             try:
-                decay_s = narrowband_decay_time(ir_samples, dt, cand.freq_hz)
+                decay_s = validated_decay_time(ir_samples, dt, cand.freq_hz)
                 decay_eval = evaluate_decay_against_threshold(decay_s, cand.freq_hz)
                 decay_confirmed = decay_eval.exceeds_perceptual_threshold
             except ValueError:

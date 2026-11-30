@@ -15,10 +15,10 @@ zu 380 % UEBERschaetzt (es wird das Filter selbst gemessen; Dirac-Boden z. B.
 0,79 s bei 32 Hz, 0,40 s bei 63 Hz). Typischer Wohnraum: 40 Hz, T60 0,3 s
 -> B*T60 2,8. Ein Fix muss beide Richtungen abdecken.
 
-Die als `xfail(strict=True)` markierten Tests beschreiben das gewuenschte
-fail-closed-Verhalten. Sie schlagen um, sobald ein Fix das Verhalten
-aendert, und muessen dann bewusst angepasst werden. Ein Fix ist ein eigenes
-Paket mit eigener Freigabe.
+Die als `xfail(strict=True)` markierten Tests dokumentieren die Grenzen der
+ROHEN Terzschaetzung `narrowband_decay_time` (unveraendert). Der Fix ist
+`validated_decay_time` (Terz/2/3-Oktav-Abgleich + Mindest-B*T60 der Schaetzung),
+die die Pipeline seit 30.11.2026 nutzt; siehe TestValidatedDecayTime unten.
 """
 
 import math
@@ -26,7 +26,7 @@ import math
 import numpy as np
 import pytest
 
-from spatial_analyzer.bass_resonance import narrowband_decay_time
+from spatial_analyzer.bass_resonance import narrowband_decay_time, validated_decay_time
 from tests.synthetic_rooms import FS, Mode, axial_mode_amplitude, bt_product, modal_ir, third_octave_bandwidth_hz
 
 DT = 1.0 / FS
@@ -145,3 +145,55 @@ class TestKnownFindings:
     @pytest.mark.parametrize("freq_hz,seed", [(32, 6), (32, 15), (40, 2), (50, 1)])
     def test_noise_false_alarm_low_bass(self, freq_hz, seed):
         assert math.isnan(_noise_estimate(freq_hz, seed))
+
+
+class TestValidatedDecayTime:
+    """Fix der Befunde 1-4: angenommene Werte sind genau, alles andere ist NaN."""
+
+    @staticmethod
+    def _accepted_error(freq_hz, t60_s, phase):
+        est = validated_decay_time(modal_ir([Mode(freq_hz, t60_s, phase_rad=phase)]), DT, freq_hz)
+        return None if math.isnan(est) else abs(est - t60_s) / t60_s
+
+    @pytest.mark.parametrize("freq_hz", [32, 40, 63, 100, 160])
+    def test_dense_sweep_accepted_values_within_10_percent(self, freq_hz):
+        for bt in np.arange(1.0, 14.01, 0.2):
+            for ph in (0.0, 1.6):
+                err = self._accepted_error(freq_hz, _t60_for_bt(freq_hz, bt), ph)
+                assert err is None or err <= 0.10, f"B*T60 {bt:.1f}: {err:.1%}"
+
+    @pytest.mark.parametrize("freq_hz", [32, 63, 160])
+    @pytest.mark.parametrize("bt", [5.2, 5.5, 6.5, 8.0, 10.0])
+    def test_valid_region_is_not_rejected(self, freq_hz, bt):
+        for ph in PHASES:
+            assert self._accepted_error(freq_hz, _t60_for_bt(freq_hz, bt), ph) is not None
+
+    @pytest.mark.parametrize("freq_hz,t60_s", [(40, 0.3), (63, 0.2), (32, 0.45), (32, 0.15)])
+    def test_finding_1_low_bt_rejected(self, freq_hz, t60_s):
+        for ph in PHASES:
+            est = validated_decay_time(modal_ir([Mode(freq_hz, t60_s, phase_rad=ph)]), DT, freq_hz)
+            assert math.isnan(est) or abs(est - t60_s) / t60_s <= 0.10
+
+    @pytest.mark.parametrize("amplitude", [0.01, 0.03, 0.1, 0.3])
+    def test_findings_2_3_node_and_beating_rejected(self, amplitude):
+        ir = modal_ir([Mode(63, 0.8, amplitude=amplitude), Mode(72, 0.4, phase_rad=1.0)])
+        est = validated_decay_time(ir, DT, 63.0)
+        assert math.isnan(est) or abs(est - 0.8) / 0.8 <= 0.10
+
+    @pytest.mark.parametrize("freq_hz", [32, 40, 50, 63, 100])
+    def test_finding_4_noise_never_gives_value(self, freq_hz):
+        for seed in range(50):
+            ir = np.random.default_rng(seed).normal(0.0, 1.0, int(3 * FS))
+            assert math.isnan(validated_decay_time(ir, DT, freq_hz))
+
+    @pytest.mark.parametrize("neighbour_hz", [75, 80, 85])
+    def test_neighbour_outside_third_does_not_reject_correct_value(self, neighbour_hz):
+        ir = modal_ir([Mode(63, 0.8), Mode(neighbour_hz, 0.4, phase_rad=1.0)])
+        est = validated_decay_time(ir, DT, 63.0)
+        assert abs(est - 0.8) / 0.8 <= 0.05
+
+    def test_common_decay_across_positions_still_found(self):
+        for x in (0.5, 1.2, 4.0, 5.3):
+            amp = abs(axial_mode_amplitude(1, x, 5.72))
+            est = validated_decay_time(modal_ir([Mode(30.0, 1.5, amplitude=amp)], noise_rms=1e-7), DT, 30.0)
+            assert abs(est - 1.5) / 1.5 <= 0.05
