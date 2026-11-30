@@ -53,7 +53,8 @@ from typing import Any, Protocol
 import numpy as np
 
 from spatial_analyzer.grid import interpolate_to_grid, r160_grid
-from spatial_analyzer.provenance import analyzer_build_info, file_sha256, measurement_provenance
+from spatial_analyzer import __version__
+from spatial_analyzer.provenance import file_sha256, measurement_provenance
 from spatial_analyzer.rew_client import RewApiError
 
 REFERENCE_SOURCE_POSITION = "P01"
@@ -222,7 +223,7 @@ def _measurement_meta(client: _RewClient, uuid: str) -> dict[str, Any] | None:
     Abruf nicht moeglich, wird None eingetragen statt den Import abzubrechen."""
     try:
         meta = client.get_measurement_meta(uuid)
-    except (RewApiError, OSError, ValueError, KeyError, TypeError):
+    except (RewApiError, OSError, ValueError, KeyError, TypeError, AttributeError):
         return None
     return meta if isinstance(meta, dict) else None
 
@@ -272,8 +273,11 @@ def build_pipeline_input(
     result: dict[str, Any] = {
         "positions": positions,
         "provenance": {
+            # Nur die Paketversion, kein Git-Commit/Python: derselbe REW-Stand
+            # ergibt beim erneuten Import dieselben Bytes (run_id stabil).
+            # Commit und Python stehen in report.json (pipeline.py).
             "tool": "spatial_analyzer import-rew",
-            **analyzer_build_info(),
+            "analyzer_version": __version__,
             "manifest_run_id": manifest.get("run_id"),
             "timing_qc": manifest.get("timing_qc"),
             "phase_imported": with_phase,

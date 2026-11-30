@@ -24,8 +24,8 @@ from spatial_analyzer import __version__
 REW_META_FIELDS: dict[str, str] = {
     "rewVersion": "rew_version",
     "sampleRate": "sample_rate_hz",
-    "micCalPath": "mic_cal_path",
-    "soundcardCalPath": "soundcard_cal_path",
+    "micCalPath": "mic_cal_file",
+    "soundcardCalPath": "soundcard_cal_file",
     "date": "date",
 }
 
@@ -40,12 +40,18 @@ def file_sha256(path: str | Path | None) -> str | None:
         return None
 
 
+def _basename(path: str) -> str:
+    """Dateiname unabhaengig vom Pfadtrenner (REW liefert Windows-Pfade)."""
+    return path.replace("\\", "/").rsplit("/", 1)[-1]
+
+
 def _git(args: list[str], cwd: Path) -> str | None:
     try:
         out = subprocess.run(
-            ["git", *args], cwd=cwd, capture_output=True, text=True, timeout=5, check=True
+            ["git", *args], cwd=cwd, capture_output=True, text=True,
+            encoding="utf-8", errors="replace", timeout=5, check=True,
         )
-    except (OSError, subprocess.SubprocessError):
+    except (OSError, ValueError, subprocess.SubprocessError):
         return None
     return out.stdout.strip()
 
@@ -71,15 +77,22 @@ def measurement_provenance(meta: dict[str, Any] | None, ir_windows_raw: dict[str
 
     `meta` ist die Antwort von `GET /measurements/{uuid}` (oder None, wenn
     nicht abrufbar). Der Hash der Mikrofon-Kalibrierdatei wird nur
-    berechnet, wenn der von REW gemeldete Pfad lokal lesbar ist.
+    berechnet, wenn der von REW gemeldete Pfad lokal lesbar ist; ausgegeben
+    wird nur der Dateiname, nie der volle Pfad.
     """
     result: dict[str, Any] = {key: None for key in REW_META_FIELDS.values()}
+    mic_cal_full: str | None = None
     if isinstance(meta, dict):
         for rew_key, key in REW_META_FIELDS.items():
             value = meta.get(rew_key)
             if isinstance(value, (str, int, float)) and not isinstance(value, bool):
                 result[key] = value
-    cal = result["mic_cal_path"]
-    result["mic_cal_sha256"] = file_sha256(cal) if isinstance(cal, str) else None
+        if isinstance(meta.get("micCalPath"), str):
+            mic_cal_full = meta["micCalPath"]
+    # Datenschutz: nur Dateinamen, keine lokalen Pfade (Benutzername) in Ausgaben.
+    for key in ("mic_cal_file", "soundcard_cal_file"):
+        value = result[key]
+        result[key] = _basename(value) if isinstance(value, str) and value else None
+    result["mic_cal_sha256"] = file_sha256(mic_cal_full)
     result["ir_windows"] = dict(ir_windows_raw) if isinstance(ir_windows_raw, dict) else None
     return result

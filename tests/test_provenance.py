@@ -21,6 +21,8 @@ class TestMeasurementProvenance:
         )
         assert result["rew_version"] == "5.40"
         assert result["sample_rate_hz"] == 48000
+        assert result["mic_cal_file"] == "7029991_90deg.txt"  # kein Pfad
+        assert result["soundcard_cal_file"] is None
         assert result["mic_cal_sha256"] == hashlib.sha256(cal.read_bytes()).hexdigest()
         assert result["ir_windows"] == {"leftWindowType": "Tukey"}
 
@@ -28,14 +30,29 @@ class TestMeasurementProvenance:
         result = measurement_provenance({"rewVersion": True, "micCalPath": "C:/gibt/es/nicht.txt"}, None)
         assert result["rew_version"] is None
         assert result["sample_rate_hz"] is None
-        assert result["mic_cal_path"] == "C:/gibt/es/nicht.txt"
+        assert result["mic_cal_file"] == "nicht.txt"
         assert result["mic_cal_sha256"] is None
         assert result["ir_windows"] is None
         assert measurement_provenance(None, None)["rew_version"] is None
+        assert measurement_provenance(["kein", "dict"], None)["rew_version"] is None
+
+    def test_windows_path_reduced_to_file_name(self):
+        result = measurement_provenance({"micCalPath": r"C:\Users\Name\cal\7029991.txt"}, None)
+        assert result["mic_cal_file"] == "7029991.txt"
 
     def test_file_sha256_unreadable_is_none(self, tmp_path):
         assert file_sha256(None) is None
         assert file_sha256(tmp_path / "fehlt.json") is None
+
+    def test_git_decode_error_does_not_abort(self, monkeypatch):
+        import subprocess
+
+        def boom(*args, **kwargs):
+            raise UnicodeDecodeError("cp1252", bytes([0x81]), 0, 1, "undefined")
+
+        monkeypatch.setattr(subprocess, "run", boom)
+        info = analyzer_build_info()
+        assert info["git_commit"] is None and info["git_dirty"] is None
 
     def test_build_info_has_version(self):
         info = analyzer_build_info()
@@ -63,6 +80,21 @@ class TestImportProvenance:
         assert len(result["positions"]) == 3
         assert all(r["rew_version"] is None for r in result["provenance"]["measurements"])
 
+    def test_client_without_meta_method_does_not_abort(self):
+        client = FakeRewClient()
+        client.get_measurement_meta = None  # nicht aufrufbar -> TypeError
+        result = build_pipeline_input(_manifest(_lr_entries()), client)
+        assert all(r["rew_version"] is None for r in result["provenance"]["measurements"])
+
+    def test_reimport_is_byte_identical(self, tmp_path):
+        manifest_path = tmp_path / "session_manifest.json"
+        manifest_path.write_text(json.dumps(_manifest(_lr_entries())), encoding="utf-8")
+        a, b = tmp_path / "a.json", tmp_path / "b.json"
+        import_from_manifest(manifest_path, a, FakeRewClient())
+        import_from_manifest(manifest_path, b, FakeRewClient())
+        assert a.read_bytes() == b.read_bytes()
+        assert "git_commit" not in json.loads(a.read_text(encoding="utf-8"))["provenance"]
+
     def test_manifest_hash_written_and_input_still_valid(self, tmp_path):
         manifest_path = tmp_path / "session_manifest.json"
         manifest_path.write_text(json.dumps(_manifest(_lr_entries())), encoding="utf-8")
@@ -87,6 +119,38 @@ class TestReportProvenance:
         assert prov["input_sha256"] == hashlib.sha256(input_path.read_bytes()).hexdigest()
         assert prov["analyzer_version"]
         assert prov["input_provenance"]["measurements"][0]["rew_version"] == "5.40"
+
+    def test_cal_hash_reaches_report_without_path(self, tmp_path):
+        cal = tmp_path / "7029991_90deg.txt"
+        cal.write_text("20 0.0\n", encoding="utf-8")
+        client = FakeRewClient()
+        client.mic_cal_path = str(cal)
+        manifest_path = tmp_path / "session_manifest.json"
+        manifest_path.write_text(json.dumps(_manifest(_lr_entries())), encoding="utf-8")
+        input_path = tmp_path / "input.json"
+        import_from_manifest(manifest_path, input_path, client, (5.72, 3.72, 2.40))
+        run_pipeline(input_path, tmp_path / "out")
+        text = (tmp_path / "out" / "report.json").read_text(encoding="utf-8")
+        row = json.loads(text)["provenance"]["input_provenance"]["measurements"][0]
+        assert row["mic_cal_file"] == "7029991_90deg.txt"
+        assert row["mic_cal_sha256"] == hashlib.sha256(cal.read_bytes()).hexdigest()
+        assert str(tmp_path.name) not in text  # kein lokaler Pfad im Bericht
+
+    def test_provenance_does_not_change_gate_or_filters(self, tmp_path):
+        data = build_pipeline_input(
+            _manifest(_lr_entries(), timing_qc={"status": "OK", "reason": "Test"}),
+            FakeRewClient(),
+            (5.72, 3.72, 2.40),
+        )
+        bare = {k: v for k, v in data.items() if k != "provenance"}
+        results = []
+        for name, payload in (("mit", data), ("ohne", bare)):
+            path = tmp_path / f"{name}.json"
+            path.write_text(json.dumps(payload), encoding="utf-8")
+            report = run_pipeline(path, tmp_path / f"out_{name}")
+            d = report.to_dict()
+            results.append((d["empfehlungen"], d["modellannahmen"], d["messwerte"]))
+        assert results[0] == results[1]
 
     def test_input_without_provenance_gives_none(self, tmp_path):
         input_path = tmp_path / "input.json"
