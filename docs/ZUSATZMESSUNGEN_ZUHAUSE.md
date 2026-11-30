@@ -1,6 +1,6 @@
 # Zusatzmessungen zu Hause (Messkette und Wiederholbarkeit)
 
-Stand: 30.11.2026. Diese Messungen kommen zusätzlich zur Messung mit mehreren Positionen und dauern etwa 20 Minuten. Sie dienen als Grundlage für:
+Stand: 30.11.2026. Diese Messungen kommen zusätzlich zur Messung mit mehreren Positionen und dauern etwa 25 Minuten. Sie dienen als Grundlage für:
 - die Gegenprüfung der Klirrdaten im rew-distortion-analyzer (Issue #2),
 - die Wiederholbarkeit E0 der Kontrollinstanz.
 
@@ -18,9 +18,21 @@ Prinzip: Bleibt die Ansteuerung gleich, bleibt auch der relative Klirr des Lauts
 1. Ein Lautsprecher (KEF links), Mikrofon auf Achse, **Abstand 1 m**. Sweep mit Distortion-Auswertung, Titel `MK_1m_L1`.
 2. Ansteuerung **unverändert lassen**, Mikrofon auf **0,5 m** (etwa +6 dB am Mikrofon). Titel `MK_05m_L1`.
 3. Pegel um 6 dB anheben und beide Abstände wiederholen (`MK_1m_L2`, `MK_05m_L2`).
-4. Auswertung: H2 und H3 in % im Bereich 300 Hz–3 kHz vergleichen. Den Bass nicht verwenden, dort dominiert der Raum.
-   - Gleicher Klirr bei gleicher Ansteuerung, unabhängig vom Abstand: Der Klirr kommt vom Lautsprecher.
-   - Der Klirr steigt mit dem Schalldruck am Mikrofon: Das Mikrofon trägt bei. Diesen Pegel als Grenze der Messkette notieren.
+4. Auswertung nur dort, wo **ein** Treiber Grundwelle und Harmonische abstrahlt.
+   - Die Grundwelle liegt bei 300–600 Hz, wenn die Trennfrequenz der KEF laut Datenblatt ≥ 2 kHz ist. Dann liegt auch H3 noch darunter.
+   - Den Bass nicht verwenden, dort dominiert der Raum.
+   - **Nicht unter 0,5 m gehen:** Im Nahfeld des Koax-Lautsprechers ändert sich das Verhältnis der Treiber. Hn ändert sich dann mit dem Abstand, obwohl das Mikrofon sauber misst.
+5. Entscheidungsregel. Benötigt werden:
+   - ΔL: Zunahme des Schalldrucks am Mikrofon von 1 m auf 0,5 m (gemessen, etwa 6 dB)
+   - ΔHn: Änderung der Harmonischen n relativ zur Grundwelle in dB
+   - R: Wiederholbarkeit aus Abschnitt E (Streuung von REP_1–3, ersatzweise ±1 dB)
+
+   Bewertung:
+   - |ΔHn| ≤ R: Der Klirr stammt vom **Lautsprecher**.
+   - ΔHn ≈ (n−1)·ΔL (H2 etwa +ΔL, H3 etwa +2·ΔL): Der Klirr stammt vom **Mikrofon**. Diesen Schalldruck als Grenze der Messkette notieren.
+   - Dazwischen: **gemischt / INCONCLUSIVE**. Den Wert nicht als Klirr des Lautsprechers verwenden.
+
+   Hintergrund: Bei schwacher Nichtlinearität wächst die relative n-te Harmonische mit (n−1) dB je dB Pegel. Der Abstand ändert nur den Pegel am Mikrofon, nicht den Arbeitspunkt des Lautsprechers.
 
 ## D. Zwei-Lautsprecher-IMD (Eigen-IMD des Mikrofons ohne Referenzmikrofon)
 
@@ -45,6 +57,23 @@ Prinzip: Jeder Lautsprecher spielt nur einen Ton. In keinem Lautsprecher können
 2. **Eine Position dreimal messen** (Hörplatz, Mikrofon nicht bewegen; Titel `REP_1`, `REP_2`, `REP_3`). Zum Schluss noch einmal nach erneutem Aufstellen messen (`REP_4`).
    - REP_1 bis REP_3 zeigen das Messrauschen.
    - REP_4 zeigt den Einfluss der Positionierung.
+
+## F. Limiter-Test (Aktivlautsprecher, etwa 5 Minuten)
+
+Ziel: herausfinden, ob ein DSP-Limiter in der KEF eingreift, und ihn von mechanischer Verzerrung unterscheiden.
+
+1. RTA laufen lassen, Mikrofon auf dem Hörplatz. Generator „Dual tone“: **f1 = 1000 Hz** mit festem, moderatem Pegel. Den Pegel von f1 im RTA notieren (`LIM_ref`).
+2. **f2 = 40 Hz** zuschalten und in Schritten von 3 dB lauter machen, bis die KEF hörbar an ihre Grenze kommt. Bei jedem Schritt notieren:
+   - Pegel von 1000 Hz,
+   - Pegel von 40 Hz,
+   - H2 und H3 von 40 Hz (80/120 Hz).
+3. Auswertung:
+   - **1 kHz sinkt**, sobald 40 Hz laut wird („Pumpen“): ein Limiter oder Kompressor greift ein.
+   - **40 Hz wächst nicht mehr mit, H2/H3 bleiben klein:** saubere Pegelreduktion, also ein DSP-Limiter.
+   - **40 Hz komprimiert, und H2/H3 steigen stark:** mechanische Grenze des Treibers (Auslenkung).
+4. Zusätzlich den Zeitverlauf prüfen: Den lautesten Schritt 30 s halten. Ändert sich der 1-kHz-Pegel in den ersten Sekunden (Attack/Release), ist das ein DSP. Langsames Absinken über Minuten deutet auf Wärme hin.
+
+Speichern als RTA-Messungen `LIM_00`, `LIM_03`, `LIM_06` usw. (Zahl = dB über dem Startpegel von 40 Hz).
 
 ## Ablage
 
