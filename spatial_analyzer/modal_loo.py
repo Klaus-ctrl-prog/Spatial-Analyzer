@@ -1,0 +1,217 @@
+"""Paket D (PROTOTYP, nicht in der Pipeline): Leave-One-Out-Vorhersage nach Kontrollinstanz K1.
+
+Methode (festgelegt 30.11.2026 an fremden Daten, ISOBEL; vor der eigenen Wohnzimmer-Messung):
+1. Zurueckgehaltene Position p weglassen; Modalfit (`fit_modes`, gleitende Baender) nur auf den
+   uebrigen Positionen, einschliesslich Modellwahl. Doppelte Treffer benachbarter Baender
+   (< `DEDUPE_HZ`) werden zusammengefasst.
+2. Modenform je bestaetigter Mode: Kandidaten sind Rechteckraum-Moden innerhalb `SHAPE_REL_TOL`
+   der Frequenz; gewaehlt wird die Form psi_n, deren Muster a_i ~ A * psi_n(x_i) die komplexen
+   Amplituden der Trainingspositionen am besten erklaert (kleinste relative Restabweichung).
+   Liegt diese ueber `MAX_SHAPE_RESIDUAL`, wird die Mode nicht vorhergesagt (fail-closed).
+3. Vorhersage an p: c_k = A_k * psi_k(x_p); Spektrum des Ausklingteils ab dem gemeinsamen Start
+   (`common_start_s` der Trainings-IRs) ueber `duration_s` (gekuerzt auf die kuerzeste IR, unter 0,5 s
+   fail-closed) aus der Summe der Moden (geschlossene
+   Form fuer endliche Dauer).
+4. Messung: Spektrum desselben Ausklingteils der gemessenen IR an p.
+5. Pegel in dB mit 1/12-Oktav-Glaettung (Energiemittel) an den Pruef-Frequenzen = Frequenzen der
+   bestaetigten Moden im Bereich `F_LO`-`F_HI`. Dieselbe Mode aus Nachbarbaendern zaehlt einmal. Fehler je Durchlauf = Median |Modell - Messung|;
+   Basislinie = energetischer Mittelwert der Trainingspositionen.
+6. K1 BESTANDEN, wenn das Modell in >= 75 % der Durchlaeufe kleiner ist als die Basislinie UND der
+   Median der Modellfehler <= 3 dB. Durchlaeufe mit < 2 vorhergesagten Moden zaehlen als nicht
+   besser. NICHT BEWERTBAR, wenn der Fit ueber alle Positionen < 2 Moden im Bereich bestaetigt.
+
+Grenze: Die Modenform setzt einen annaehernd quaderfoermigen Raum voraus (bekannte Masse,
+Koordinaten je Position). Bewertet wird der Ausklingteil (ab Direktschall + Start-Offset), nicht
+der Direktschall.
+"""
+
+from __future__ import annotations
+
+import itertools
+import math
+from dataclasses import dataclass
+
+import numpy as np
+
+from spatial_analyzer.modal_fit import (
+    DEFAULT_DURATION_S,
+    DEFAULT_START_OFFSET_S,
+    LN_1000,
+    common_start_s,
+    fit_modes,
+)
+
+C_SOUND = 343.0
+F_LO, F_HI = 30.0, 150.0
+DEDUPE_HZ = 0.4
+SHAPE_REL_TOL = 0.08
+MAX_SHAPE_RESIDUAL = 0.7
+SMOOTH_POINTS = 15
+K1_SHARE = 0.75
+K1_MAX_MEDIAN_DB = 3.0
+
+
+@dataclass(frozen=True)
+class FoldResult:
+    held_out: int
+    n_modes: int
+    test_freqs_hz: tuple[float, ...]
+    model_err_db: float | None
+    baseline_err_db: float | None
+
+    @property
+    def model_better(self) -> bool:
+        return (self.model_err_db is not None and self.baseline_err_db is not None
+                and self.n_modes >= 2 and self.model_err_db < self.baseline_err_db)
+
+
+@dataclass(frozen=True)
+class K1Result:
+    verdict: str  # BESTANDEN / NICHT BESTANDEN / NICHT BEWERTBAR
+    share_model_better: float
+    median_model_err_db: float | None
+    folds: tuple[FoldResult, ...]
+
+
+def rect_modes(room: tuple[float, float, float], fmax: float, c: float = C_SOUND):
+    """Rechteckraum-Moden (f, (nx, ny, nz)) bis `fmax`."""
+    maxn = [int(2 * fmax * length / c) + 1 for length in room]
+    out = []
+    for n in itertools.product(*(range(m + 1) for m in maxn)):
+        if any(n):
+            f = c / 2 * math.sqrt(sum((a / b) ** 2 for a, b in zip(n, room)))
+            if f <= fmax:
+                out.append((f, n))
+    return sorted(out)
+
+
+def mode_shape(n, pos, room) -> float:
+    return math.prod(math.cos(a * math.pi * x / length) for a, x, length in zip(n, pos, room))
+
+
+def _dedupe_tol_hz(m) -> float:
+    """Gleiche Mode aus Nachbarbaendern: max(DEDUPE_HZ, 0,3 * Modenbreite 2,2/T60)."""
+    return max(DEDUPE_HZ, 0.3 * LN_1000 / (math.pi * m.t60_s))
+
+
+def fit_all_bands(irs, sample_interval_s, centers, f_lo=F_LO, f_hi=F_HI, map_fn=map, **kwargs):
+    """Bestaetigte Moden aller Baender im Bereich. Treffer verschiedener Baender innerhalb der
+    Toleranz (`_dedupe_tol_hz`) gelten als dieselbe Mode (schmalstes CI gewinnt); Moden aus
+    demselben Band werden nie zusammengefasst (dort sind sie bereits getrennt aufgeloest)."""
+    def one(fc):
+        try:
+            return list(fit_modes(irs, sample_interval_s, fc, **kwargs).modes)
+        except ValueError:
+            return []
+    tagged = [(m, b) for b, ms in enumerate(map_fn(one, centers)) for m in ms if f_lo <= m.freq_hz <= f_hi]
+    tagged.sort(key=lambda mb: mb[0].freq_hz)
+    out: list[tuple] = []
+    for m, b in tagged:
+        if out:
+            prev, prev_bands = out[-1]
+            if b not in prev_bands and abs(m.freq_hz - prev.freq_hz) < max(_dedupe_tol_hz(m), _dedupe_tol_hz(prev)):
+                width = lambda c: c.t60_ci_s[1] - c.t60_ci_s[0]  # noqa: E731
+                out[-1] = (m if width(m) < width(prev) else prev, prev_bands | {b})
+                continue
+        out.append((m, {b}))
+    return [m for m, _ in out]
+
+
+def assign_shape(mode, positions, room, candidates):
+    """(n, A, Restabweichung) der am besten passenden Rechteckmode oder None."""
+    a = np.array(mode.analytic_amplitudes)
+    best = None
+    for f, n in candidates:
+        if abs(f - mode.freq_hz) > SHAPE_REL_TOL * mode.freq_hz:
+            continue
+        psi = np.array([mode_shape(n, p, room) for p in positions])
+        den = float(np.sum(psi ** 2))
+        if den < 1e-6:
+            continue
+        amp = complex(np.sum(psi * a) / den)
+        resid = float(np.linalg.norm(a - amp * psi) / max(np.linalg.norm(a), 1e-300))
+        if best is None or resid < best[2]:
+            best = (n, amp, resid)
+    if best is None or best[2] > MAX_SHAPE_RESIDUAL:
+        return None
+    return best
+
+
+def _smooth_freqs(f0: float) -> np.ndarray:
+    return f0 * 2.0 ** np.linspace(-1 / 24, 1 / 24, SMOOTH_POINTS)
+
+
+def measured_tail_power(ir, sample_interval_s, t_start, duration_s, freqs) -> np.ndarray:
+    """1/12-Oktav-geglaettete Leistung |X|^2 des Ausklingteils [t_start, t_start+duration) je Frequenz."""
+    i0 = int(round(t_start / sample_interval_s))
+    n = min(int(round(duration_s / sample_interval_s)), len(ir) - i0)
+    x = np.asarray(ir[i0:i0 + n], dtype=np.float64)
+    tt = np.arange(n) * sample_interval_s
+    out = []
+    for f0 in freqs:
+        fs_ = _smooth_freqs(f0)
+        spec = np.exp(-2j * np.pi * np.outer(fs_, tt)) @ x * sample_interval_s
+        out.append(float(np.mean(np.abs(spec) ** 2)))
+    return np.array(out)
+
+
+def predicted_tail_power(modes, amps, t_start, duration_s, freqs) -> np.ndarray:
+    """Wie `measured_tail_power`, aber aus der Modensumme mit komplexen Amplituden `amps` (Bezug je
+    Mode: deren t_ref_s). Positiver Frequenzanteil: X(f) = sum 1/2 * c * (e^{sD} - 1)/s."""
+    out = []
+    for f0 in freqs:
+        fs_ = _smooth_freqs(f0)
+        spec = np.zeros(fs_.size, dtype=complex)
+        for m, c in zip(modes, amps):
+            sigma = LN_1000 / m.t60_s
+            c0 = c * np.exp((-sigma + 2j * np.pi * m.freq_hz) * (t_start - m.t_ref_s))
+            s = -sigma + 2j * np.pi * (m.freq_hz - fs_)
+            spec += 0.5 * c0 * (np.exp(s * duration_s) - 1.0) / s
+        out.append(float(np.mean(np.abs(spec) ** 2)))
+    return np.array(out)
+
+
+def _db_err(p_a, p_b) -> float:
+    return float(np.median(np.abs(10 * np.log10(np.maximum(p_a, 1e-300) / np.maximum(p_b, 1e-300)))))
+
+
+def loo_k1(irs, positions, room, sample_interval_s, centers, *, duration_s=DEFAULT_DURATION_S,
+           map_fn=map, **fit_kwargs) -> K1Result:
+    """Leave-One-Out ueber alle Positionen und K1-Urteil (siehe Moduldoc)."""
+    candidates = rect_modes(room, F_HI * (1 + SHAPE_REL_TOL) + 5)
+    fit_kwargs.setdefault("duration_s", duration_s)
+    start_offset_s = fit_kwargs.get("start_offset_s", DEFAULT_START_OFFSET_S)
+    full = fit_all_bands(irs, sample_interval_s, centers, map_fn=map_fn, **fit_kwargs)
+    if len(full) < 2:
+        return K1Result("NICHT BEWERTBAR", 0.0, None, ())
+    folds = []
+    for i in range(len(irs)):
+        train = [ir for j, ir in enumerate(irs) if j != i]
+        train_pos = [p for j, p in enumerate(positions) if j != i]
+        modes = fit_all_bands(train, sample_interval_s, centers, map_fn=map_fn, **fit_kwargs)
+        used, amps = [], []
+        for m in modes:
+            shape = assign_shape(m, train_pos, room, candidates)
+            if shape is not None:
+                used.append(m)
+                amps.append(shape[1] * mode_shape(shape[0], positions[i], room))
+        freqs = [m.freq_hz for m in used]
+        if len(used) < 2:
+            folds.append(FoldResult(i, len(used), tuple(freqs), None, None))
+            continue
+        t_start = common_start_s(train, sample_interval_s, start_offset_s)
+        # gleiche Fensterlaenge fuer Messung, Basislinie und Vorhersage; zu kurze IRs -> fail-closed
+        d_eff = min([duration_s] + [len(ir) * sample_interval_s - t_start for ir in irs])
+        if d_eff < 0.5:
+            raise ValueError("IR zu kurz fuer den Ausklingteil")
+        duration = d_eff
+        meas = measured_tail_power(irs[i], sample_interval_s, t_start, duration, freqs)
+        pred = predicted_tail_power(used, amps, t_start, duration, freqs)
+        base = np.mean([measured_tail_power(ir, sample_interval_s, t_start, duration, freqs) for ir in train],
+                       axis=0)
+        folds.append(FoldResult(i, len(used), tuple(freqs), _db_err(pred, meas), _db_err(base, meas)))
+    share = sum(f.model_better for f in folds) / len(folds)
+    errs = [f.model_err_db for f in folds if f.model_err_db is not None]
+    med = float(np.median(errs)) if errs else None
+    ok = share >= K1_SHARE and med is not None and med <= K1_MAX_MEDIAN_DB
+    return K1Result("BESTANDEN" if ok else "NICHT BESTANDEN", share, med, tuple(folds))

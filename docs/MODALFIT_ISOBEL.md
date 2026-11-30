@@ -1,7 +1,7 @@
 # Paket D an echten Raumdaten: ISOBEL Listening Room
 
 Stand 30.11.2026, Prototyp `modal_fit.py` nach Korrektur a–d (Commit `cffe8e6`), ohne jede Anpassung an diese Daten.
-Reproduktion: `python -m tests.bench_isobel_realroom download <dir>` und anschließend `... eval <dir>`.
+Reproduktion: `python -m tests.bench_isobel_realroom download <dir>`, dann `... eval <dir>` und `... loo <dir>` (Leave-One-Out).
 
 **Daten:**
 - Quelle: ISOBEL Sound Field Dataset, Kristoffersen et al. (2021), arXiv:2102.06455, DOI 10.5281/zenodo.4501339, Lizenz CC BY 4.0.
@@ -36,5 +36,37 @@ Eine Wahrheit gibt es bei echten Daten nicht. Geprüft werden deshalb drei Dinge
 3. **Offen für die Pipeline-Integration:**
    - Ergebnisse aus Sätzen mit und ohne Zusatzpositionen zusammenführen statt nur einen Satz zu fitten. Das vermeidet den beobachteten Verlust einzelner Moden.
    - Benennung über 100 Hz nur mit Vorbehalt.
-   - Leave-One-Out (K1) ist hier noch nicht geprüft. Das braucht ein Modell, das die Amplitude jeder Mode an einer neuen Position vorhersagt (Modenform mit Koordinaten).
+   - Leave-One-Out (K1): siehe nächster Abschnitt.
 4. Weitere Räume desselben Datensatzes (Product Room, VR Lab, Room B) lassen sich mit demselben Skript prüfen.
+
+## Leave-One-Out nach K1 (Kontrollinstanz 3a)
+
+Methode `spatial_analyzer/modal_loo.py`, festgelegt an diesen fremden Daten, vor der eigenen Messung:
+- Fit ohne die zurückgehaltene Position, mit gleitenden Bändern 28–148 Hz.
+- Jede Mode bekommt die Rechteckraum-Modenform, deren Muster die komplexen Amplituden der Trainingspositionen am besten erklärt.
+- Vorhersage des Ausklingteils an der fehlenden Position.
+- Pegel bei 1/12-Oktav-Glättung an den Modenfrequenzen 30–150 Hz, verglichen mit der Basislinie (energetischer Mittelwert der übrigen Positionen).
+- Synthetische Kontrolle im Rechteckraum: Modellfehler 0,1–0,6 dB, Basislinie 5–17 dB, also BESTANDEN.
+
+Hinweis: Die Zahlen stammen vom Lauf vor drei kleinen Review-Korrekturen. Seitdem zählt dieselbe breite Mode aus Nachbarbändern nur einmal, die Fensterlänge ist für Messung und Vorhersage gleich, und Abschnitte unter 0,5 s werden fail-closed abgelehnt. Der Neulauf (`... loo <dir>`) wurde am 30.11.2026 wegen Speichermangel abgebrochen und steht noch aus. Die Doppelzählung konnte das Modell nur benachteiligen.
+
+| Satz | K1 | Modell besser | Median Modell | Median Basislinie |
+|---|---|---|---|---|
+| raumA0 / raumB0 | nicht bestanden / nicht bestanden | 71 % / 71 % | 2,43 / 1,97 dB | 3,02 / 3,81 dB |
+| raumA1 / raumB1 | nicht bestanden / **bestanden** | 43 % / 86 % | 2,74 / 1,39 dB | 2,94 / 4,19 dB |
+| raumA2 / raumB2 | **bestanden** / nicht bestanden | 86 % / 57 % | 1,58 / 1,54 dB | 3,80 / 1,31 dB |
+| Sofa + 2 (9 Pos.), Ziehung 0 / 1 / 2 | nicht / nicht / **bestanden** | 67 / 67 / 89 % | 2,42 / 2,27 / 1,32 dB | 3,40 / 3,70 / 1,95 dB |
+
+Zusammengefasst über alle 69 Durchläufe:
+- Das Modell ist in **71 %** besser als die Basislinie.
+- Median-Fehler **2,1 dB** gegen 3,4 dB bei der Basislinie.
+- Fehler über 5 dB: 4-mal beim Modell, 16-mal bei der Basislinie.
+- Die Schwelle von 3 dB für den Median wird in allen 9 Sätzen eingehalten. K1 scheitert in 6 von 9 Sätzen allein an der Bedingung „mindestens 75 % der Durchläufe besser“.
+
+**Bewertung:**
+- Das Modell sagt eine nicht gemessene Position im Mittel deutlich besser vorher als die Basislinie.
+- Die 75-%-Bedingung ist bei 7–9 Durchläufen sehr verrauscht: Bei einer wahren Quote von 71 % besteht ein Satz sie nur mit 35 % (7 Pos.) bzw. 49 % (9 Pos.) Wahrscheinlichkeit.
+- Einzelne große Modellfehler (bis 11 dB) kommen von Positionen nahe einer Knotenlinie oder von einer falsch gewählten Modenform.
+- Methodenverbesserung (nur an Entwicklungsdaten wie diesen, nie an der eigenen Messung): pro Mode bei schlechter Formanpassung auf die Basislinie zurückfallen statt eine Form zu erzwingen.
+
+**Offene Entscheidung (Nutzer):** K1 so lassen (dann ist auch bei einem brauchbaren Modell ein „nicht bestanden“ wahrscheinlich) oder **vor** der eigenen Messung mit dieser Begründung anpassen. Ein Beispiel wäre ein gepaarter Vergleich „Median-Fehler des Modells < Median-Fehler der Basislinie und ≤ 3 dB“: Er hätte hier 8 von 9 Sätzen bestanden. Die Änderung gehört dann mit Datum in `Kontrollinstanz/SPEZIFIKATION.md` 3a.

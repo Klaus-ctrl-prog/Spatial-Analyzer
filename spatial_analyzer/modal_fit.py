@@ -29,7 +29,7 @@ Rauschen keine Mode.
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 from scipy.signal import butter, sosfiltfilt
@@ -72,6 +72,11 @@ class ModalComponent:
     t60_ci_s: tuple[float, float] | None
     amplitudes: tuple[float, ...]  # Betrag je Position (Eingabereihenfolge)
     status: str  # "OK" oder Grund der Verwerfung
+    # Komplexe Amplitude je Position im analytischen Signal (2*a*exp(j*2*pi*fc*t_ref)), d. h. die Mode
+    # ist x_p(t) = Re{c_p * exp((-sigma + j*2*pi*f)*(t - t_ref_s))} fuer t >= t_ref_s (Zeit ab IR-Beginn).
+    # Fuer Vorhersagen an anderen Positionen (Leave-One-Out); nur bei "OK"/"unstable" gesetzt.
+    analytic_amplitudes: tuple[complex, ...] | None = None
+    t_ref_s: float | None = None
 
     @property
     def ok(self) -> bool:
@@ -144,6 +149,12 @@ def _best_order(segments: list[np.ndarray], max_order: int) -> tuple[int, np.nda
     return best[1], best[2], best[3], best[4]
 
 
+def common_start_s(impulse_responses, sample_interval_s: float, start_offset_s: float = DEFAULT_START_OFFSET_S) -> float:
+    """Gemeinsamer Analysebeginn: Median der Betragsmaxima (Direktschall) + `start_offset_s`."""
+    peaks = [np.argmax(np.abs(np.asarray(ir, dtype=np.float64))) for ir in impulse_responses]
+    return float(np.median(peaks)) * sample_interval_s + start_offset_s
+
+
 def _prepare(impulse_responses, sample_interval_s, center_hz, half_bandwidth_hz, start_offset_s, duration_s, max_order):
     """Demodulierte, gleich lange Abschnitte aller Positionen.
 
@@ -155,7 +166,7 @@ def _prepare(impulse_responses, sample_interval_s, center_hz, half_bandwidth_hz,
     """
     fs = 1.0 / sample_interval_s
     irs = [np.asarray(ir, dtype=np.float64) for ir in impulse_responses]
-    t0 = float(np.median([np.argmax(np.abs(ir)) for ir in irs])) * sample_interval_s + start_offset_s
+    t0 = common_start_s(irs, sample_interval_s, start_offset_s)
     available_s = min(ir.size * sample_interval_s - t0 for ir in irs)
     if min(duration_s, available_s) < MIN_OBSERVED_S:
         raise ValueError("Abschnitt zu kurz fuer den Modalfit")
@@ -214,6 +225,8 @@ def _fit(
         shifted_tables.append(_pole_table(_best_order(seg_s, max_order)[1], fc_shift, dt_s))
 
     order, poles, amps, rss = _best_order(segments, max_order)
+    t_ref = int(round(common_start_s(impulse_responses, sample_interval_s, start_offset_s) / dt)) * dt
+    phase_ref = np.exp(2j * np.pi * center_hz * t_ref)
     noise_var = rss / (n * len(segments))
     rng = np.random.default_rng(seed)
     boot = None
@@ -265,7 +278,8 @@ def _fit(
             continue
         lo, hi = float(np.percentile(t_boot, 5)), float(np.percentile(t_boot, 95))
         status = "OK" if (hi - lo) <= max_ci_rel_width * t60 else "unstable"
-        components.append(ModalComponent(freq, t60, (lo, hi), mags, status))
+        analytic = tuple(complex(2.0 * a * phase_ref) for a in amps[:, i])
+        components.append(ModalComponent(freq, t60, (lo, hi), mags, status, analytic, t_ref))
     components.sort(key=lambda c: c.freq_hz)
     return ModalFitResult(center_hz, order, len(segments), tuple(components))
 
@@ -321,12 +335,12 @@ def fit_modes(
     out = []
     for c in res.components:
         if c.ok and _mode_width_hz(c.t60_s) > hb / BAND_WIDTH_FACTOR:
-            c = ModalComponent(c.freq_hz, c.t60_s, c.t60_ci_s, c.amplitudes, "band_too_narrow")
+            c = replace(c, status="band_too_narrow")
         elif c.ok and (cross is None or not any(
             abs(f2 - c.freq_hz) <= CROSS_FREQ_TOL_HZ and t2 is not None
             and abs(t2 - c.t60_s) <= CROSS_T60_TOL * c.t60_s
             for f2, t2 in cross
         )):
-            c = ModalComponent(c.freq_hz, c.t60_s, c.t60_ci_s, c.amplitudes, "band_inconsistent")
+            c = replace(c, status="band_inconsistent")
         out.append(c)
     return ModalFitResult(res.center_hz, res.model_order, res.n_positions, tuple(out))

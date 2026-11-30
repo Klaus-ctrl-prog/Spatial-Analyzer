@@ -11,6 +11,7 @@ Mikrofonhoehe 1,0 m, IR 65536 Samples @ 48 kHz.
 
     python -m tests.bench_isobel_realroom download <verzeichnis>
     python -m tests.bench_isobel_realroom eval <verzeichnis>
+    python -m tests.bench_isobel_realroom loo <verzeichnis>     (Leave-One-Out nach K1, ca. 20 min)
 
 Ergebnisse: docs/MODALFIT_ISOBEL.md. Heruntergeladene Daten sind fremd: nur lesen (scipy.io.loadmat).
 """
@@ -31,6 +32,7 @@ import numpy as np
 import scipy.io as sio
 
 from spatial_analyzer.modal_fit import fit_modes
+from spatial_analyzer.modal_loo import loo_k1
 
 URL = "https://zenodo.org/records/4501339/files/ISOBEL_SF_Dataset.zip?download=1"
 HEADERS = {"User-Agent": "research-client"}
@@ -197,7 +199,40 @@ def evaluate(target: str) -> None:
         print(f"  {k:7s} {f:6.1f} Hz T60 {t:.2f} s -> {tail}")
 
 
+LOO_CENTERS = [float(c) for c in np.arange(28.0, 149.0, 4.0)]
+
+
+def _loo_job(args):
+    target, name, positions = args
+    irs = [sio.loadmat(os.path.join(target, f"ir_{p[0]}_{p[1]}.mat"))["ImpulseResponse"][:, 0]
+           for p in positions]
+    pts = [(*grid_xy(*p), Z_MIC) for p in positions]
+    return name, loo_k1(irs, pts, ROOM, 1 / FS, LOO_CENTERS)
+
+
+def leave_one_out(target: str) -> None:
+    """K1 (Kontrollinstanz 3a) auf 7er-Raum-Saetzen und 9er-Saetzen (Sofa-Flaeche + 2 Raumpositionen)."""
+    with open(os.path.join(target, "sets.json"), encoding="utf-8") as f:
+        sets = {k: [tuple(p) for p in v] for k, v in json.load(f).items()}
+    jobs = []
+    for d in range(3):
+        jobs += [(target, f"raumA{d}", sets[f"raumA{d}"]), (target, f"raumB{d}", sets[f"raumB{d}"]),
+                 (target, f"sofa{d}+2", sets[f"sofa{d}"] + sets[f"extra{d}"])]
+    with Pool(len(jobs)) as pool:
+        results = pool.map(_loo_job, jobs)
+    for name, r in results:
+        med = f"{r.median_model_err_db:.2f}" if r.median_model_err_db is not None else "-"
+        base = [f.baseline_err_db for f in r.folds if f.baseline_err_db is not None]
+        print(f"{name:9s} {r.verdict:16s} Modell besser in {r.share_model_better:.0%} der Durchlaeufe, "
+              f"Median Modell {med} dB, Median Basislinie "
+              f"{(f'{np.median(base):.2f}' if base else '-')} dB")
+        for fo in r.folds:
+            me = f"{fo.model_err_db:.2f}" if fo.model_err_db is not None else "-"
+            be = f"{fo.baseline_err_db:.2f}" if fo.baseline_err_db is not None else "-"
+            print(f"    Pos {fo.held_out}: {fo.n_modes} Moden, Modell {me} dB, Basis {be} dB")
+
+
 if __name__ == "__main__":
     command, directory = sys.argv[1], sys.argv[2]
     os.makedirs(directory, exist_ok=True)
-    {"download": download, "eval": evaluate}[command](directory)
+    {"download": download, "eval": evaluate, "loo": leave_one_out}[command](directory)
