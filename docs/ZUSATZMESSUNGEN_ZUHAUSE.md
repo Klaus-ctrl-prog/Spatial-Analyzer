@@ -9,7 +9,7 @@ Code ist dafür nicht nötig.
 Vorbereitung:
 - Wie in `docs/REW_540_HINWEISE.md` beschrieben.
 - Atmos und alle Audio-Enhancements AUS, Ausgang über ein „EXCL:“-Gerät, UMIK-1-Kalibrierdatei geladen.
-- Pegel moderat halten, höchstens etwa 95 dB SPL am Mikrofon, bei längeren Tönen Gehörschutz tragen.
+- **Nicht laut messen:** höchstens **85 dB SPL am Mikrofon**, in jedem Abschnitt. Das entspricht etwa lauter Zimmerlautstärke. Zum Vergleich: Ein normales Gespräch liegt bei etwa 60 dB.
 
 ## C. UMIK-1-Abstandstest (Klirr des Mikrofons oder des Lautsprechers?)
 
@@ -17,7 +17,7 @@ Prinzip: Bleibt die Ansteuerung gleich, bleibt auch der relative Klirr des Lauts
 
 1. Ein Lautsprecher (KEF links), Mikrofon auf Achse, **Abstand 1 m**. Sweep mit Distortion-Auswertung, Titel `MK_1m_L1`.
 2. Ansteuerung **unverändert lassen**, Mikrofon auf **0,5 m** (etwa +6 dB am Mikrofon). Titel `MK_05m_L1`.
-3. Pegel um 6 dB anheben und beide Abstände wiederholen (`MK_1m_L2`, `MK_05m_L2`).
+3. Pegel um 6 dB anheben und beide Abstände wiederholen (`MK_1m_L2`, `MK_05m_L2`). Die Ansteuerung so wählen, dass auch bei 0,5 m und erhöhtem Pegel höchstens 85 dB am Mikrofon anliegen (bei 1 m also etwa 79 dB beim höheren und 73 dB beim ersten Pegel). Bei diesen Pegeln ist der Eigenklirr des UMIK-1 wahrscheinlich klein. Das erwartete Ergebnis ist deshalb „Lautsprecher“. Genau das soll der Test belegen: Bei unseren Hörpegeln verfälscht die Messkette nichts.
 4. Auswertung nur dort, wo **ein** Treiber Grundwelle und Harmonische abstrahlt.
    - Die Grundwelle liegt bei 300–600 Hz, wenn die Trennfrequenz der KEF laut Datenblatt ≥ 2 kHz ist. Dann liegt auch H3 noch darunter.
    - Den Bass nicht verwenden, dort dominiert der Raum.
@@ -44,8 +44,8 @@ Prinzip: Jeder Lautsprecher spielt nur einen Ton. In keinem Lautsprecher können
    - 2f1−f2 = 900 Hz,
    - 2f2−f1 = 1200 Hz.
 
-   Bei zwei Pegeln wiederholen, z. B. 85 und 95 dB SPL. RTA-Messungen speichern als `IMD2LS_85`, `IMD2LS_95`.
-3. Gegenprobe: beide Töne über **einen** Lautsprecher (`IMD1LS_85`, `IMD1LS_95`).
+   Bei zwei Pegeln wiederholen: 75 und 85 dB SPL. RTA-Messungen speichern als `IMD2LS_75`, `IMD2LS_85`.
+3. Gegenprobe: beide Töne über **einen** Lautsprecher (`IMD1LS_75`, `IMD1LS_85`).
 4. Auswertung:
    - Die IMD aus der Messung mit zwei Lautsprechern ist die Grenze der Messkette (Mikrofon plus Raum).
    - Liegt die IMD mit einem Lautsprecher deutlich darüber, stammt sie vom Lautsprecher.
@@ -63,7 +63,7 @@ Prinzip: Jeder Lautsprecher spielt nur einen Ton. In keinem Lautsprecher können
 Ziel: herausfinden, ob ein DSP-Limiter in der KEF eingreift, und ihn von mechanischer Verzerrung unterscheiden.
 
 1. RTA laufen lassen, Mikrofon auf dem Hörplatz. Generator „Dual tone“: **f1 = 1000 Hz** mit festem, moderatem Pegel. Den Pegel von f1 im RTA notieren (`LIM_ref`).
-2. **f2 = 40 Hz** zuschalten und in Schritten von 3 dB lauter machen, bis die KEF hörbar an ihre Grenze kommt. Bei jedem Schritt notieren:
+2. **f2 = 40 Hz** zuschalten und in Schritten von 3 dB lauter machen. **Aufhören bei 85 dB SPL am Mikrofon** (Summenpegel) oder früher, sobald etwas hörbar angestrengt klingt. Bei jedem Schritt notieren:
    - Pegel von 1000 Hz,
    - Pegel von 40 Hz,
    - H2 und H3 von 40 Hz (80/120 Hz).
@@ -71,7 +71,8 @@ Ziel: herausfinden, ob ein DSP-Limiter in der KEF eingreift, und ihn von mechani
    - **1 kHz sinkt**, sobald 40 Hz laut wird („Pumpen“): ein Limiter oder Kompressor greift ein.
    - **40 Hz wächst nicht mehr mit, H2/H3 bleiben klein:** saubere Pegelreduktion, also ein DSP-Limiter.
    - **40 Hz komprimiert, und H2/H3 steigen stark:** mechanische Grenze des Treibers (Auslenkung).
-4. Zusätzlich den Zeitverlauf prüfen: Den lautesten Schritt 30 s halten. Ändert sich der 1-kHz-Pegel in den ersten Sekunden (Attack/Release), ist das ein DSP. Langsames Absinken über Minuten deutet auf Wärme hin.
+   - **Bis 85 dB keine Änderung:** ebenfalls ein gültiges Ergebnis. Es lautet dann „bis 85 dB greift kein Limiter ein, der Treiber arbeitet linear“, und genau das ist für normale Hörlautstärke die entscheidende Aussage. Wo die Grenze darüber liegt, wird bewusst nicht ermittelt.
+4. Zusätzlich den Zeitverlauf prüfen: Den höchsten Schritt (≤ 85 dB) 30 s halten. Ändert sich der 1-kHz-Pegel in den ersten Sekunden (Attack/Release), ist das ein DSP. Langsames Absinken über Minuten deutet auf Wärme hin.
 
 Speichern als RTA-Messungen `LIM_00`, `LIM_03`, `LIM_06` usw. (Zahl = dB über dem Startpegel von 40 Hz).
 
