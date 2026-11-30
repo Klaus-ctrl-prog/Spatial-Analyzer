@@ -16,9 +16,11 @@ Methode (festgelegt 30.11.2026 an fremden Daten, ISOBEL; vor der eigenen Wohnzim
 5. Pegel in dB mit 1/12-Oktav-Glaettung (Energiemittel) an den Pruef-Frequenzen = Frequenzen der
    bestaetigten Moden im Bereich `F_LO`-`F_HI`. Dieselbe Mode aus Nachbarbaendern zaehlt einmal. Fehler je Durchlauf = Median |Modell - Messung|;
    Basislinie = energetischer Mittelwert der Trainingspositionen.
-6. K1 BESTANDEN, wenn das Modell in >= 75 % der Durchlaeufe kleiner ist als die Basislinie UND der
-   Median der Modellfehler <= 3 dB. Durchlaeufe mit < 2 vorhergesagten Moden zaehlen als nicht
-   besser. NICHT BEWERTBAR, wenn der Fit ueber alle Positionen < 2 Moden im Bereich bestaetigt.
+6. K1 (Fassung 30.11.2026, Kontrollinstanz 3a): BESTANDEN, wenn der Median der Modellfehler ueber
+   alle Durchlaeufe kleiner ist als der Median der Basislinienfehler UND <= 3 dB. Durchlaeufe mit
+   < 2 vorhergesagten Moden gehen mit Modellfehler unendlich ein. NICHT BEWERTBAR, wenn der Fit
+   ueber alle Positionen < 2 Moden im Bereich bestaetigt. Der Anteil der Durchlaeufe, in denen das
+   Modell besser ist, wird nur berichtet (urspruengliche 75-%-Regel war bei 7-9 Durchlaeufen Zufall).
 
 Grenze: Die Modenform setzt einen annaehernd quaderfoermigen Raum voraus (bekannte Masse,
 Koordinaten je Position). Bewertet wird der Ausklingteil (ab Direktschall + Start-Offset), nicht
@@ -47,7 +49,6 @@ DEDUPE_HZ = 0.4
 SHAPE_REL_TOL = 0.08
 MAX_SHAPE_RESIDUAL = 0.7
 SMOOTH_POINTS = 15
-K1_SHARE = 0.75
 K1_MAX_MEDIAN_DB = 3.0
 
 
@@ -68,8 +69,9 @@ class FoldResult:
 @dataclass(frozen=True)
 class K1Result:
     verdict: str  # BESTANDEN / NICHT BESTANDEN / NICHT BEWERTBAR
-    share_model_better: float
-    median_model_err_db: float | None
+    share_model_better: float  # nur berichtet
+    median_model_err_db: float | None  # inf, wenn mind. die Haelfte der Durchlaeufe nicht vorhersagbar
+    median_baseline_err_db: float | None
     folds: tuple[FoldResult, ...]
 
 
@@ -183,7 +185,7 @@ def loo_k1(irs, positions, room, sample_interval_s, centers, *, duration_s=DEFAU
     start_offset_s = fit_kwargs.get("start_offset_s", DEFAULT_START_OFFSET_S)
     full = fit_all_bands(irs, sample_interval_s, centers, map_fn=map_fn, **fit_kwargs)
     if len(full) < 2:
-        return K1Result("NICHT BEWERTBAR", 0.0, None, ())
+        return K1Result("NICHT BEWERTBAR", 0.0, None, None, ())
     folds = []
     for i in range(len(irs)):
         train = [ir for j, ir in enumerate(irs) if j != i]
@@ -210,8 +212,18 @@ def loo_k1(irs, positions, room, sample_interval_s, centers, *, duration_s=DEFAU
         base = np.mean([measured_tail_power(ir, sample_interval_s, t_start, duration, freqs) for ir in train],
                        axis=0)
         folds.append(FoldResult(i, len(used), tuple(freqs), _db_err(pred, meas), _db_err(base, meas)))
+    return k1_verdict(folds)
+
+
+def k1_verdict(folds) -> K1Result:
+    """K1-Urteil aus den Durchlaeufen (Fassung 30.11.2026)."""
+    folds = tuple(folds)
+    if not folds:
+        return K1Result("NICHT BEWERTBAR", 0.0, None, None, folds)
     share = sum(f.model_better for f in folds) / len(folds)
-    errs = [f.model_err_db for f in folds if f.model_err_db is not None]
-    med = float(np.median(errs)) if errs else None
-    ok = share >= K1_SHARE and med is not None and med <= K1_MAX_MEDIAN_DB
-    return K1Result("BESTANDEN" if ok else "NICHT BESTANDEN", share, med, tuple(folds))
+    model = [f.model_err_db if (f.model_err_db is not None and f.n_modes >= 2) else math.inf for f in folds]
+    base = [f.baseline_err_db for f in folds if f.baseline_err_db is not None]
+    med_model = float(np.median(model))
+    med_base = float(np.median(base)) if base else None
+    ok = med_base is not None and med_model < med_base and med_model <= K1_MAX_MEDIAN_DB
+    return K1Result("BESTANDEN" if ok else "NICHT BESTANDEN", share, med_model, med_base, folds)

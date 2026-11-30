@@ -69,4 +69,4 @@ Zusammengefasst über alle 69 Durchläufe:
 - Einzelne große Modellfehler (bis 11 dB) kommen von Positionen nahe einer Knotenlinie oder von einer falsch gewählten Modenform.
 - Methodenverbesserung (nur an Entwicklungsdaten wie diesen, nie an der eigenen Messung): pro Mode bei schlechter Formanpassung auf die Basislinie zurückfallen statt eine Form zu erzwingen.
 
-**Offene Entscheidung (Nutzer):** K1 so lassen (dann ist auch bei einem brauchbaren Modell ein „nicht bestanden“ wahrscheinlich) oder **vor** der eigenen Messung mit dieser Begründung anpassen. Ein Beispiel wäre ein gepaarter Vergleich „Median-Fehler des Modells < Median-Fehler der Basislinie und ≤ 3 dB“: Er hätte hier 8 von 9 Sätzen bestanden. Die Änderung gehört dann mit Datum in `Kontrollinstanz/SPEZIFIKATION.md` 3a.
+**Entscheidung 30.11.2026 (Nutzer „K1 anpassen frei“):** K1 ist auf den gepaarten Median-Vergleich umgestellt (`Kontrollinstanz/SPEZIFIKATION.md` 3a, `modal_loo.k1_verdict`). Bestanden, wenn der Median der Modellfehler kleiner ist als der der Basislinie und höchstens 3 dB beträgt. Mit den obigen Zahlen bestehen damit 8 von 9 Sätzen; raumB2 fällt durch (1,54 dB gegen 1,31 dB).

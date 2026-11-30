@@ -222,10 +222,9 @@ def leave_one_out(target: str) -> None:
         results = pool.map(_loo_job, jobs)
     for name, r in results:
         med = f"{r.median_model_err_db:.2f}" if r.median_model_err_db is not None else "-"
-        base = [f.baseline_err_db for f in r.folds if f.baseline_err_db is not None]
-        print(f"{name:9s} {r.verdict:16s} Modell besser in {r.share_model_better:.0%} der Durchlaeufe, "
-              f"Median Modell {med} dB, Median Basislinie "
-              f"{(f'{np.median(base):.2f}' if base else '-')} dB")
+        bmed = f"{r.median_baseline_err_db:.2f}" if r.median_baseline_err_db is not None else "-"
+        print(f"{name:9s} {r.verdict:16s} Median Modell {med} dB, Median Basislinie {bmed} dB "
+              f"(Modell besser in {r.share_model_better:.0%} der Durchlaeufe)")
         for fo in r.folds:
             me = f"{fo.model_err_db:.2f}" if fo.model_err_db is not None else "-"
             be = f"{fo.baseline_err_db:.2f}" if fo.baseline_err_db is not None else "-"

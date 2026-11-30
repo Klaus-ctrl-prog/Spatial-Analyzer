@@ -5,6 +5,8 @@ import pytest
 
 from spatial_analyzer.modal_fit import LN_1000, fit_modes
 from spatial_analyzer.modal_loo import (
+    FoldResult,
+    k1_verdict,
     loo_k1,
     measured_tail_power,
     mode_shape,
@@ -90,3 +92,29 @@ def test_short_irs_fail_closed():
     irs = [ir[: int(0.55 * FS)] for ir in _room_irs(pos)]  # Ausklingteil < 0,5 s
     # Der Modalfit verweigert schon den kurzen Abschnitt -> keine Moden -> nicht bewertbar
     assert loo_k1(irs, pos, ROOM, DT, [44.0, 50.0, 56.0]).verdict == "NICHT BEWERTBAR"
+
+
+def _fold(i, model, base, n=5):
+    return FoldResult(i, n, (50.0,), model, base)
+
+
+def test_k1_verdict_paired_median_rule():
+    # Modell nur in 4/7 besser (alte 75-%-Regel: nicht bestanden), Median aber klar besser und <= 3 dB
+    folds = [_fold(0, 1.0, 3.0), _fold(1, 1.5, 4.0), _fold(2, 2.0, 5.0), _fold(3, 2.2, 6.0),
+             _fold(4, 3.5, 2.0), _fold(5, 4.0, 3.5), _fold(6, 2.5, 1.0)]
+    r = k1_verdict(folds)
+    assert r.verdict == "BESTANDEN"
+    assert r.share_model_better == pytest.approx(4 / 7)
+    assert r.median_model_err_db == pytest.approx(2.2) and r.median_baseline_err_db == pytest.approx(3.5)
+
+
+def test_k1_verdict_fails_above_3db_or_not_better():
+    assert k1_verdict([_fold(i, 3.5, 6.0) for i in range(5)]).verdict == "NICHT BESTANDEN"  # > 3 dB
+    assert k1_verdict([_fold(i, 2.0, 1.5) for i in range(5)]).verdict == "NICHT BESTANDEN"  # nicht besser
+
+
+def test_k1_verdict_unpredictable_folds_count_against_model():
+    folds = [_fold(0, 1.0, 3.0), _fold(1, 1.0, 3.0)] + [FoldResult(i, 1, (), None, None) for i in range(2, 5)]
+    r = k1_verdict(folds)
+    assert r.median_model_err_db == float("inf")
+    assert r.verdict == "NICHT BESTANDEN"
