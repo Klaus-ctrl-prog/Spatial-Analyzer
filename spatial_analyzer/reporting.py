@@ -73,6 +73,9 @@ class Report:
     # Optional channel-specific confirmations; appended to preserve positional constructor compatibility.
     mode_confirmations_l: list[ModeConfirmation] | None = None
     mode_confirmations_r: list[ModeConfirmation] | None = None
+    # Herkunftsangaben (Analyzer-Stand, Eingabe-Hash, REW-Metadaten aus dem
+    # Import). Reine Dokumentation, beeinflusst keine Berechnung.
+    provenance: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -133,6 +136,7 @@ class Report:
                 for n in self.measurement_notes
             ],
             "notes": self.notes,
+            "provenance": self.provenance,
         }
 
     def write_json(self, path: str | Path) -> None:

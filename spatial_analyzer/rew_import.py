@@ -53,6 +53,9 @@ from typing import Any, Protocol
 import numpy as np
 
 from spatial_analyzer.grid import interpolate_to_grid, r160_grid
+from spatial_analyzer import __version__
+from spatial_analyzer.provenance import file_sha256, measurement_provenance
+from spatial_analyzer.rew_client import RewApiError
 
 REFERENCE_SOURCE_POSITION = "P01"
 REFERENCE_POSITION_ID = "sofa_mitte"
@@ -78,6 +81,8 @@ class _RewClient(Protocol):
     def get_impulse_response(self, uuid: str) -> dict[str, Any]: ...
 
     def get_ir_windows(self, uuid: str) -> dict[str, Any]: ...
+
+    def get_measurement_meta(self, uuid: str) -> dict[str, Any]: ...
 
 
 def _select_entries(manifest: dict[str, Any]) -> dict[str, dict[str, dict[str, Any]]]:
@@ -213,6 +218,16 @@ def _windowed_ir(ir: dict[str, Any], name: str) -> dict[str, Any]:
     return {"samples": samples[start:end].tolist(), "sample_interval_s": dt}
 
 
+def _measurement_meta(client: _RewClient, uuid: str) -> dict[str, Any] | None:
+    """REW-Metadaten fuer die Herkunftsangaben. Nur Dokumentation: ist der
+    Abruf nicht moeglich, wird None eingetragen statt den Import abzubrechen."""
+    try:
+        meta = client.get_measurement_meta(uuid)
+    except (RewApiError, OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None
+    return meta if isinstance(meta, dict) else None
+
+
 def build_pipeline_input(
     manifest: dict[str, Any],
     client: _RewClient,
@@ -222,6 +237,7 @@ def build_pipeline_input(
     selected = _select_entries(manifest)
     with_phase = timing_ok(manifest)
     positions: list[dict[str, Any]] = []
+    provenance_rows: list[dict[str, Any]] = []
     # Referenzposition zuerst, dann P02.. in fester Reihenfolge.
     order = [REFERENCE_SOURCE_POSITION] + sorted(p for p in selected if p != REFERENCE_SOURCE_POSITION)
     for source_id in order:
@@ -230,7 +246,8 @@ def build_pipeline_input(
         for channel, entry in sorted(selected[source_id].items()):
             name = str(entry.get("measurement_name") or f"{source_id}_{channel}")
             try:
-                _require_plain_windows(client.get_ir_windows(entry["uuid"]), name)
+                windows = client.get_ir_windows(entry["uuid"])
+                _require_plain_windows(windows, name)
                 data = _resample_channel(client.get_frequency_response(entry["uuid"]), name, with_phase)
                 if is_reference and channel in ("l", "r"):
                     data["impulse_response"] = _windowed_ir(client.get_impulse_response(entry["uuid"]), name)
@@ -242,9 +259,31 @@ def build_pipeline_input(
             if notes:
                 data["notes"] = str(notes)
             position[channel] = data
+            provenance_rows.append(
+                {
+                    "position_id": position["id"],
+                    "channel": channel,
+                    "uuid": entry["uuid"],
+                    "measurement_name": name,
+                    **measurement_provenance(_measurement_meta(client, entry["uuid"]), windows.get("raw")),
+                }
+            )
         positions.append(position)
 
-    result: dict[str, Any] = {"positions": positions}
+    result: dict[str, Any] = {
+        "positions": positions,
+        "provenance": {
+            # Nur die Paketversion, kein Git-Commit/Python: derselbe REW-Stand
+            # ergibt beim erneuten Import dieselben Bytes (run_id stabil).
+            # Commit und Python stehen in report.json (pipeline.py).
+            "tool": "spatial_analyzer import-rew",
+            "analyzer_version": __version__,
+            "manifest_run_id": manifest.get("run_id"),
+            "timing_qc": manifest.get("timing_qc"),
+            "phase_imported": with_phase,
+            "measurements": provenance_rows,
+        },
+    }
     if room_dimensions_m is not None:
         result["room_dimensions_m"] = [float(v) for v in room_dimensions_m]
     return result
@@ -289,5 +328,6 @@ def import_from_manifest(
     if not isinstance(manifest, dict):
         raise RewImportError("Manifest-Wurzel ist kein Objekt")
     result = build_pipeline_input(manifest, client, room_dimensions_m)
+    result["provenance"]["manifest_sha256"] = file_sha256(manifest_path)
     Path(output_path).write_text(json.dumps(result), encoding="utf-8")
     return result
