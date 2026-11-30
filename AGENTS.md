@@ -39,6 +39,12 @@
 - **Reale Messdaten:** Frühjahr 2027
 - **Saxx-Hardware-Rundtest:** ab April 2027
 
+- **Vorgemerkt (30.11.2026, eigene Freigabe nötig, erst nach realen Daten):**
+  - (a) Do-No-Harm-Zusatzkriterium „schlechteste Einzelposition“: Ein Filter darf keine Position um mehr als eine Toleranz verschlechtern. Heute wird nur die Streuung geprüft. Das ändert die Gate-Logik (Abschnitt 3.3), daher ausdrückliche Freigabe.
+  - (b) Paket D Modalfit, löst die Grenze „länger abklingende Nachbarmode“ aus PR #53.
+  - (c) Fahrzeugprofil mit Druckkammergrenze (kein Modenmodell unter der ersten Innenraummode).
+  - Gate-Flags für den rew-distortion-analyzer (dort Issue #2, eigener Auftrag): `MIC_DISTORTION_DOMINANT`, `NOISE_LIMITED`, `FUNDAMENTAL_DIP_ARTIFACT`.
+
 ## 1. Rollen & Zuständigkeiten
 
 | Rolle | Aufgaben | Grenze |
