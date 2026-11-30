@@ -1,0 +1,125 @@
+{
+ "params": {
+  "fallback": false,
+  "max_shape_residual": 0.7,
+  "shape_rel_tol": 0.05
+ },
+ "rooms": {
+  "listening": {
+   "raumA0": {
+    "median_baseline_db": 3.018621983949674,
+    "median_model_db": 2.433754561478641,
+    "share_model_better": 0.7142857142857143,
+    "verdict": "BESTANDEN"
+   },
+   "raumA1": {
+    "median_baseline_db": 2.9421085775422844,
+    "median_model_db": 2.7379997222765584,
+    "share_model_better": 0.42857142857142855,
+    "verdict": "BESTANDEN"
+   },
+   "raumA2": {
+    "median_baseline_db": 3.355024119749754,
+    "median_model_db": 1.5754497843777377,
+    "share_model_better": 0.8571428571428571,
+    "verdict": "BESTANDEN"
+   },
+   "raumB0": {
+    "median_baseline_db": 3.811389196061658,
+    "median_model_db": 1.972896609132449,
+    "share_model_better": 0.7142857142857143,
+    "verdict": "BESTANDEN"
+   },
+   "raumB1": {
+    "median_baseline_db": 4.185119816306098,
+    "median_model_db": 1.385270851183008,
+    "share_model_better": 0.8571428571428571,
+    "verdict": "BESTANDEN"
+   },
+   "raumB2": {
+    "median_baseline_db": 1.3073386381217635,
+    "median_model_db": 1.537724407380046,
+    "share_model_better": 0.5714285714285714,
+    "verdict": "NICHT BESTANDEN"
+   },
+   "sofa0+2": {
+    "median_baseline_db": 2.9611451259964894,
+    "median_model_db": 2.445915118487717,
+    "share_model_better": 0.4444444444444444,
+    "verdict": "BESTANDEN"
+   },
+   "sofa1+2": {
+    "median_baseline_db": 4.260864277790768,
+    "median_model_db": 2.0845903971143938,
+    "share_model_better": 0.8888888888888888,
+    "verdict": "BESTANDEN"
+   },
+   "sofa2+2": {
+    "median_baseline_db": 1.3678925791276375,
+    "median_model_db": 2.0291343903360155,
+    "share_model_better": 0.5555555555555556,
+    "verdict": "NICHT BESTANDEN"
+   }
+  },
+  "product": {
+   "raumA0": {
+    "median_baseline_db": 3.6674793386802396,
+    "median_model_db": 8.282317288469043,
+    "share_model_better": 0.2857142857142857,
+    "verdict": "NICHT BESTANDEN"
+   },
+   "raumB0": {
+    "median_baseline_db": 2.7130202848593292,
+    "median_model_db": 4.38231147995325,
+    "share_model_better": 0.42857142857142855,
+    "verdict": "NICHT BESTANDEN"
+   },
+   "sofa0+2": {
+    "median_baseline_db": null,
+    "median_model_db": null,
+    "share_model_better": 0.0,
+    "verdict": "NICHT BEWERTBAR"
+   }
+  },
+  "roomb": {
+   "raumA0": {
+    "median_baseline_db": 4.095549247900262,
+    "median_model_db": 3.147572282788293,
+    "share_model_better": 0.7142857142857143,
+    "verdict": "NICHT BESTANDEN"
+   },
+   "raumB0": {
+    "median_baseline_db": 3.1311668861600594,
+    "median_model_db": 5.13989840760556,
+    "share_model_better": 0.5714285714285714,
+    "verdict": "NICHT BESTANDEN"
+   },
+   "sofa0+2": {
+    "median_baseline_db": 2.9559518765194257,
+    "median_model_db": 3.033897538385934,
+    "share_model_better": 0.4444444444444444,
+    "verdict": "NICHT BESTANDEN"
+   }
+  },
+  "vrlab": {
+   "raumA0": {
+    "median_baseline_db": 4.487150975690017,
+    "median_model_db": 4.8205052440732885,
+    "share_model_better": 0.5714285714285714,
+    "verdict": "NICHT BESTANDEN"
+   },
+   "raumB0": {
+    "median_baseline_db": 3.5227453262999395,
+    "median_model_db": 4.944453361621484,
+    "share_model_better": 0.2857142857142857,
+    "verdict": "NICHT BESTANDEN"
+   },
+   "sofa0+2": {
+    "median_baseline_db": 4.509649780761517,
+    "median_model_db": 4.238696591482241,
+    "share_model_better": 0.3333333333333333,
+    "verdict": "NICHT BESTANDEN"
+   }
+  }
+ }
+}

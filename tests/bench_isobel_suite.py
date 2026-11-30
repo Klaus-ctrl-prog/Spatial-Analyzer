@@ -169,7 +169,10 @@ def evaluate_room(cache: str, room: str, params: LooParams) -> dict:
         r = predict_folds(irs, pts, ROOMS[room]["dims"], 1 / FS, _fits(cache, room, set_name, len(positions)),
                           params)
         out[set_name] = {"verdict": r.verdict, "median_model_db": r.median_model_err_db,
-                         "median_baseline_db": r.median_baseline_err_db, "share_model_better": r.share_model_better}
+                         "median_baseline_db": r.median_baseline_err_db, "share_model_better": r.share_model_better,
+                         # je Durchlauf; None = unendlich (weniger als 2 Moden), wie in k1_verdict
+                         "fold_model_db": [f.model_err_db if (f.model_err_db is not None and f.n_modes >= 2) else None
+                                           for f in r.folds]}
     return out
 
 
@@ -183,8 +186,9 @@ def _fmt(res: dict) -> str:
 
 def _score(res: dict):
     passed = sum(v["verdict"] == "BESTANDEN" for v in res.values())
-    meds = [v["median_model_db"] for v in res.values() if v["median_model_db"] is not None]
-    return passed, float(np.median(meds)) if meds else float("inf")
+    # Protokoll: Median der Modellfehler ueber alle Durchlaeufe (gepoolt), nicht Median der Satz-Mediane
+    errs = [float("inf") if e is None else e for v in res.values() for e in v["fold_model_db"]]
+    return passed, float(np.median(errs)) if errs else float("inf")
 
 
 def calibrate(cache: str) -> None:
