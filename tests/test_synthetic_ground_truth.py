@@ -192,6 +192,20 @@ class TestValidatedDecayTime:
         est = validated_decay_time(ir, DT, 63.0)
         assert abs(est - 0.8) / 0.8 <= 0.05
 
+    @pytest.mark.xfail(
+        strict=True,
+        reason="GRENZE (Review PR #53): laenger abklingende Nachbarmode knapp ausserhalb der Terz "
+        "dominiert Terz- und 2/3-Oktav-Filter gleich; falscher Wert (+64..+76 %) wird angenommen",
+    )
+    @pytest.mark.parametrize(
+        "freq_hz,t60_s,neighbour_hz,amplitude",
+        [(63, 0.8, 63 * 2 ** 0.2, 2.0), (40, 0.6, 34.8, 1.0)],
+    )
+    def test_longer_decaying_neighbour_is_fail_closed(self, freq_hz, t60_s, neighbour_hz, amplitude):
+        ir = modal_ir([Mode(freq_hz, t60_s), Mode(neighbour_hz, 1.2, amplitude=amplitude, phase_rad=1.0)])
+        est = validated_decay_time(ir, DT, float(freq_hz))
+        assert math.isnan(est) or abs(est - t60_s) / t60_s <= 0.10
+
     def test_common_decay_across_positions_still_found(self):
         for x in (0.5, 1.2, 4.0, 5.3):
             amp = abs(axial_mode_amplitude(1, x, 5.72))

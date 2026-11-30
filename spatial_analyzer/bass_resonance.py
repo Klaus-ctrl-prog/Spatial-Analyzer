@@ -74,10 +74,19 @@ DEFAULT_SPATIAL_PRESENCE_THRESHOLD = 0.7
 # Kriterium: Terz- und 2/3-Oktav-Schaetzung stimmen auf 15 % ueberein UND das aus
 # der Terzschaetzung folgende B*T60 ist >= 4,8. Ergebnis im Sweep (B*T60
 # 1-14, 32-160 Hz, 4 Phasen): max. 9,9 % Fehler bei angenommenen Werten,
-# kein gueltiger Fall (B*T60 >= 5,2) verworfen; Rauschen, Druckknoten und
-# Schwebung mit einer Nachbarmode werden verworfen. 2/3 statt 1 Oktave: eine
-# Nachbarmode ausserhalb der Terz (z. B. 75 Hz neben 63 Hz) verfaelscht die
-# Vergleichsschaetzung sonst und verwirft einen korrekten Terzwert.
+# kein gueltiger Einzelmoden-Fall (B*T60 >= 5,2) verworfen; Rauschen,
+# Druckknoten und Schwebung mit einer KUERZER abklingenden Nachbarmode werden
+# verworfen. 2/3 statt 1 Oktave: eine Nachbarmode ausserhalb der Terz (z. B.
+# 75 Hz neben 63 Hz) verfaelscht die Vergleichsschaetzung sonst und verwirft
+# einen korrekten Terzwert.
+# GRENZE (Review PR #53): Eine LAENGER abklingende Nachbarmode knapp ausserhalb
+# der Terz (z. B. 72 Hz, T60 1,2 s neben 63 Hz, 0,8 s) dominiert beide Filter
+# gleich; beide stimmen ueberein und ein falscher Wert (bis +80 %) wird
+# angenommen (wie schon bei der Rohfunktion). Zufallsstichprobe mit 1-2
+# Nachbarmoden: 20 korrekt, 94 verworfen, 6 falsch angenommen. Erkennbar nur
+# ueber einen Modalfit (offen, Paket D / Forschungsfrage 1).
+# Nebeneffekt: Bei ~58-72 Hz und < ~23 Hz liegt das kleinste annehmbare T60
+# (4,8/B) ueber der Hoerschwelle; `decay_confirmed` ist dort nur True oder None.
 DECAY_VALIDATION_BANDWIDTH_OCT = 2.0 / 3.0
 DECAY_MAX_BAND_DISAGREEMENT = 0.15
 DECAY_MIN_ESTIMATED_BT = 4.8
@@ -349,6 +358,10 @@ def validated_decay_time(
        auf `DECAY_MAX_BAND_DISAGREEMENT` uebereinstimmt, und
     2. das Bandbreite-Zeit-Produkt der Schaetzung mindestens
        `DECAY_MIN_ESTIMATED_BT` betraegt.
+
+    Nicht erkannt wird eine laenger abklingende Nachbarmode knapp ausserhalb
+    der Terz: Sie dominiert beide Filter gleich, der falsche Wert wird
+    angenommen (siehe GRENZE bei den Konstanten).
 
     Begruendung und Messwerte siehe Konstanten oben und
     tests/test_synthetic_ground_truth.py. Bezug: docs/SPECIFICATION.md
