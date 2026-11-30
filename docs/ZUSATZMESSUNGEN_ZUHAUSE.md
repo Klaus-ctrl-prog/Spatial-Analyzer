@@ -1,6 +1,8 @@
 # Zusatzmessungen zu Hause (Messkette und Wiederholbarkeit)
 
-Stand: 30.11.2026. Diese Messungen kommen zusätzlich zur Messung mit mehreren Positionen und dauern etwa 25 Minuten (mit dem optionalen Teil G etwa 30). Sie dienen als Grundlage für:
+Stand: 30.11.2026 (verschlankt). Diese Messungen kommen zusätzlich zur Messung mit mehreren Positionen.
+
+**Pflicht: nur C (3 Sweeps) und E (1 Sweep plus Temperatur), etwa 10 Minuten.** D, F und G sind optional bzw. nur bei Bedarf (siehe jeweiliger Abschnitt). Sie dienen als Grundlage für:
 - die Gegenprüfung der Klirrdaten im rew-distortion-analyzer (Issue #2),
 - die Wiederholbarkeit E0 der Kontrollinstanz.
 
@@ -15,9 +17,13 @@ Vorbereitung:
 
 Prinzip: Bleibt die Ansteuerung gleich, bleibt auch der relative Klirr des Lautsprechers im Fernfeld gleich. Ändert sich der Klirr mit dem Schalldruck am Mikrofon, stammt er vom Mikrofon.
 
-1. Ein Lautsprecher (KEF links), Mikrofon auf Achse, **Abstand 1 m**. Sweep mit Distortion-Auswertung, Titel `MK_1m_L1`.
-2. Ansteuerung **unverändert lassen**, Mikrofon auf **0,5 m** (etwa +6 dB am Mikrofon). Titel `MK_05m_L1`.
-3. Pegel um 6 dB anheben und beide Abstände wiederholen (`MK_1m_L2`, `MK_05m_L2`). Die Ansteuerung so wählen, dass auch bei 0,5 m und erhöhtem Pegel höchstens 85 dB am Mikrofon anliegen (bei 1 m also etwa 79 dB beim höheren und 73 dB beim ersten Pegel). Bei diesen Pegeln ist der Eigenklirr des UMIK-1 wahrscheinlich klein. Das erwartete Ergebnis ist deshalb „Lautsprecher“. Genau das soll der Test belegen: Bei unseren Hörpegeln verfälscht die Messkette nichts.
+1. Ein Lautsprecher (KEF links), Mikrofon auf Achse, **Abstand 1 m**. Sweep mit Distortion-Auswertung, Titel `MK_1m_A`. Ansteuerung so wählen, dass später bei 0,5 m höchstens 85 dB am Mikrofon anliegen (bei 1 m also höchstens etwa 79 dB).
+2. Ansteuerung **unverändert lassen**, Mikrofon auf **0,5 m** (etwa +6 dB am Mikrofon). Titel `MK_05m`.
+3. Mikrofon zurück auf **1 m**, gleiche Ansteuerung, noch ein Sweep: `MK_1m_B`. Der Vergleich `MK_1m_A` mit `MK_1m_B` liefert die Wiederholbarkeit R genau in diesem Band und Aufbau, dazu die Drift.
+
+   Ein zweiter Pegeldurchgang ist nicht nötig: Der Abstand erzeugt den Pegelsprung am Mikrofon bereits, und das Auswertetool (rew-distortion-analyzer `chain_check`) braucht genau ein Paar nah/fern.
+
+   Bei diesen Pegeln ist der Eigenklirr des UMIK-1 wahrscheinlich klein. Das erwartete Ergebnis ist deshalb „Lautsprecher“. Genau das soll der Test belegen: Bei unseren Hörpegeln verfälscht die Messkette nichts.
 4. Auswertung nur dort, wo **ein** Treiber Grundwelle und Harmonische abstrahlt.
    - Die Grundwelle liegt bei 300–600 Hz, wenn die Trennfrequenz der KEF laut Datenblatt ≥ 2 kHz ist. Dann liegt auch H3 noch darunter.
    - Den Bass nicht verwenden, dort dominiert der Raum.
@@ -25,7 +31,7 @@ Prinzip: Bleibt die Ansteuerung gleich, bleibt auch der relative Klirr des Lauts
 5. Entscheidungsregel. Benötigt werden:
    - ΔL: Zunahme des Schalldrucks am Mikrofon von 1 m auf 0,5 m (gemessen, etwa 6 dB)
    - ΔHn: Änderung der Harmonischen n relativ zur Grundwelle in dB
-   - R: Wiederholbarkeit aus Abschnitt E (Streuung von REP_1–3, ersatzweise ±1 dB)
+   - R: Wiederholbarkeit aus `MK_1m_A` gegen `MK_1m_B` (größte Abweichung von Hn relativ im Band; ersatzweise ±1 dB)
 
    Bewertung:
    - |ΔHn| ≤ R: Der Klirr stammt vom **Lautsprecher**.
@@ -34,7 +40,9 @@ Prinzip: Bleibt die Ansteuerung gleich, bleibt auch der relative Klirr des Lauts
 
    Hintergrund: Bei schwacher Nichtlinearität wächst die relative n-te Harmonische mit (n−1) dB je dB Pegel. Der Abstand ändert nur den Pegel am Mikrofon, nicht den Arbeitspunkt des Lautsprechers.
 
-## D. Zwei-Lautsprecher-IMD (Eigen-IMD des Mikrofons ohne Referenzmikrofon)
+## D. Zwei-Lautsprecher-IMD (nur bei Bedarf: wenn C „Mikrofon“ oder „unklar“ ergibt)
+
+Zeigt C „Lautsprecher“, ist die Mikrofonverzerrung bei diesen Pegeln vernachlässigbar. Intermodulation entsteht aus derselben Nichtlinearität, D bringt dann nichts Neues.
 
 Prinzip: Jeder Lautsprecher spielt nur einen Ton. In keinem Lautsprecher können dabei Intermodulationsprodukte entstehen. Was am Mikrofon trotzdem an IMD erscheint, entsteht im Mikrofon. Der Beitrag der Luft ist bei diesen Pegeln vernachlässigbar.
 
@@ -54,11 +62,15 @@ Prinzip: Jeder Lautsprecher spielt nur einen Ton. In keinem Lautsprecher können
 ## E. Temperatur und Wiederholbarkeit
 
 1. **Raumtemperatur** zu Beginn und am Ende notieren, z. B. in den Notizen der ersten und letzten Messung. Die Modenfrequenzen verschieben sich um etwa 0,09 %/K.
-2. **Eine Position dreimal messen** (Hörplatz, Mikrofon nicht bewegen; Titel `REP_1`, `REP_2`, `REP_3`). Zum Schluss noch einmal nach erneutem Aufstellen messen (`REP_4`).
-   - REP_1 bis REP_3 zeigen das Messrauschen.
-   - REP_4 zeigt den Einfluss der Positionierung.
+2. **Wiederholbarkeit ohne Bewegen** kommt aus vorhandenen Messungen, nicht aus eigenen Sweeps:
+   - im Bass aus dem Vorab-Check an `P01` (Phasenkorrektur EIN/AUS, je 3 Wiederholungs-Sweeps; raum_akustik.md 16.3),
+   - bei 300–600 Hz aus Teil C (`MK_1m_A` gegen `MK_1m_B`).
+3. **Einfluss der Positionierung:** Am Ende der Blöcke Mikrofon abbauen, neu an `P01` aufstellen und einen Sweep im Aufbau von Block 1 messen (`REP_P01_neu`). Vergleich mit dem `P01`-Sweep aus Block 1 (bzw. Block 4 im selben Portzustand).
 
-## F. Limiter-Test (Aktivlautsprecher, etwa 5 Minuten)
+
+## F. Limiter-Test (optional, etwa 5 Minuten; sinnvoll erst, wenn Bass-Anhebungen geplant sind)
+
+Der Bass-EQ des Spatial-Analyzers senkt heute nur ab. Unter 85 dB greift ein Limiter wahrscheinlich nicht ein.
 
 Ziel: herausfinden, ob ein DSP-Limiter in der KEF eingreift, und ihn von mechanischer Verzerrung unterscheiden.
 
