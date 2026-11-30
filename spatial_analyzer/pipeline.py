@@ -77,6 +77,7 @@ from spatial_analyzer.exporters import export_kefplayer_json, export_rew_generic
 from spatial_analyzer.grid import interpolate_to_grid, r160_grid
 from spatial_analyzer.lr_sum import compare_predicted_vs_measured, predict_complex_sum
 from spatial_analyzer.models import RoomModel
+from spatial_analyzer.provenance import analyzer_build_info, file_sha256
 from spatial_analyzer.reporting import MeasurementNote, Report, write_frequency_table_csv
 from spatial_analyzer.filter_export import FilterExportError, build_filter_export, write_filter_export
 from spatial_analyzer.sub_optimizer import optimize as optimize_sub
@@ -621,6 +622,12 @@ def run_pipeline(input_path: str | Path, output_dir: str | Path) -> Report:
         notes=notes,
         do_no_harm=do_no_harm,
         lr_sum_check=lr_sum_check,
+        provenance={
+            **analyzer_build_info(),
+            "input_file": Path(input_path).name,
+            "input_sha256": file_sha256(input_path),
+            "input_provenance": data.get("provenance"),
+        },
     )
 
     report.write_json(output_dir / "report.json")

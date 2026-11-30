@@ -65,6 +65,8 @@ class FakeRewClient:
         self.smoothing = smoothing
         self.phase_delay_s = phase_delay_s
         self.ir_calls = []
+        self.meta_error = None
+        self.mic_cal_path = None
 
     def get_frequency_response(self, uuid):
         if self.broken:
@@ -77,7 +79,12 @@ class FakeRewClient:
         return {"freq_hz": freq, "spl_db": spl, "phase_deg": wrapped, "smoothing": self.smoothing, "unit": "SPL"}
 
     def get_ir_windows(self, uuid):
-        return {"add_fdw": self.add_fdw, "add_mtw": self.add_mtw, "raw": {}}
+        return {"add_fdw": self.add_fdw, "add_mtw": self.add_mtw, "raw": {"addFDW": self.add_fdw}}
+
+    def get_measurement_meta(self, uuid):
+        if self.meta_error is not None:
+            raise self.meta_error
+        return {"uuid": uuid, "rewVersion": "5.40", "sampleRate": 48000, "micCalPath": self.mic_cal_path}
 
     def get_impulse_response(self, uuid):
         self.ir_calls.append(uuid)
