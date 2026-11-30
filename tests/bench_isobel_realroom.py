@@ -18,12 +18,15 @@ Ergebnisse: docs/MODALFIT_ISOBEL.md. Heruntergeladene Daten sind fremd: nur lese
 
 from __future__ import annotations
 
+import http.client
 import io
 import itertools
 import json
 import math
 import os
 import sys
+import time
+import urllib.error
 import urllib.request
 import zipfile
 from multiprocessing import Pool
@@ -66,8 +69,21 @@ class HttpRangeFile(io.RawIOBase):
             return 0
         end = min(self.pos + len(b), self.size) - 1
         req = urllib.request.Request(self.url, headers={**HEADERS, "Range": f"bytes={self.pos}-{end}"})
-        with urllib.request.urlopen(req) as r:
-            data = r.read()
+        data = b""
+        for attempt in range(5):  # Zenodo liefert gelegentlich unvollstaendig: Teil behalten, Rest neu
+            try:
+                with urllib.request.urlopen(req, timeout=60) as r:
+                    data = r.read()
+                break
+            except http.client.IncompleteRead as e:
+                if e.partial:
+                    data = e.partial
+                    break
+            except (urllib.error.URLError, OSError):
+                pass
+            time.sleep(2 * (attempt + 1))
+        if not data:
+            raise OSError(f"Range-Abruf ab {self.pos} nach 5 Versuchen fehlgeschlagen")
         self.requests += 1
         b[:len(data)] = data
         self.pos += len(data)

@@ -106,6 +106,8 @@ def download(cache: str) -> None:
                 avail[(int(parts[1]), int(parts[3]))] = name
         sets = _position_sets(room, avail)
         plan[room] = {k: [list(p) for p in v] for k, v in sets.items()}
+        with open(os.path.join(cache, "plan.json"), "w", encoding="utf-8") as f:
+            json.dump(plan, f, indent=1)
         os.makedirs(os.path.join(cache, room), exist_ok=True)
         for p in sorted({p for v in sets.values() for p in v}):
             path = os.path.join(cache, room, f"ir_{p[0]}_{p[1]}.mat")
@@ -113,8 +115,6 @@ def download(cache: str) -> None:
                 with z.open(avail[p]) as s, open(path, "wb") as d:
                     d.write(s.read())
         print(room, "Positionen:", len({tuple(p) for v in sets.values() for p in v}), "HTTP:", raw.requests)
-    with open(os.path.join(cache, "plan.json"), "w", encoding="utf-8") as f:
-        json.dump(plan, f, indent=1)
 
 
 def _load(cache: str, room: str, positions):

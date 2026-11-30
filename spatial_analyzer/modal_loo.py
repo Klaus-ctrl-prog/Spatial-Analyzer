@@ -48,7 +48,7 @@ from spatial_analyzer.modal_fit import (
 C_SOUND = 343.0
 F_LO, F_HI = 30.0, 150.0
 DEDUPE_HZ = 0.4
-SHAPE_REL_TOL = 0.08
+SHAPE_REL_TOL = 0.05  # kalibriert an ISOBEL Listening Room (30.11.2026, Protokoll), vorher 0.08
 MAX_SHAPE_RESIDUAL = 0.7
 SMOOTH_POINTS = 15
 K1_MAX_MEDIAN_DB = 3.0
