@@ -1,6 +1,6 @@
 # Paket D: Identifizierbarkeit naher Bassmoden und nötige Positionszahl
 
-Stand 30.11.2026, Prototyp `spatial_analyzer/modal_fit.py` (Branch `prototype/paket-d-modalfit`).
+Stand 30.11.2026 (Korrektur a–d eingearbeitet), Prototyp `spatial_analyzer/modal_fit.py` (Branch `prototype/paket-d-modalfit`).
 Forschungsfragen Spatial 2 und Spatial 4. Rein synthetisch (bekannte Wahrheit), keine echten Messdaten.
 
 Reproduktion: `python -m tests.bench_modal_identifiability --csv bench.csv` (ca. 13 min auf 16 Kernen,
@@ -27,11 +27,36 @@ deterministische Seeds; `--quick` für einen Kurzlauf).
 ## Folgerungen
 
 1. **Positionen (Spatial 4):** 4 Positionen genügen für ≤ 2 Moden pro Band. 7 sind ausreichend und lassen Reserve für Knotenpositionen und Leave-One-Out. Mehr als 7 bringt hier nichts. Entscheidend ist die **Streuung**: In der Sofa-Zone geballte Positionen trennen den 90-Hz-Cluster schlechter und erzeugen Fehlbestätigungen. Vorschlag für den Messplan (braucht Freigabe, Raumakustik-Doku): 1–2 der 7 Positionen deutlich außerhalb der Sofa-Zone. Die Sofa-Zone ist hier angenommen, bis die Koordinaten aus 16.7 vorliegen.
-2. **Prototyp-Lücken (vor einer Freigabe von Paket D zu schließen):**
+2. **Prototyp-Lücken (Stand vor der Korrektur, inzwischen behoben, siehe unten):**
    - a) Mindestabschnitt 1,0 s ist unnötig streng. Dezimierung an die Abschnittslänge koppeln (0,5 s funktioniert), unter ~0,5 s weiter fail-closed.
    - b) Festes Band ±6 Hz: Moden mit T60 < ~0,4 s werden verworfen oder verfälscht. Band an die geschätzte Modenbreite anpassen (hb ≥ ~1,6·2,2/T60) oder wie in PR #53 mit zwei Bandbreiten gegenprüfen.
    - c) Fehlbestätigungen bei niedrigem SNR und kurzer T60: zusätzlicher Gate, z. B. Zweibandbreiten-Abgleich oder höheres `min_snr_db` für 2,2/T60 > hb/2.
    - d) Ohne Direktschall setzt `argmax` an einer Knotenposition den Start in das Rauschen und kürzt den Abschnitt aller Positionen. Bei echten IRs gibt es Direktschall, das Risiko ist also gering. Robuster wäre ein gemeinsamer Startzeitpunkt aus dem Timing.
 3. **Frequenzabstand ist kein limitierender Faktor**, solange die Positionen gestreut sind und T60 ≥ 0,6 s. Die kritischen Größen sind Abschnittslänge, Modenbreite relativ zum Band und Positionsstreuung.
+
+## Nach Korrektur der Lücken a–d (30.11.2026, gleicher Benchmark)
+
+Umsetzung in `modal_fit.py`:
+
+- Gemeinsamer Start aus dem Median der Betragsmaxima (d).
+- Mindestabschnitt 0,5 s mit Dezimierung 32·hb, falls 8·hb nicht reicht (a).
+- `auto_band`: Ist eine Mode breiter als das Band (2,2/T60 > hb), wird einmal mit hb = 1,25·Breite (max. 20 Hz) neu gefittet. Bleibt sie zu breit, gilt `band_too_narrow` (b).
+- Gegenprobe mit 1,5-fach breiterem Band, T60 muss auf 15 % übereinstimmen, sonst `band_inconsistent` (c).
+
+| Fall | vorher | nachher |
+|---|---|---|
+| `t_obs` 1,2 s, alle Fälle | 71 % korrekt, 4 falsch / 270 | **89 % korrekt, 1 falsch / 270** |
+| `t_obs` 0,5 s | 0 % (abgelehnt) | **86 % korrekt**, 3 falsch / 270 (Δf 0,5 Hz bzw. SNR ≤ 45 dB) |
+| `t_obs` 0,25 s | 0 % | 0 % (fail-closed, gewollt) |
+| T60 0,3 s, SNR ≥ 45 dB, 1,2 s | 0–43 % | **100 %** |
+| T60 0,3 s, SNR 30 dB, 1,2 s | 0 %, 13 % falsch | 0 %, 3 % falsch |
+| 3 Moden im Band (B) | 65–90 % | **85–100 %**, 0 falsch |
+| Wohnzimmer-Cluster 90 Hz (C) | Sofa 83 % / Raum 97 % | unverändert (Positionsfrage, siehe Rev. 28) |
+
+Bewusste Grenze (Review 30.11.2026): Verglichen wird die volle 3-dB-Breite mit der halben Bandbreite hb, also streng. Moden mit T60 < ~0,35 s verbreitern das Band schon ab ±6 Hz. Bei T60 < ~0,11 s gilt immer `band_too_narrow` (Band max. ±20 Hz). Unter ~30 Hz Bandmitte fehlt bei ±20 Hz die Gegenprobe, dann gilt `band_inconsistent`. Für Fahrzeug-IRs (T60 ~0,1–0,3 s) wird das Verbreitern deshalb der Normalfall, und sehr kurze Moden bleiben verworfen. Das ist fail-closed und gewollt; ein Fahrzeugprofil müsste diese Grenzen eigens festlegen.
+
+Die Zahlen der Tabelle stammen aus dem Lauf vor dem Review-Fix. Seitdem verbreitern `low_snr`-Pole das Band nicht mehr. Das kann nur unnötige Verbreiterungen verhindern, die Tabelle wurde nicht neu gerechnet.
+
+Restrisiko: Bei kurzem Abschnitt (0,5 s) zusammen mit sehr nahen Moden (Δf 0,5 Hz) oder niedrigem SNR gibt es vereinzelte Fehlbestätigungen (≈ 1 %). Rev. 28 (`raum_akustik.md`): `P08`/`P09` im Raum, nur für den Modalfit. Mit 7 Sofa- + 2 Raumpositionen werden im 90-Hz-Cluster 98 % gefunden, Fehlbestätigungen 7 → 2 in 30 Läufen (Zusatzlauf, nicht im Benchmark-Skript).
 
 Grenzen: Modellraum mit idealen cos-Moden, gleiches T60 je Mode, weißes Rauschen, keine Lautsprecher- oder Filteranteile. Bestätigung nur an realen Mehrpositionsdaten (Frühjahr 2027).

@@ -52,6 +52,17 @@ DEFAULT_NODE_THRESHOLD_DB = -20.0
 DEFAULT_SHIFT_FRACTION = 0.25
 DEFAULT_SHIFT_FREQ_TOL_HZ = 0.3
 DEFAULT_SHIFT_T60_TOL = 0.15
+# Benchmark 30.11.2026 (docs/MODALFIT_IDENTIFIZIERBARKEIT.md):
+MIN_OBSERVED_S = 0.5  # bei 0,25 s Fehlbestaetigungen, ab 0,5 s mit hoeherer Rate zuverlaessig
+SHORT_WINDOW_OSR = 32.0
+# Modenbreite 2,2/T60 muss ins Band passen (hb >= Faktor * Breite), sonst Band verbreitern
+BAND_WIDTH_FACTOR = 1.0
+MAX_HALF_BANDWIDTH_HZ = 20.0
+BAND_MARGIN = 1.25  # Reserve beim Verbreitern (T60-Schaetzung streut)
+# Gegenprobe mit breiterem Band (wie PR #53 mit zwei Filterbreiten): T60 muss uebereinstimmen
+CROSS_BAND_FACTOR = 1.5
+CROSS_FREQ_TOL_HZ = 0.3
+CROSS_T60_TOL = 0.15
 
 
 @dataclass(frozen=True)
@@ -134,21 +145,31 @@ def _best_order(segments: list[np.ndarray], max_order: int) -> tuple[int, np.nda
 
 
 def _prepare(impulse_responses, sample_interval_s, center_hz, half_bandwidth_hz, start_offset_s, duration_s, max_order):
+    """Demodulierte, gleich lange Abschnitte aller Positionen.
+
+    Gemeinsamer Start = Median der Betragsmaxima (Direktschall) + `start_offset_s`, damit eine
+    einzelne Position ohne klares Maximum (z. B. Knoten + Rauschen) nicht den Abschnitt aller
+    Positionen verkuerzt. Unter `MIN_OBSERVED_S` auswertbarer Laenge fail-closed (ValueError);
+    reicht die Laenge bei Dezimierung auf 8*hb nicht fuer 8*max_order Stuetzstellen, wird auf
+    `SHORT_WINDOW_OSR`*hb dezimiert (Benchmark 30.11.2026: 0,5 s funktioniert dann).
+    """
     fs = 1.0 / sample_interval_s
-    fs_out = 8.0 * half_bandwidth_hz
-    segments: list[np.ndarray] = []
-    starts = []
-    dt = None
-    for ir in impulse_responses:
-        ir = np.asarray(ir, dtype=np.float64)
-        y, dt = _demodulate(ir, fs, center_hz, half_bandwidth_hz, fs_out)
-        start = int(round((np.argmax(np.abs(ir)) * sample_interval_s + start_offset_s) / dt))
-        segments.append(y)
-        starts.append(start)
-    n = min(int(round(duration_s / dt)), min(y.size - s for y, s in zip(segments, starts)))
-    if n < 8 * max_order:
+    irs = [np.asarray(ir, dtype=np.float64) for ir in impulse_responses]
+    t0 = float(np.median([np.argmax(np.abs(ir)) for ir in irs])) * sample_interval_s + start_offset_s
+    available_s = min(ir.size * sample_interval_s - t0 for ir in irs)
+    if min(duration_s, available_s) < MIN_OBSERVED_S:
         raise ValueError("Abschnitt zu kurz fuer den Modalfit")
-    return [y[s:s + n] for y, s in zip(segments, starts)], dt, n
+    for osr in (8.0, SHORT_WINDOW_OSR):
+        segments: list[np.ndarray] = []
+        dt = None
+        for ir in irs:
+            y, dt = _demodulate(ir, fs, center_hz, half_bandwidth_hz, osr * half_bandwidth_hz)
+            segments.append(y)
+        start = int(round(t0 / dt))
+        n = min(int(round(duration_s / dt)), min(y.size - start for y in segments))
+        if n >= 8 * max_order:
+            return [y[start:start + n] for y in segments], dt, n
+    raise ValueError("Abschnitt zu kurz fuer den Modalfit")
 
 
 def _pole_table(poles: np.ndarray, center_hz: float, dt: float) -> list[tuple[float, float | None]]:
@@ -160,7 +181,7 @@ def _pole_table(poles: np.ndarray, center_hz: float, dt: float) -> list[tuple[fl
     return out
 
 
-def fit_modes(
+def _fit(
     impulse_responses: list[np.ndarray],
     sample_interval_s: float,
     center_hz: float,
@@ -176,11 +197,6 @@ def fit_modes(
     max_ci_rel_width: float = DEFAULT_MAX_CI_REL_WIDTH,
     seed: int = 0,
 ) -> ModalFitResult:
-    """Gemeinsame Moden im Band `center_hz +- half_bandwidth_hz` ueber alle Positionen.
-
-    Jede IR wird ab ihrem Betragsmaximum + `start_offset_s` fuer `duration_s` ausgewertet
-    (gleiche Laenge fuer alle Positionen; kuerzere IRs verkuerzen den Abschnitt fuer alle).
-    """
     if not impulse_responses:
         raise ValueError("keine Impulsantworten")
     if half_bandwidth_hz <= 0 or center_hz <= half_bandwidth_hz:
@@ -252,3 +268,65 @@ def fit_modes(
         components.append(ModalComponent(freq, t60, (lo, hi), mags, status))
     components.sort(key=lambda c: c.freq_hz)
     return ModalFitResult(center_hz, order, len(segments), tuple(components))
+
+
+def _mode_width_hz(t60_s: float) -> float:
+    """3-dB-Breite einer exponentiell abklingenden Mode: 6,91/(pi*T60) ~ 2,2/T60."""
+    return LN_1000 / (math.pi * t60_s)
+
+
+def fit_modes(
+    impulse_responses: list[np.ndarray],
+    sample_interval_s: float,
+    center_hz: float,
+    *,
+    half_bandwidth_hz: float = DEFAULT_HALF_BANDWIDTH_HZ,
+    auto_band: bool = True,
+    **kwargs,
+) -> ModalFitResult:
+    """Gemeinsame Moden im Band `center_hz +- half_bandwidth_hz` ueber alle Positionen.
+
+    Jede IR wird ab dem gemeinsamen Start (Median der Betragsmaxima + `start_offset_s`) fuer
+    `duration_s` ausgewertet. Zusaetzliche Fail-closed-Stufen (Benchmark 30.11.2026):
+    - `auto_band`: ist eine gefundene Mode breiter als das Band (2,2/T60 > hb), wird einmal
+      mit verbreitertem Band (max. `MAX_HALF_BANDWIDTH_HZ`) neu gefittet.
+    - Mode breiter als das endgueltige Band -> "band_too_narrow".
+    - Gegenprobe mit `CROSS_BAND_FACTOR`-fach breiterem Band: Pol nicht wiedergefunden oder
+      T60 weicht mehr als `CROSS_T60_TOL` ab -> "band_inconsistent".
+    """
+    hb = half_bandwidth_hz
+    res = _fit(impulse_responses, sample_interval_s, center_hz, half_bandwidth_hz=hb, **kwargs)
+    if auto_band:
+        # low_snr-Pole (oft sehr kurz, Rauschen) duerfen das Band nicht aufblaehen
+        widths = [_mode_width_hz(c.t60_s) for c in res.components if c.t60_s and c.status != "low_snr"]
+        need = BAND_WIDTH_FACTOR * max(widths) if widths else 0.0
+        if need > hb and hb < MAX_HALF_BANDWIDTH_HZ and center_hz > min(BAND_MARGIN * need, MAX_HALF_BANDWIDTH_HZ):
+            hb = min(BAND_MARGIN * need, MAX_HALF_BANDWIDTH_HZ)
+            res = _fit(impulse_responses, sample_interval_s, center_hz, half_bandwidth_hz=hb, **kwargs)
+    if not res.modes:
+        return res
+    wide_hb = hb * CROSS_BAND_FACTOR
+    cross = None
+    if center_hz > wide_hb:
+        try:
+            seg, dt_w, _n = _prepare(
+                impulse_responses, sample_interval_s, center_hz, wide_hb,
+                kwargs.get("start_offset_s", DEFAULT_START_OFFSET_S),
+                kwargs.get("duration_s", DEFAULT_DURATION_S),
+                kwargs.get("max_order", DEFAULT_MAX_ORDER),
+            )
+            cross = _pole_table(_best_order(seg, kwargs.get("max_order", DEFAULT_MAX_ORDER))[1], center_hz, dt_w)
+        except ValueError:
+            cross = None
+    out = []
+    for c in res.components:
+        if c.ok and _mode_width_hz(c.t60_s) > hb / BAND_WIDTH_FACTOR:
+            c = ModalComponent(c.freq_hz, c.t60_s, c.t60_ci_s, c.amplitudes, "band_too_narrow")
+        elif c.ok and (cross is None or not any(
+            abs(f2 - c.freq_hz) <= CROSS_FREQ_TOL_HZ and t2 is not None
+            and abs(t2 - c.t60_s) <= CROSS_T60_TOL * c.t60_s
+            for f2, t2 in cross
+        )):
+            c = ModalComponent(c.freq_hz, c.t60_s, c.t60_ci_s, c.amplitudes, "band_inconsistent")
+        out.append(c)
+    return ModalFitResult(res.center_hz, res.model_order, res.n_positions, tuple(out))

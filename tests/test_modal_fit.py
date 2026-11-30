@@ -108,3 +108,65 @@ def test_diffuse_decay_without_modes_is_shift_artifact(center_hz):
     res = fit_modes(irs, DT, center_hz)
     assert res.modes == ()
     assert any(c.status == "shift_artifact" for c in res.components)
+
+
+# --- Benchmark-Luecken 30.11.2026 (docs/MODALFIT_IDENTIFIZIERBARKEIT.md) ---
+
+
+def _truncated(modes_per_position, length_s, noise=1e-5):
+    return [modal_ir(m, duration_s=0.1 + length_s, noise_rms=noise, seed=i)
+            for i, m in enumerate(modes_per_position)]
+
+
+def test_half_second_segment_is_fitted():
+    """Luecke a: frueher Mindestabschnitt 1,0 s (Dezimierung 8*hb), jetzt 0,5 s."""
+    irs = _truncated([[Mode(60, 0.6, a), Mode(62, 0.42, b, 1.0)] for a, b in
+                      ((1.0, 0.2), (0.3, 1.0), (0.7, 0.6), (0.1, 0.8))], 0.6)
+    res = fit_modes(irs, DT, 61.0)
+    assert _closest(res, 60.0).t60_s == pytest.approx(0.6, rel=0.05)
+    assert _closest(res, 62.0).t60_s == pytest.approx(0.42, rel=0.05)
+
+
+def test_segment_below_minimum_fails_closed():
+    """Knapp unter MIN_OBSERVED_S: 0,55 s IR nach Vorlauf, Start ~0,15 s -> ~0,495 s auswertbar."""
+    irs = _truncated([[Mode(60, 0.6, a)] for a in (1.0, 0.5, 0.3)], 0.55)
+    with pytest.raises(ValueError):
+        fit_modes(irs, DT, 60.0)
+
+
+def test_mode_wider_than_band_uses_wider_band():
+    """Luecke b: T60 0,21 s (Breite ~10 Hz) passt nicht in +-6 Hz; auto_band verbreitert."""
+    irs = _irs([[Mode(60, 0.3, a), Mode(62, 0.21, b, 1.0)] for a, b in
+                ((1.0, 0.2), (0.3, 1.0), (0.7, 0.6), (0.1, 0.8))], noise=1e-4)
+    res = fit_modes(irs, DT, 61.0)
+    assert _closest(res, 60.0).t60_s == pytest.approx(0.3, rel=0.1)
+    assert _closest(res, 62.0).t60_s == pytest.approx(0.21, rel=0.1)
+    narrow = fit_modes(irs, DT, 61.0, auto_band=False)
+    # ohne Verbreiterung darf die zu breite Mode nicht als "OK" erscheinen (fail-closed)
+    assert not any(abs(m.freq_hz - 62.0) < 0.5 for m in narrow.modes)
+
+
+def test_node_position_without_peak_does_not_shorten_all_segments():
+    """Luecke d: Knotenposition (nur Rauschen) hat ihr argmax irgendwo; der gemeinsame Start
+    (Median) darf dadurch nicht in die IR-Mitte rutschen."""
+    irs = _irs([[Mode(60, 0.6, a)] for a in (1.0, 0.7, 0.5, 0.8)])
+    node = np.random.default_rng(99).normal(0.0, 1e-5, irs[0].size)  # Knoten, kein Peak
+    node[-int(0.3 * FS)] = 1e-3  # spaetes Maximum: alter Start je IR liesse < 0,5 s uebrig
+    irs.append(node)
+    for ir in irs[:-1]:
+        ir[int(0.1 * FS)] += 2.0
+    res = fit_modes(irs, DT, 60.0)
+    assert _closest(res, 60.0).t60_s == pytest.approx(0.6, rel=0.03)
+
+
+def test_cross_band_check_rejects_inconsistent_t60(monkeypatch):
+    """Luecke c: weicht T60 im 1,5-fach breiteren Band ab (hier erzwungen: Toleranz 0),
+    wird die Mode als "band_inconsistent" verworfen statt bestaetigt."""
+    import spatial_analyzer.modal_fit as mf
+
+    irs = _irs([[Mode(63, 0.8, a)] for a in (1.0, 0.5, 0.2, 0.8)])
+    assert fit_modes(irs, DT, 63.0).modes  # Referenz: normal bestaetigt
+    monkeypatch.setattr(mf, "CROSS_T60_TOL", 0.0)
+    res = fit_modes(irs, DT, 63.0)
+    assert res.modes == ()
+    assert any(c.status == "band_inconsistent" and abs(c.freq_hz - 63.0) < 0.3 for c in res.components)

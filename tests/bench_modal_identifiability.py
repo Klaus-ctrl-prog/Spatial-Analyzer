@@ -26,7 +26,6 @@ from multiprocessing import Pool
 
 import numpy as np
 
-import spatial_analyzer.modal_fit as mf
 from spatial_analyzer.modal_fit import fit_modes
 from tests.synthetic_rooms import FS, Mode, modal_ir
 
@@ -36,31 +35,6 @@ T60_RATIO_2 = 0.7  # zweite Mode klingt kuerzer ab (unterscheidbare Wahrheit)
 T60_TOL = 0.15
 PRE_DELAY_S = 0.1
 DIRECT_AMPLITUDE = 2.0  # Direktschall-Impuls wie in echten IRs (setzt argmax = Laufzeit)
-_ORIG_PREPARE = mf._prepare
-
-
-def _prepare_osr(osr: float):
-    """Variante von modal_fit._prepare mit Dezimierung auf osr * half_bw statt 8 * half_bw."""
-    def prepare(impulse_responses, sample_interval_s, center_hz, half_bandwidth_hz, start_offset_s,
-                duration_s, max_order):
-        return _prepare_impl(impulse_responses, sample_interval_s, center_hz, half_bandwidth_hz,
-                             start_offset_s, duration_s, max_order, osr)
-    return prepare
-
-
-def _prepare_impl(impulse_responses, sample_interval_s, center_hz, half_bandwidth_hz, start_offset_s,
-                  duration_s, max_order, osr):
-    fs = 1.0 / sample_interval_s
-    segments, starts, dt = [], [], None
-    for ir in impulse_responses:
-        ir = np.asarray(ir, dtype=np.float64)
-        y, dt = mf._demodulate(ir, fs, center_hz, half_bandwidth_hz, osr * half_bandwidth_hz)
-        segments.append(y)
-        starts.append(int(round((np.argmax(np.abs(ir)) * sample_interval_s + start_offset_s) / dt)))
-    n = min(int(round(duration_s / dt)), min(y.size - s for y, s in zip(segments, starts)))
-    if n < 8 * max_order:
-        raise ValueError("Abschnitt zu kurz fuer den Modalfit")
-    return [y[s:s + n] for y, s in zip(segments, starts)], dt, n
 
 
 def _shapes(x: float, y: float) -> list[float]:
@@ -82,13 +56,10 @@ def run_case(case: dict) -> dict:
         ir[int(round(PRE_DELAY_S * FS))] += DIRECT_AMPLITUDE
         irs.append(ir)
     center = F1 + (k - 1) * df / 2.0
-    mf._prepare = _prepare_osr(case["osr"]) if case.get("osr", 8) != 8 else _ORIG_PREPARE
     try:
-        res = fit_modes(irs, 1.0 / FS, center, half_bandwidth_hz=case.get("hb", 6.0))
+        res = fit_modes(irs, 1.0 / FS, center)
     except ValueError:
         return {**case, "outcome": "VERWORFEN", "n_ok": 0, "max_t60_err": None}
-    finally:
-        mf._prepare = _ORIG_PREPARE
     tol = min(0.6, df / 3.0) if k > 1 else 0.6
     ok = list(res.modes)
     false = any(
@@ -112,18 +83,6 @@ def grid_a(trials: int) -> list[dict]:
         (0.5, 1.0, 2.0, 3.0, 5.0), (0.3, 0.6, 1.0), (30, 45, 60), (0.25, 0.5, 1.2), range(trials)
     ):
         out.append(dict(exp="A", k=2, p=7, df=df, t60=t60, snr_db=snr, t_obs=t_obs, seed=0))
-    return out
-
-
-def grid_a_variants(trials: int) -> list[dict]:
-    """Varianten: breiteres Band (hb=12) fuer kurze T60; hoehere Rate (osr=32) fuer kurze Abschnitte."""
-    out = []
-    for df, t60, snr, s in itertools.product((0.5, 1.0, 2.0, 3.0, 5.0), (0.3, 0.6), (30, 45, 60), range(trials)):
-        out.append(dict(exp="A_hb12", k=2, p=7, df=df, t60=t60, snr_db=snr, t_obs=1.2, hb=12.0, seed=0))
-    for df, t60, snr, t_obs, s in itertools.product(
-        (0.5, 1.0, 2.0, 3.0, 5.0), (0.3, 0.6, 1.0), (30, 45, 60), (0.25, 0.5), range(trials)
-    ):
-        out.append(dict(exp="A_osr32", k=2, p=7, df=df, t60=t60, snr_db=snr, t_obs=t_obs, osr=32, seed=0))
     return out
 
 
@@ -154,7 +113,7 @@ def main(argv=None) -> int:
     ap.add_argument("--csv")
     a = ap.parse_args(argv)
     ta, tb = (2, 5) if a.quick else (6, 20)
-    cases = grid_a(ta) + grid_a_variants(ta) + grid_b(tb)
+    cases = grid_a(ta) + grid_b(tb)
     for i, c in enumerate(cases):
         c["seed"] = 1000 + i  # deterministisch, unabhaengig von PYTHONHASHSEED
     with Pool() as pool:
@@ -168,12 +127,11 @@ def main(argv=None) -> int:
     by = defaultdict(list)
     for r in rows:
         by[r["exp"]].append(r)
-    print("\n### A (P=7, Band +-6 Hz) nach t_obs\n" + _table(by["A"], ("t_obs",)))
-    a_full = [r for r in by["A"] if r["t_obs"] == 1.2]
-    for keys in (("df", "t60"), ("t60", "snr_db")):
-        print(f"\n### A (t_obs 1,2 s) nach {keys}\n" + _table(a_full, keys))
-    print("\n### A_hb12 (Band +-12 Hz) nach (t60, snr_db)\n" + _table(by["A_hb12"], ("t60", "snr_db")))
-    print("\n### A_osr32 (Dezimierung 32*hb) nach (t_obs, t60)\n" + _table(by["A_osr32"], ("t_obs", "t60")))
+    print("\n### A (P=7) nach t_obs\n" + _table(by["A"], ("t_obs",)))
+    for t_obs in (1.2, 0.5):
+        sub = [r for r in by["A"] if r["t_obs"] == t_obs]
+        for keys in (("df", "t60"), ("t60", "snr_db")):
+            print(f"\n### A (t_obs {t_obs} s) nach {keys}\n" + _table(sub, keys))
     print("\n### B nach (k, p)\n" + _table(by["B"], ("k", "p")))
     print("\n### C Wohnzimmer 5,72 x 3,72 x 2,40 m, 7 Positionen")
     with Pool() as pool:
