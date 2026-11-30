@@ -2,7 +2,8 @@
 
 Mehrpositions-Analyzer fuer REW-Messungen (Room EQ Wizard) der Wohnzimmer-Anlage
 KEF LS50 Wireless Gen1 + Saxx deepSOUND DS 120 DSP. Getrennte L/R-Auswertung
-ueber 11 Messpositionen (Sofamitte + 10 Wanderpositionen), energetische
+ueber mehrere Messpositionen (Messplan seit Rev. 27: Sofamitte + 6 Positionen,
+P01-P07; vorher 11), energetische
 Mittelung, Bassresonanz- und Subwooferanalyse.
 
 Lizenz: MIT. Eigenstaendiges Projekt, getrennt von `Klaus-ctrl-prog/KEFplayer`.
