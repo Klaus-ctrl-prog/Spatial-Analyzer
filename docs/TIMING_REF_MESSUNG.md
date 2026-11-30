@@ -19,3 +19,5 @@ Dauer: etwa 10 Minuten. Voraussetzung: REW 5.40 (mit `/ir-windows`), API aktiv (
 7. `usedTimingRef` unterscheidet vermutlich nicht zwischen akustischer und Loopback-Referenz. Ein BELEGT-Text gilt deshalb nur **zusammen mit dem Screenshot** aus Schritt 1 als Beleg. `timing_beleg.json` und den Screenshot aufbewahren (außerhalb des Repos, z. B. im Messdaten-Ordner). Die Allow-List wird erst danach in einem eigenen PR eingetragen. Die REW-Sprache sollte dabei gleich bleiben: Der Text ist sprachabhängig.
 
 Das Werkzeug liest nur (REW-API nur GET) und verändert keine Pipeline-Logik.
+
+Siehe auch: `docs/REW_540_HINWEISE.md` (Bedienregeln für REW 5.40 vor dem Export).
