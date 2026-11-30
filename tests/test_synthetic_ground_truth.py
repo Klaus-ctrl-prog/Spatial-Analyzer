@@ -195,7 +195,7 @@ class TestValidatedDecayTime:
     @pytest.mark.xfail(
         strict=True,
         reason="GRENZE (Review PR #53): laenger abklingende Nachbarmode knapp ausserhalb der Terz "
-        "dominiert Terz- und 2/3-Oktav-Filter gleich; falscher Wert (+64..+76 %) wird angenommen",
+        "dominiert Terz- und 2/3-Oktav-Filter gleich; falscher Wert (bis ueber +100 %) wird angenommen",
     )
     @pytest.mark.parametrize(
         "freq_hz,t60_s,neighbour_hz,amplitude",
