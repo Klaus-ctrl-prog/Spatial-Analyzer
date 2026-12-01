@@ -2,7 +2,8 @@
 
 Nur lesend: holt die Vorab-Check-Messungen per Namensmuster ueber die
 REW-API (GET) und rechnet die in 16.3 festgelegten Kriterien. Die
-Entscheidung trifft der Nutzer; das Skript schlaegt nur vor.
+Entscheidung trifft der Nutzer; das Skript schlaegt nur vor. Zugriff auf REW
+nur per GET (docs/SPECIFICATION.md Abschnitt 2, wie guided_session).
 
 Namensschema (Startanleitung 5a):
 - a) Phasenkorrektur:  VC_PK_EIN_1..3, VC_PK_AUS_1..3            (P01, 180 Grad)
