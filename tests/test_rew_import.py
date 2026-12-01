@@ -399,3 +399,48 @@ class TestImportMetadataCheck:
         assert rc == 1
         assert "Import nicht moeglich" in capsys.readouterr().out
         assert not out.exists()
+
+    def test_other_umik_model_is_only_a_warning(self):
+        # Festgelegt: nur fehlende/ungueltige Kalibrierung sperrt, ein
+        # widerspruechlicher Dateiname ist ein Hinweis.
+        client = FakeRewClient()
+        client.mic_cal_path = "UMIK-2 90deg.txt"
+        result = build_pipeline_input(_manifest(_lr_entries()), client)
+        assert any("nicht als UMIK-1 erkennbar" in w for w in result["provenance"]["metadata_warnings"])
+
+    def test_huge_integer_sample_rate_blocks_cleanly(self):
+        client = FakeRewClient()
+        client.sample_rate = 10**400
+        with pytest.raises(RewImportError, match="sampleRate ist keine Zahl"):
+            build_pipeline_input(_manifest(_lr_entries()), client)
+
+    def test_missing_meta_for_one_measurement_does_not_break_rate_comparison(self):
+        client = FakeRewClient()
+        original = client.get_measurement_meta
+        calls = []
+
+        def meta(uuid):
+            calls.append(uuid)
+            if len(calls) == 1:
+                raise RewApiError("kurz nicht erreichbar")
+            return original(uuid)
+
+        client.get_measurement_meta = meta
+        result = build_pipeline_input(_manifest(_lr_entries()), client)
+        warnings = result["provenance"]["metadata_warnings"]
+        assert len(warnings) == 1 and "nicht geprueft" in warnings[0]
+
+    def test_cli_prints_identical_warning_only_once(self, tmp_path, capsys, monkeypatch):
+        client = FakeRewClient()
+        client.sample_rate = 44100
+        monkeypatch.setattr("spatial_analyzer.rew_client.ReadOnlyRewClient", lambda **kw: client)
+        entries = _lr_entries()
+        entries[0]["metadata_findings"] = [
+            {"field": "sampleRate", "problem": "widerspruechlich", "message": "sampleRate 44100 Hz statt 48000 Hz"}
+        ]
+        manifest_path = tmp_path / "m.json"
+        manifest_path.write_text(json.dumps(_manifest(entries)), encoding="utf-8")
+        assert cli.main(["import-rew", str(manifest_path), str(tmp_path / "x.json")]) == 0
+        out = capsys.readouterr().out
+        line = f"Hinweis: {entries[0]['measurement_name']}: Metadaten sampleRate: sampleRate 44100 Hz statt 48000 Hz"
+        assert out.count(line) == 1

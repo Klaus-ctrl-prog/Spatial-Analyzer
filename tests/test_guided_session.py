@@ -1297,6 +1297,13 @@ class TestRewMetadataCheck:
         findings = check_rew_metadata({"sampleRate": 48000.0, "micCalPath": name})
         assert [(f.field, f.problem) for f in findings] == [("micCalPath", "widerspruechlich")]
 
+    @pytest.mark.parametrize("name", ["7090123.txt", "7019045.txt", "7029990.txt"])
+    def test_serial_digits_do_not_count_as_90_degree(self, name):
+        # Review PR #61: "90" in der Seriennummer ist keine 90-Grad-Kennung.
+        findings = check_rew_metadata({"sampleRate": 48000.0, "micCalPath": name})
+        assert [(f.field, f.problem) for f in findings] == [("micCalPath", "widerspruechlich")]
+        assert "90-Grad" in findings[0].message
+
     def test_serial_name_naming_other_umik_is_contradictory(self):
         findings = check_rew_metadata({"sampleRate": 48000.0, "micCalPath": "7029991 UMIK-2 90deg.txt"})
         assert [(f.field, f.problem) for f in findings] == [("micCalPath", "widerspruechlich")]

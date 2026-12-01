@@ -705,7 +705,11 @@ def check_rew_metadata(raw: dict[str, Any] | None) -> list[MetadataFinding]:
     sample_rate = raw.get("sampleRate")
     if sample_rate is None:
         findings.append(MetadataFinding("sampleRate", "fehlend", "sampleRate fehlt in den REW-Metadaten"))
-    elif isinstance(sample_rate, bool) or not isinstance(sample_rate, (int, float)):
+    elif (
+        isinstance(sample_rate, bool)
+        or not isinstance(sample_rate, (int, float))
+        or (isinstance(sample_rate, int) and abs(sample_rate) > 10**15)  # float() liefe sonst in OverflowError
+    ):
         findings.append(MetadataFinding("sampleRate", "ungueltig", "sampleRate ist keine Zahl"))
     elif float(sample_rate) != EXPECTED_REW_SAMPLE_RATE:
         findings.append(
@@ -727,7 +731,9 @@ def check_rew_metadata(raw: dict[str, Any] | None) -> list[MetadataFinding]:
         # miniDSP vergebene Dateiname aus der Seriennummer (z. B.
         # "7029991_90deg.txt", belegt an der echten Kalibrierdatei des
         # Projekts). Das Modell ist aus der Seriennummer allein nicht
-        # ableitbar; ein ausdruecklich anderes UMIK-Modell im Namen sperrt.
+        # ableitbar (auch andere miniDSP-Modelle haben 7-stellige
+        # Seriennummern); ein ausdruecklich anderes UMIK-Modell im Namen
+        # wird als widerspruechlich gemeldet.
         file_name = re.split(r"[\\/]", cal)[-1].lower()
         other_umik = re.search(r"umik[-_ ]?(?!1(?!\d))\d+", file_name)
         is_umik1 = re.search(r"umik[-_ ]?1(?!\d)", file_name)
@@ -736,7 +742,9 @@ def check_rew_metadata(raw: dict[str, Any] | None) -> list[MetadataFinding]:
             findings.append(
                 MetadataFinding("micCalPath", "widerspruechlich", "Kalibrierdatei nicht als UMIK-1 erkennbar")
             )
-        elif "90" not in file_name:
+        # 90-Grad-Kennung nur hinter der Seriennummer suchen: sonst gaelte die
+        # 0-Grad-Datei "7090123.txt" wegen der Ziffern der Seriennummer als 90 Grad.
+        elif "90" not in (file_name[is_serial_name.end():] if is_serial_name else file_name):
             findings.append(
                 MetadataFinding("micCalPath", "widerspruechlich", "UMIK-1 Kalibrierdatei nicht als 90-Grad-Datei erkennbar")
             )
