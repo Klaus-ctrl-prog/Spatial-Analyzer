@@ -23,6 +23,11 @@ What is on `main`:
   are labelled as such.
 - Export of filter proposals for the Saxx DS 120 and Mosconi DSPs. The exports are
   not yet verified on the hardware.
+- Measurement-chain checks: `import-rew` blocks measurements without a mic
+  calibration or with an invalid/mixed sample rate; the guided session prints a
+  pre-measurement checklist, checks the acoustic timing reference per sweep and
+  offers a timing stability test (`--stabilitaetstest`). Not yet tested live
+  against REW.
 - Synthetic ground-truth tests (`tests/synthetic_rooms.py`) and CI on every PR.
 
 Experimental (branch `prototype/paket-d-modalfit`, not merged): a joint modal fit
@@ -95,7 +100,7 @@ Drei-Stufen-Status `SAFE`/`UNSAFE`/`INCONCLUSIVE` geschlossen; offen
 Positions-IDs, gemeinsames L/R-Raster, Phasen-Unwrapping) und B (PR #23:
 Do-No-Harm-Statusmodell mit Kennzeichnung nicht freigegebener Exporte,
 optionale reale L+R-Summenmessung `lr`); die Testsuite umfasste damals 377 Tests
-(4 uebersprungen; Stand 2026-11-30: 1170 Tests, 5 uebersprungen, 12 xfail).
+(4 uebersprungen; Stand 2026-12-01: 1250 Tests, 5 uebersprungen, 12 xfail).
 
 Bewusst zurueckgestellt bis Fruehjahr 2027 (reale Messdaten
 erforderlich, offene GitHub-Issues #4, #5, #6 und #7): zu Issue #7 ist
