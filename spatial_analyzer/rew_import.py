@@ -219,13 +219,52 @@ def _windowed_ir(ir: dict[str, Any], name: str) -> dict[str, Any]:
 
 
 def _measurement_meta(client: _RewClient, uuid: str) -> dict[str, Any] | None:
-    """REW-Metadaten fuer die Herkunftsangaben. Nur Dokumentation: ist der
-    Abruf nicht moeglich, wird None eingetragen statt den Import abzubrechen."""
+    """REW-Metadaten fuer Herkunftsangaben und `_check_metadata`. Ist der
+    Abruf nicht moeglich, wird None eingetragen (Hinweis statt Abbruch)."""
     try:
         meta = client.get_measurement_meta(uuid)
     except (RewApiError, OSError, ValueError, KeyError, TypeError, AttributeError):
         return None
     return meta if isinstance(meta, dict) else None
+
+
+# Metadaten-Befunde (guided_session.check_rew_metadata), die den Import
+# sperren: ohne Mikrofonkalibrierung ist der Frequenzgang um den Mikrofon-
+# Frequenzgang verfaelscht; ohne gueltige Samplerate ist nichts vergleichbar.
+# Alle anderen Befunde (z. B. 44,1 kHz statt 48 kHz, Kalibrierdatei nicht als
+# 90-Grad-Datei erkennbar) sind Hinweise.
+BLOCKING_METADATA_FINDINGS = {
+    ("micCalPath", "fehlend"),
+    ("micCalPath", "ungueltig"),
+    ("sampleRate", "fehlend"),
+    ("sampleRate", "ungueltig"),
+}
+
+
+def _check_metadata(
+    meta: dict[str, Any] | None, name: str, sample_rates: dict[float, str], warnings: list[str]
+) -> None:
+    """Prueft Kalibrierung und Samplerate einer Messung beim Import erneut
+    (gegen den aktuellen REW-Stand, nicht nur das Manifest). Sperrt bei
+    fehlender Kalibrierung, fehlender Samplerate und bei unterschiedlichen
+    Sampleraten zwischen den Messungen; ist die Metadaten-Abfrage selbst
+    nicht moeglich, bleibt es (wie bisher) beim Hinweis."""
+    from spatial_analyzer.guided_session import check_rew_metadata
+
+    if meta is None:
+        warnings.append(f"{name}: REW-Metadaten nicht abrufbar - Kalibrierung und Samplerate nicht geprueft")
+        return
+    for finding in check_rew_metadata(meta):
+        if (finding.field, finding.problem) in BLOCKING_METADATA_FINDINGS:
+            raise RewImportError(f"{name}: {finding.message}")
+        warnings.append(f"{name}: Metadaten {finding.field}: {finding.message}")
+    rate = float(meta["sampleRate"])
+    if not np.isfinite(rate) or rate <= 0:
+        raise RewImportError(f"{name}: sampleRate {rate!r} ist keine gueltige Samplerate")
+    sample_rates.setdefault(rate, name)
+    if len(sample_rates) > 1:
+        listed = ", ".join(f"{r:g} Hz ({n})" for r, n in sorted(sample_rates.items()))
+        raise RewImportError(f"Messungen mit unterschiedlicher Samplerate: {listed}")
 
 
 def build_pipeline_input(
@@ -238,6 +277,8 @@ def build_pipeline_input(
     with_phase = timing_ok(manifest)
     positions: list[dict[str, Any]] = []
     provenance_rows: list[dict[str, Any]] = []
+    metadata_warnings: list[str] = []
+    sample_rates: dict[float, str] = {}
     # Referenzposition zuerst, dann P02.. in fester Reihenfolge.
     order = [REFERENCE_SOURCE_POSITION] + sorted(p for p in selected if p != REFERENCE_SOURCE_POSITION)
     for source_id in order:
@@ -245,6 +286,8 @@ def build_pipeline_input(
         position: dict[str, Any] = {"id": REFERENCE_POSITION_ID if is_reference else source_id}
         for channel, entry in sorted(selected[source_id].items()):
             name = str(entry.get("measurement_name") or f"{source_id}_{channel}")
+            meta = _measurement_meta(client, entry["uuid"])
+            _check_metadata(meta, name, sample_rates, metadata_warnings)
             try:
                 windows = client.get_ir_windows(entry["uuid"])
                 _require_plain_windows(windows, name)
@@ -265,7 +308,7 @@ def build_pipeline_input(
                     "channel": channel,
                     "uuid": entry["uuid"],
                     "measurement_name": name,
-                    **measurement_provenance(_measurement_meta(client, entry["uuid"]), windows.get("raw")),
+                    **measurement_provenance(meta, windows.get("raw")),
                 }
             )
         positions.append(position)
@@ -282,6 +325,7 @@ def build_pipeline_input(
             "timing_qc": manifest.get("timing_qc"),
             "phase_imported": with_phase,
             "measurements": provenance_rows,
+            "metadata_warnings": metadata_warnings,
         },
     }
     if room_dimensions_m is not None:

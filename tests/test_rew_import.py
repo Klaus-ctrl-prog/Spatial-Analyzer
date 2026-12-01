@@ -14,6 +14,7 @@ from spatial_analyzer.rew_import import (
     import_from_manifest,
     import_warnings,
 )
+from spatial_analyzer.rew_client import RewApiError
 from spatial_analyzer.validator import has_errors, validate_file
 
 FS = 48000.0
@@ -66,7 +67,8 @@ class FakeRewClient:
         self.phase_delay_s = phase_delay_s
         self.ir_calls = []
         self.meta_error = None
-        self.mic_cal_path = None
+        self.mic_cal_path = r"C:\cal\7029991_90deg.txt"
+        self.sample_rate = 48000
 
     def get_frequency_response(self, uuid):
         if self.broken:
@@ -84,7 +86,7 @@ class FakeRewClient:
     def get_measurement_meta(self, uuid):
         if self.meta_error is not None:
             raise self.meta_error
-        return {"uuid": uuid, "rewVersion": "5.40", "sampleRate": 48000, "micCalPath": self.mic_cal_path}
+        return {"uuid": uuid, "rewVersion": "5.40", "sampleRate": self.sample_rate, "micCalPath": self.mic_cal_path}
 
     def get_impulse_response(self, uuid):
         self.ir_calls.append(uuid)
@@ -312,3 +314,88 @@ class TestIrWindowsAllowList:
     def test_accepts_plain_windows(self):
         result = build_pipeline_input(_manifest(_lr_entries()), FakeRewClient())
         assert result["positions"]
+
+
+class TestImportMetadataCheck:
+    def test_valid_metadata_imports_without_warnings(self):
+        result = build_pipeline_input(_manifest(_lr_entries()), FakeRewClient())
+        assert result["provenance"]["metadata_warnings"] == []
+
+    @pytest.mark.parametrize("cal", [None, "", "   ", 5])
+    def test_missing_or_invalid_calibration_blocks_import(self, cal):
+        client = FakeRewClient()
+        client.mic_cal_path = cal
+        with pytest.raises(RewImportError, match="micCalPath"):
+            build_pipeline_input(_manifest(_lr_entries()), client)
+
+    @pytest.mark.parametrize("rate", [None, "48000", True])
+    def test_missing_or_invalid_sample_rate_blocks_import(self, rate):
+        client = FakeRewClient()
+        client.sample_rate = rate
+        with pytest.raises(RewImportError, match="sampleRate"):
+            build_pipeline_input(_manifest(_lr_entries()), client)
+
+    @pytest.mark.parametrize("rate", [float("nan"), float("inf"), 0, -48000])
+    def test_non_physical_sample_rate_blocks_import(self, rate):
+        client = FakeRewClient()
+        client.sample_rate = rate
+        with pytest.raises(RewImportError, match="keine gueltige Samplerate"):
+            build_pipeline_input(_manifest(_lr_entries()), client)
+
+    def test_other_sample_rate_is_only_a_warning(self):
+        client = FakeRewClient()
+        client.sample_rate = 44100
+        result = build_pipeline_input(_manifest(_lr_entries()), client)
+        warnings = result["provenance"]["metadata_warnings"]
+        assert len(warnings) == 6 and all("44100 Hz statt 48000 Hz" in w for w in warnings)
+
+    def test_mixed_sample_rates_block_import(self):
+        client = FakeRewClient()
+        original = client.get_measurement_meta
+        first = []
+
+        def meta(uuid):
+            data = original(uuid)
+            if first:
+                data["sampleRate"] = 44100
+            first.append(uuid)
+            return data
+
+        client.get_measurement_meta = meta
+        with pytest.raises(RewImportError, match="unterschiedlicher Samplerate"):
+            build_pipeline_input(_manifest(_lr_entries()), client)
+
+    def test_non_90_degree_calibration_is_only_a_warning(self):
+        client = FakeRewClient()
+        client.mic_cal_path = r"C:\cal\7029991.txt"
+        result = build_pipeline_input(_manifest(_lr_entries()), client)
+        assert any("90-Grad" in w for w in result["provenance"]["metadata_warnings"])
+
+    def test_unavailable_metadata_is_a_warning_not_a_block(self):
+        client = FakeRewClient()
+        client.meta_error = RewApiError("REW nicht erreichbar")
+        result = build_pipeline_input(_manifest(_lr_entries()), client)
+        assert all("nicht geprueft" in w for w in result["provenance"]["metadata_warnings"])
+        assert len(result["provenance"]["metadata_warnings"]) == 6
+
+    def test_cli_prints_metadata_warnings(self, tmp_path, capsys, monkeypatch):
+        client = FakeRewClient()
+        client.sample_rate = 44100
+        monkeypatch.setattr("spatial_analyzer.rew_client.ReadOnlyRewClient", lambda **kw: client)
+        manifest_path = tmp_path / "m.json"
+        manifest_path.write_text(json.dumps(_manifest(_lr_entries())), encoding="utf-8")
+        rc = cli.main(["import-rew", str(manifest_path), str(tmp_path / "x.json")])
+        assert rc == 0
+        assert "Hinweis: P01_L: Metadaten sampleRate" in capsys.readouterr().out
+
+    def test_cli_reports_blocked_import(self, tmp_path, capsys, monkeypatch):
+        client = FakeRewClient()
+        client.mic_cal_path = None
+        monkeypatch.setattr("spatial_analyzer.rew_client.ReadOnlyRewClient", lambda **kw: client)
+        manifest_path = tmp_path / "m.json"
+        manifest_path.write_text(json.dumps(_manifest(_lr_entries())), encoding="utf-8")
+        out = tmp_path / "x.json"
+        rc = cli.main(["import-rew", str(manifest_path), str(out)])
+        assert rc == 1
+        assert "Import nicht moeglich" in capsys.readouterr().out
+        assert not out.exists()

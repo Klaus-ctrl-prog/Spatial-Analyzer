@@ -723,9 +723,16 @@ def check_rew_metadata(raw: dict[str, Any] | None) -> list[MetadataFinding]:
         findings.append(MetadataFinding("micCalPath", "ungueltig", "micCalPath ist kein Text"))
     else:
         # Nur der Dateiname wird geprueft und ausgegeben (kein Pfad im Manifest/Log).
-        # Erkannt wird ausschliesslich UMIK-1 (nicht UMIK-2, nicht UMIK-10).
+        # Erkannt wird UMIK-1 (nicht UMIK-2, nicht UMIK-10) oder der von
+        # miniDSP vergebene Dateiname aus der Seriennummer (z. B.
+        # "7029991_90deg.txt", belegt an der echten Kalibrierdatei des
+        # Projekts). Das Modell ist aus der Seriennummer allein nicht
+        # ableitbar; ein ausdruecklich anderes UMIK-Modell im Namen sperrt.
         file_name = re.split(r"[\\/]", cal)[-1].lower()
-        if not re.search(r"umik[-_ ]?1(?!\d)", file_name):
+        other_umik = re.search(r"umik[-_ ]?(?!1(?!\d))\d+", file_name)
+        is_umik1 = re.search(r"umik[-_ ]?1(?!\d)", file_name)
+        is_serial_name = re.match(r"\d{3}-?\d{4}(?!\d)", file_name)
+        if other_umik or not (is_umik1 or is_serial_name):
             findings.append(
                 MetadataFinding("micCalPath", "widerspruechlich", "Kalibrierdatei nicht als UMIK-1 erkennbar")
             )

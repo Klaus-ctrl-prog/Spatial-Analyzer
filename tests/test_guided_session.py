@@ -1283,6 +1283,24 @@ class TestRewMetadataCheck:
         assert {(f.field, f.problem) for f in findings} == {("sampleRate", "fehlend"), ("micCalPath", "fehlend")}
         assert raw == {}  # nichts ergaenzt
 
+    @pytest.mark.parametrize("name", ["7029991_90deg.txt", "702-9991_90deg.txt", r"C:\Users\x\7029991_90deg.txt"])
+    def test_minidsp_serial_file_name_is_accepted(self, name):
+        # Echte UMIK-1-Kalibrierdateien heissen nach der Seriennummer (Audit 01.12.2026).
+        assert check_rew_metadata({"sampleRate": 48000.0, "micCalPath": name}) == []
+
+    def test_serial_file_name_without_90_degree_is_contradictory(self):
+        findings = check_rew_metadata({"sampleRate": 48000.0, "micCalPath": "7029991.txt"})
+        assert [(f.field, f.problem) for f in findings] == [("micCalPath", "widerspruechlich")]
+
+    @pytest.mark.parametrize("name", ["12345_90deg.txt", "70299912_90deg.txt", "mic_7029991_90deg.txt"])
+    def test_non_serial_names_are_not_accepted(self, name):
+        findings = check_rew_metadata({"sampleRate": 48000.0, "micCalPath": name})
+        assert [(f.field, f.problem) for f in findings] == [("micCalPath", "widerspruechlich")]
+
+    def test_serial_name_naming_other_umik_is_contradictory(self):
+        findings = check_rew_metadata({"sampleRate": 48000.0, "micCalPath": "7029991 UMIK-2 90deg.txt"})
+        assert [(f.field, f.problem) for f in findings] == [("micCalPath", "widerspruechlich")]
+
     def test_empty_cal_path_counts_as_missing(self):
         findings = check_rew_metadata({"sampleRate": 48000.0, "micCalPath": "   "})
         assert [(f.field, f.problem) for f in findings] == [("micCalPath", "fehlend")]

@@ -124,7 +124,7 @@ def _run_import_rew(manifest: str, output: str, room: list[float] | None, base_u
         manifest_data = json.loads(Path(manifest).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         manifest_data = {}
-    for warning in import_warnings(manifest_data):
+    for warning in import_warnings(manifest_data) + list(result["provenance"].get("metadata_warnings", [])):
         print(f"Hinweis: {warning}")
     return 0
 
