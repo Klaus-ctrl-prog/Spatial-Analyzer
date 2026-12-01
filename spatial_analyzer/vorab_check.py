@@ -51,6 +51,8 @@ ASSUMPTIONS: tuple[str, ...] = (
     "Wiederholstreuung = groesste Spanne der Bandmittel innerhalb EIN bzw. AUS.",
     "Max-Min ueber P01/P04 = Mittel beider Werte (Punkt 45b, Interpretation).",
     "Top-3 aus Stufe 1 inklusive der beiden Phasenvarianten.",
+    "Max-Min-Bestwert = kleinstes Max-Min aller Stufe-2-Kandidaten (nicht das des Std-Besten).",
+    "Gleichstand +-0,3 dB bezogen auf die beste ZULAESSIGE Std (nach der Max-Min-Nebenbedingung).",
 )
 
 _COMBO = r"HP(?P<hp>\d+)_LP(?P<lp>\d+|BYP)_(?P<phase>\d{2,3})"
@@ -87,13 +89,15 @@ def smoothed_band(freq_hz: Sequence[float], spl_db: Sequence[float], band: tuple
         raise VorabCheckError("Frequenz und Pegel passen nicht zusammen")
     ok = np.isfinite(f) & np.isfinite(spl) & (f > 0)
     f, spl = f[ok], spl[ok]
+    if f.size < 2:
+        raise VorabCheckError("zu wenige gueltige Messpunkte")
     order = np.argsort(f)
     f, spl = f[order], spl[order]
     lo, hi = band
     if f[0] > lo * 2 ** -SMOOTH_HALF_OCT or f[-1] < hi * 2 ** SMOOTH_HALF_OCT:
         raise VorabCheckError(f"Messung deckt {lo:g}-{hi:g} Hz samt Glaettungsrand nicht ab")
-    n = int(np.floor(np.log2(hi / lo) * POINTS_PER_OCTAVE)) + 1
-    grid = lo * 2 ** (np.arange(n) / POINTS_PER_OCTAVE)
+    n = int(round(np.log2(hi / lo) * POINTS_PER_OCTAVE)) + 1
+    grid = np.geomspace(lo, hi, n)
     power = 10 ** (spl / 10)
     out = np.empty(n)
     for i, fc in enumerate(grid):
@@ -155,8 +159,9 @@ def rank_stage1(results: dict[Combo, tuple[float, float]]) -> list[Candidate]:
 def choose_stage2(p01: dict[Combo, tuple[float, float]], p04: dict[Combo, tuple[float, float]]) -> tuple[list[Candidate], Candidate | None, str]:
     """Stufe 2: Mittel ueber P01/P04, Nebenbedingung Max-Min, Gleichstand -> hoeherer HP."""
     both = sorted(set(p01) & set(p04), key=lambda c: (c.hp, c.lp, c.phase))
+    single = sorted(set(p01) ^ set(p04), key=lambda c: (c.hp, c.lp, c.phase))
     if not both:
-        raise VorabCheckError("Stufe 2: keine Kombination an P01 UND P04 gemessen")
+        raise VorabCheckError("Stufe 2: noch keine Kombination an P01 UND P04 gemessen")
     cands = []
     for c in both:
         std = (p01[c][0] + p04[c][0]) / 2
@@ -171,19 +176,40 @@ def choose_stage2(p01: dict[Combo, tuple[float, float]], p04: dict[Combo, tuple[
         f"Nebenbedingung: Max-Min <= {best_mm + MAXMIN_TOLERANCE_DB:.2f} dB "
         f"({len(allowed)} von {len(cands)} zulaessig); Gleichstand +-{TIE_DB} dB: {len(tied)} Kandidat(en)"
     )
+    if single:
+        note += "; nur an einer Position gemessen (nicht gewertet): " + "; ".join(c.label for c in single)
     return sorted(cands, key=lambda c: c.std_db), winner, note
+
+
+def parsed_key(title: str) -> tuple | None:
+    """Normalisierter Schluessel (gleiche Messung trotz 090/90, EIN_01/EIN_1)."""
+    if m := RE_PK.match(title):
+        return ("PK", m["state"].upper(), int(m["rep"]))
+    if m := RE_S1.match(title):
+        return ("S1", _combo(m))
+    if m := RE_S2.match(title):
+        return ("S2", _combo(m), m["pos"].upper())
+    if m := RE_KC.match(title):
+        return ("KC", _combo(m))
+    return None
 
 
 def _fetch(client: Any, print_fn: Callable[[str], None]) -> dict[str, tuple[np.ndarray, np.ndarray]]:
     """Titel -> (freq, spl) aller Messungen, deren Titel zum Namensschema passt."""
-    wanted = (RE_PK, RE_S1, RE_S2, RE_KC)
     data: dict[str, tuple[np.ndarray, np.ndarray]] = {}
+    seen: dict[tuple, str] = {}
     for meta in client.list_measurements():
         title = (meta.title or "").strip()
-        if not any(r.match(title) for r in wanted):
+        key = parsed_key(title)
+        if key is None:
+            if re.match(r"^(VC|KC)[\W_]", title, re.IGNORECASE):
+                print_fn(f"WARNUNG: {title!r} passt nicht zum Namensschema und wird ignoriert - umbenennen")
             continue
-        if title.upper() in {t.upper() for t in data}:
-            raise VorabCheckError(f"Messungsname doppelt in REW: {title} - eine davon umbenennen oder loeschen")
+        if key in seen:
+            raise VorabCheckError(
+                f"Messung doppelt in REW: {seen[key]!r} und {title!r} - eine davon umbenennen oder loeschen"
+            )
+        seen[key] = title
         fr = client.get_frequency_response(meta.uuid)
         data[title] = (np.asarray(fr["freq_hz"], float), np.asarray(fr["spl_db"], float))
     print_fn(f"{len(data)} Vorab-Check-Messungen gefunden.")
@@ -209,9 +235,12 @@ def evaluate(data: dict[str, tuple[np.ndarray, np.ndarray]], print_fn: Callable[
 
     print_fn("== a) Phasenkorrektur (100-140 Hz) ==")
     if pk["EIN"] or pk["AUS"]:
-        res = evaluate_phase_correction(pk["EIN"], pk["AUS"])
-        result["pk"] = res
-        print_fn(res.text)
+        try:
+            res = evaluate_phase_correction(pk["EIN"], pk["AUS"])
+            result["pk"] = res
+            print_fn(res.text)
+        except VorabCheckError as exc:
+            print_fn(f"unvollstaendig: {exc} (EIN {len(pk['EIN'])}, AUS {len(pk['AUS'])})")
     else:
         print_fn("keine VC_PK_*-Messungen")
 
@@ -230,12 +259,20 @@ def evaluate(data: dict[str, tuple[np.ndarray, np.ndarray]], print_fn: Callable[
 
     print_fn("== b) Stufe 2, Mittel P01/P04 ==")
     if s2["P01"] or s2["P04"]:
-        cands, winner, note = choose_stage2(s2["P01"], s2["P04"])
-        result["s2"] = (cands, winner)
-        for c in cands:
-            print_fn(f"  {c.combo.label:40s} Std {c.std_db:5.2f} dB  Max-Min {c.maxmin_db:5.2f} dB  ({c.detail})")
-        print_fn(note)
-        print_fn(f"VORSCHLAG fuer Block 2 und 3: {winner.combo.label}")
+        try:
+            cands, winner, note = choose_stage2(s2["P01"], s2["P04"])
+            result["s2"] = (cands, winner)
+            for c in cands:
+                print_fn(f"  {c.combo.label:40s} Std {c.std_db:5.2f} dB  Max-Min {c.maxmin_db:5.2f} dB  ({c.detail})")
+            print_fn(note)
+            print_fn(f"VORSCHLAG fuer Block 2 und 3: {winner.combo.label}")
+        except VorabCheckError as exc:
+            print_fn(f"unvollstaendig: {exc}")
+        repeat = [(c, s2["P01"][c][0] - s1[c][0]) for c in sorted(s2["P01"], key=lambda c: (c.hp, c.lp, c.phase)) if c in s1]
+        if repeat:
+            print_fn("Wiederholstreuung P01 (Std Stufe 2 minus Stufe 1): " + "; ".join(
+                f"{c.label}: {d:+.2f} dB" for c, d in repeat))
+            result["repeat_p01"] = repeat
     else:
         print_fn("keine VC_S2_*-Messungen")
 
@@ -269,7 +306,7 @@ def main(argv: list[str] | None = None) -> int:
             print("Keine Messungen nach dem Namensschema (VC_PK_*, VC_S1_*, VC_S2_*, KC_*) gefunden.")
             return 2
         evaluate(data)
-    except (RewApiError, VorabCheckError, KeyError, TypeError) as exc:
+    except (RewApiError, VorabCheckError) as exc:
         print(f"Auswertung nicht moeglich: {exc}")
         return 1
     return 0

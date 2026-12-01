@@ -173,3 +173,69 @@ class TestFetchAndCli:
             lambda **kw: _Client(["VC_S1_HP80_LP60_135", "VC_S2_HP80_LP60_135_P01", "VC_S2_HP80_LP60_135_P04"]),
         )
         assert vc.main([]) == 0
+
+
+class TestReviewFixes:
+    """Review PR #70."""
+
+    def test_normalised_duplicates_raise(self):
+        for a, b in (("VC_S1_HP90_LP60_090", "VC_S1_HP90_LP60_90"), ("VC_PK_EIN_1", "VC_PK_EIN_01"),
+                     ("VC_S2_HP90_LP60_135_P01", "vc_s2_hp090_lp60_135_p01")):
+            with pytest.raises(vc.VorabCheckError, match="doppelt"):
+                vc._fetch(_Client([a, b]), lambda _: None)
+
+    def test_misnamed_measurements_warn(self):
+        out = []
+        data = vc._fetch(_Client(["VC_S1_HP90_LP_LFE_135", "KC-HP90-LP80-135", "B1_P01_L"]), out.append)
+        assert data == {}
+        assert sum("passt nicht zum Namensschema" in line for line in out) == 2
+
+    def test_partial_pk_does_not_abort(self):
+        out = []
+        res = vc.evaluate({"VC_PK_EIN_1": flat(80), "VC_PK_EIN_2": flat(80), "VC_S1_HP80_LP60_135": with_dip(3)},
+                          out.append)
+        text = "\n".join(out)
+        assert "unvollstaendig" in text and "s1" in res and "Annahmen" in text
+
+    def test_partial_stage2_does_not_abort_and_reports_single(self):
+        out = []
+        res = vc.evaluate({"VC_S2_HP90_LP80_135_P01": with_dip(2)}, out.append)
+        assert "s2" not in res
+        assert any("unvollstaendig" in line for line in out)
+        _, _, note = vc.choose_stage2({C(90, "80", 135): (1, 1), C(80, "60", 135): (1, 1)},
+                                      {C(90, "80", 135): (1, 1)})
+        assert "nur an einer Position" in note
+
+    def test_repeat_spread_p01_reported(self):
+        out = []
+        res = vc.evaluate({"VC_S1_HP90_LP80_135": with_dip(2), "VC_S2_HP90_LP80_135_P01": with_dip(3),
+                           "VC_S2_HP90_LP80_135_P04": with_dip(3)}, out.append)
+        assert res["repeat_p01"][0][1] > 0
+        assert any("Wiederholstreuung P01" in line for line in out)
+
+    def test_tie_with_same_hp_prefers_lower_std(self):
+        p = {C(90, "60", 135): (1.2, 4.0), C(90, "80", 135): (1.0, 4.0), C(80, "60", 135): (1.5, 4.0)}
+        _, winner, _ = vc.choose_stage2(p, p)
+        assert winner.combo == C(90, "80", 135)
+
+    def test_boundaries_tie_and_maxmin_inclusive(self):
+        p = {C(80, "60", 135): (1.0, 4.0), C(90, "60", 135): (1.3, 5.5)}
+        _, winner, note = vc.choose_stage2(p, p)
+        assert winner.combo.hp == 90 and "2 von 2" in note
+
+    def test_pk_exactly_2db_keeps_aus(self):
+        assert not vc.evaluate_phase_correction([79.0, 79.0], [77.0, 77.0]).choose_ein
+
+    @pytest.mark.parametrize("ppo", [24, 48, 96])
+    def test_log_grid_input_like_rew(self, ppo):
+        f = 15 * 2 ** (np.arange(int(np.log2(500 / 15) * ppo)) / ppo)
+        spl = 75 - 6 * np.exp(-(((f - 90) / 6) ** 2))
+        std, mm = vc.band_std(f, spl)
+        assert 0.5 < std < 3 and 2 < mm < 7
+
+    def test_all_nan_raises_cleanly(self):
+        with pytest.raises(vc.VorabCheckError):
+            vc.band_std(FREQ, np.full(FREQ.size, np.nan))
+
+    def test_grid_ends_at_140(self):
+        assert len(vc.smoothed_band(*flat(), (60.0, 140.0))) == int(round(np.log2(140 / 60) * 48)) + 1
