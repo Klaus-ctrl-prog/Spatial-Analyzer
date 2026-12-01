@@ -947,8 +947,8 @@ class TestResume:
 
 _BLOCK_EXPECTED = {
     1: {"steps": 14, "aba": False, "port": "stopfen_ein", "sweep": "20 Hz - 20.000 Hz", "first": "P01_L"},
-    2: {"steps": 21, "aba": True, "port": "stopfen_ein", "sweep": "15 Hz - 500 Hz", "first": "ABA_A1_P01"},
-    3: {"steps": 21, "aba": True, "port": "offen", "sweep": "15 Hz - 500 Hz", "first": "ABA_A1_P01"},
+    2: {"steps": 21, "aba": True, "port": "stopfen_ein", "sweep": "15 Hz - 2.000 Hz (Rev. 33)", "first": "ABA_A1_P01"},
+    3: {"steps": 21, "aba": True, "port": "offen", "sweep": "15 Hz - 2.000 Hz (Rev. 33)", "first": "ABA_A1_P01"},
     4: {"steps": 14, "aba": False, "port": "offen", "sweep": "20 Hz - 20.000 Hz", "first": "P01_L"},
 }
 
@@ -985,8 +985,8 @@ class TestBlocks:
     def test_blocks_table_matches_plan_in_raum_akustik_section_16(self):
         assert {n: (b.use_aba, b.port_state, b.sweep_hint) for n, b in BLOCKS.items()} == {
             1: (False, "stopfen_ein", "20 Hz - 20.000 Hz"),
-            2: (True, "stopfen_ein", "15 Hz - 500 Hz"),
-            3: (True, "offen", "15 Hz - 500 Hz"),
+            2: (True, "stopfen_ein", "15 Hz - 2.000 Hz (Rev. 33)"),
+            3: (True, "offen", "15 Hz - 2.000 Hz (Rev. 33)"),
             4: (False, "offen", "20 Hz - 20.000 Hz"),
         }
 
@@ -1161,7 +1161,7 @@ class TestSetupNotes:
         assert len(loaded.entries) == 21
         assert "Block: 3" in loaded.entries[0].notes_text
         assert "Setup-Notiz: Stand 1" in loaded.entries[0].notes_text
-        assert "REW-Sweep-Hinweis: 15 Hz - 500 Hz" in capsys.readouterr().out
+        assert "REW-Sweep-Hinweis: 15 Hz - 2.000 Hz (Rev. 33)" in capsys.readouterr().out
 
     def test_resume_with_new_notes_replaces_stored_note(self, tmp_path):
         path = tmp_path / "m.json"
