@@ -26,7 +26,7 @@
   - *Fail-closed:* `INCONCLUSIVE`, wenn zu wenige gültige Positionen vorliegen, wenn Positionen der gemeinsamen Rate widersprechen (Residuum über Toleranz) oder wenn ein Anteil länger als der beobachtete Abschnitt ist (vgl. PR #43).
   - *Abgrenzung:*
     - Universell, ohne Profilbezug.
-    - Braucht keine Timing-Referenz, weil Energiehüllkurven ausreichen; daher nicht blockiert durch den offenen Punkt Timing-Referenz.
+    - ~~Braucht keine Timing-Referenz, weil Energiehüllkurven ausreichen.~~ Überholt (Fable-Methodenreview 01.12.2026, Kontrollinstanz `FABLE_REVIEW_MODALFIT_20261201.md`, H3): Der Prototyp (PR #56) ordnet **komplexe** Amplituden über alle Positionen zu und braucht eine **gemeinsame Zeitbasis**. Ob REWs akustische Timing-Referenz je Position einen Versatz erzeugt, prüft der Zeitbasis-Test im Vorab-Check (Startanleitung); ggf. Rückrechnung über die Koordinaten (raum_akustik.md 16.7). Weitere Forschungsfragen F1–F5 (u. a. Modenzahl/Toleranz) in Kontrollinstanz `SPEZIFIKATION.md` Abschnitt 9; keine Methodenänderung vor der Heimmessung.
     - Ergänzt `narrowband_decay_time` und ersetzt es nicht.
     - Die Kontrollinstanz prüft das Ergebnis gegen ISO-T20 je Position (phonometry).
   - *Vorabtest (ABGELEITET, 29.11.2026, nur Scratchpad):* reale Fahrzeugsätze, ISO-T20 per phonometry.
