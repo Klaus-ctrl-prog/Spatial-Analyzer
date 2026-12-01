@@ -593,6 +593,8 @@ class TestRunGuidedSessionWithFakeClient:
         assert "nicht pruefbar" in clipping[0]["message"]
         assert any(f["check"] == "noise_floor" for f in entry.qc_findings)
         assert (tmp_path / "notes" / "P01_L.txt").exists()
+        timing = [f for f in entry.qc_findings if f["check"] == "timing_reference"]
+        assert len(timing) == 1 and timing[0]["severity"] == "warning"  # Fake liefert keinen REW-Text
 
     def test_session_passes_t0_limit_to_pretrigger_check(self, tmp_path):
         # Peak bei Index 1500 liegt in den ersten 10 % (2000 Samples). Ohne
@@ -2073,3 +2075,316 @@ class TestIrWindowsQc:
     def test_endpoint_missing_is_warning_not_crash(self):
         findings, _ = self._qc(RewApiError("HTTP 404"))
         assert findings[0].severity == "warning" and "nicht abrufbar" in findings[0].message
+
+
+# ---------------------------------------------------------------------------
+# Checkliste, Timing-Referenz, Stabilitaetstest (01.12.2026)
+# ---------------------------------------------------------------------------
+
+from spatial_analyzer.guided_session import (  # noqa: E402
+    START_CHECKLIST,
+    check_timing_reference,
+    classify_timing_reference,
+    evaluate_stability,
+    ir_peak_time_s,
+    print_start_checklist,
+    run_stability_test,
+)
+from spatial_analyzer import guided_session as gs_module  # noqa: E402
+
+
+class TestTimingReferenceCheck:
+    @pytest.mark.parametrize("text", ["Akustische Referenz", "  akustische referenz "])
+    def test_documented_german_acoustic_text_is_ok(self, text):
+        assert classify_timing_reference(text) == "acoustic"
+        assert check_timing_reference(text).severity == "ok"
+
+    def test_documented_german_none_text_warns(self):
+        finding = check_timing_reference("Keine Timing-Referenz")
+        assert finding.severity == "warning" and "aktivieren" in finding.message
+
+    def test_missing_text_has_own_message(self):
+        finding = check_timing_reference(None)
+        assert finding.severity == "warning" and "keinen timingReference-Wert" in finding.message
+
+    @pytest.mark.parametrize("text", ["", "Acoustic reference", 5])
+    def test_undocumented_text_is_never_ok(self, text):
+        assert classify_timing_reference(text) == "unknown"
+        finding = check_timing_reference(text)
+        assert finding.severity == "warning" and "nicht belegt" in finding.message
+
+
+class TestPeakTime:
+    def test_peak_time_relative_to_t0(self):
+        samples = np.zeros(100)
+        samples[60] = -1.0
+        assert ir_peak_time_s({"samples": samples, "start_time_s": -0.05, "sample_interval_s": 1e-3}) == pytest.approx(0.01)
+
+    def test_empty_ir_raises(self):
+        with pytest.raises(ValueError):
+            ir_peak_time_s({"samples": [], "start_time_s": 0.0, "sample_interval_s": 1e-3})
+
+
+class TestEvaluateStability:
+    def test_small_spread_is_ok(self):
+        assert evaluate_stability([0.0010, 0.00102, 0.00105], ["x"] * 3, [True] * 3).status == "ok"
+
+    def test_large_spread_warns(self):
+        result = evaluate_stability([0.0010, 0.0013, 0.0011], ["x"] * 3, [True] * 3)
+        assert result.status == "warning" and "USB-Port" in result.message
+
+    def test_without_confirmed_reference_not_assessable(self):
+        # Ohne Referenz ist die Streuung trivial 0 - darf nicht als OK gelten.
+        result = evaluate_stability([0.0, 0.0, 0.0], ["x"] * 3, [True, False, True])
+        assert result.status == "nicht_beurteilbar"
+
+    def test_too_few_measurements_not_assessable(self):
+        assert evaluate_stability([0.001], ["x"], [True]).status == "nicht_beurteilbar"
+
+
+class _StabilityClient:
+    """Liefert nach jeder Bestaetigung genau eine neue Messung."""
+
+    def __init__(self, peak_indices, texts, start_time_s=-0.1):
+        self._peaks = list(peak_indices)
+        self._texts = list(texts)
+        self._start = start_time_s
+        self._listed = 0
+        self._calls = 0
+
+    def list_measurements(self):
+        result = [_meta(f"u{i}") for i in range(self._listed)]
+        self._calls += 1
+        if self._calls > 1:
+            self._listed += 1
+            result = [_meta(f"u{i}") for i in range(self._listed)]
+        return result
+
+    def get_impulse_response(self, uuid):
+        i = int(uuid[1:])
+        samples = np.zeros(48000)
+        samples[self._peaks[i]] = 1.0
+        return {
+            "samples": samples,
+            "start_time_s": self._start,
+            "sample_interval_s": 1 / 48000,
+            "timing_reference": self._texts[i],
+        }
+
+
+class TestRunStabilityTest:
+    def test_stable_german_reference_is_ok(self):
+        client = _StabilityClient([4800, 4801, 4802], ["Akustische Referenz"] * 3)
+        out = []
+        result = run_stability_test(client, input_fn=lambda _: "", print_fn=out.append)
+        assert result.status == "ok"
+        assert any("loeschen" in line for line in out)
+
+    def test_unstable_reference_warns(self):
+        client = _StabilityClient([4800, 4830, 4800], ["Akustische Referenz"] * 3)
+        assert run_stability_test(client, input_fn=lambda _: "", print_fn=lambda _: None).status == "warning"
+
+    def test_unknown_text_asks_user_and_no_counts_as_not_assessable(self):
+        client = _StabilityClient([4800] * 3, ["Acoustic reference"] * 3)
+        answers = iter(["", "j", "", "n", "", "j"])
+        result = run_stability_test(client, input_fn=lambda _: next(answers), print_fn=lambda _: None)
+        assert result.status == "nicht_beurteilbar"
+
+    def test_unknown_text_confirmed_by_user_is_assessed(self):
+        client = _StabilityClient([4800, 4801, 4800], ["Acoustic reference"] * 3)
+        answers = iter(["", "j"] * 3)
+        result = run_stability_test(client, input_fn=lambda _: next(answers), print_fn=lambda _: None)
+        assert result.status == "ok"
+
+    def test_no_reference_is_not_assessable(self):
+        client = _StabilityClient([4800] * 3, ["Keine Timing-Referenz"] * 3)
+        assert run_stability_test(client, input_fn=lambda _: "", print_fn=lambda _: None).status == "nicht_beurteilbar"
+
+    def test_quit(self):
+        client = _StabilityClient([4800] * 3, ["Akustische Referenz"] * 3)
+        assert run_stability_test(client, input_fn=lambda _: "q", print_fn=lambda _: None).status == "abgebrochen"
+
+    def test_api_unreachable_aborts(self):
+        client = _FakeClient([], raise_on_list=RewApiError("weg"))
+        assert run_stability_test(client, input_fn=lambda _: "", print_fn=lambda _: None).status == "abgebrochen"
+
+    def test_no_new_measurement_asks_again(self):
+        client = _StabilityClient([4800, 4800, 4800, 4800], ["Akustische Referenz"] * 4)
+        original = client.list_measurements
+        state = {"first_confirm": True}
+
+        def listing():
+            if client._calls == 1 and state["first_confirm"]:
+                state["first_confirm"] = False
+                client._calls += 1
+                return [_meta(f"u{i}") for i in range(client._listed)]  # nichts Neues
+            return original()
+
+        client.list_measurements = listing
+        out = []
+        result = run_stability_test(client, input_fn=lambda _: "", print_fn=out.append)
+        assert result.status == "ok"
+        assert any("keine eindeutige neue Messung" in line for line in out)
+
+
+class TestStartChecklistAndCli:
+    def test_checklist_mentions_key_points(self):
+        out = []
+        print_start_checklist(out.append)
+        text = "\n".join(out)
+        for word in ("85 dB", "EXCL", "100 %", "Timing Reference", "Stabilitaetstest", "Repetitions"):
+            assert word in text
+        assert len(out) == len(START_CHECKLIST) + 1
+
+    def test_cli_stability_flag_runs_only_the_test(self, monkeypatch):
+        calls = []
+
+        def fake_run(client):
+            calls.append(client)
+            return gs_module.StabilityResult("warning", [], [], "x")
+
+        monkeypatch.setattr(gs_module, "run_stability_test", fake_run)
+        assert gs_module.main(["--stabilitaetstest"]) == 1
+        assert len(calls) == 1
+
+
+class TestStabilityReviewFixes:
+    """Review PR #62."""
+
+    @staticmethod
+    def _two_lobe_ir(first_bigger, shift=0):
+        # Zwei fast gleich hohe Keulen 0,25 ms auseinander; argmax springt je nach
+        # winzigem Pegelunterschied, die Wellenform ist aber gleich verschoben.
+        samples = np.zeros(48000)
+        samples[4800 + shift] = 1.0 if first_bigger else 0.98
+        samples[4812 + shift] = 0.98 if first_bigger else 1.0
+        return {"samples": samples, "start_time_s": -0.1, "sample_interval_s": 1 / 48000}
+
+    def test_lobe_jump_does_not_fake_instability(self):
+        from spatial_analyzer.guided_session import relative_delay_s
+
+        ref = self._two_lobe_ir(True)
+        other = self._two_lobe_ir(False)
+        assert abs(ir_peak_time_s(other) - ir_peak_time_s(ref)) > 1e-4  # argmax wuerde warnen
+        assert abs(relative_delay_s(ref, other)) < 1e-5
+
+    @pytest.mark.parametrize("shift", [-3, 0, 5, 40])
+    def test_relative_delay_recovers_shift(self, shift):
+        from spatial_analyzer.guided_session import relative_delay_s
+
+        ref = self._two_lobe_ir(True)
+        other = self._two_lobe_ir(True, shift)
+        assert relative_delay_s(ref, other) == pytest.approx(shift / 48000, abs=1e-9)
+
+    def test_relative_delay_accounts_for_start_time(self):
+        from spatial_analyzer.guided_session import relative_delay_s
+
+        ref = self._two_lobe_ir(True)
+        other = dict(self._two_lobe_ir(True), start_time_s=-0.1 + 0.0005)
+        assert relative_delay_s(ref, other) == pytest.approx(0.0005, abs=1e-9)
+
+    @pytest.mark.parametrize("bad", [np.array([0.0, np.nan, 1.0]), np.zeros(10)])
+    def test_nan_or_zero_ir_rejected(self, bad):
+        with pytest.raises(ValueError):
+            ir_peak_time_s({"samples": bad, "start_time_s": 0.0, "sample_interval_s": 1e-3})
+
+    def test_lobe_jump_in_full_run_is_ok(self):
+        client = _StabilityClient([4800] * 3, ["Akustische Referenz"] * 3)
+        irs = [self._two_lobe_ir(True), self._two_lobe_ir(False), self._two_lobe_ir(True, 1)]
+        client.get_impulse_response = lambda uuid: dict(irs[int(uuid[1:])], timing_reference="Akustische Referenz")
+        assert run_stability_test(client, input_fn=lambda _: "", print_fn=lambda _: None).status == "ok"
+
+    def test_no_reference_stops_after_first_sweep(self):
+        client = _StabilityClient([4800] * 3, ["Keine Timing-Referenz"] * 3)
+        prompts = []
+
+        def answer(prompt):
+            prompts.append(prompt)
+            return ""
+
+        result = run_stability_test(client, input_fn=answer, print_fn=lambda _: None)
+        assert result.status == "nicht_beurteilbar" and "neu starten" in result.message
+        assert len(prompts) == 1
+
+    @pytest.mark.parametrize("exc", [EOFError, KeyboardInterrupt])
+    def test_eof_or_ctrl_c_aborts_cleanly(self, exc):
+        client = _StabilityClient([4800] * 3, ["Akustische Referenz"] * 3)
+
+        def boom(_):
+            raise exc
+
+        assert run_stability_test(client, input_fn=boom, print_fn=lambda _: None).status == "abgebrochen"
+
+    def test_ir_error_then_retry(self):
+        client = _StabilityClient([4800] * 4, ["Akustische Referenz"] * 4)
+        original = client.get_impulse_response
+        state = {"failed": False}
+
+        def flaky(uuid):
+            if not state["failed"]:
+                state["failed"] = True
+                raise RewApiError("kurz weg")
+            return original(uuid)
+
+        client.get_impulse_response = flaky
+        out = []
+        assert run_stability_test(client, input_fn=lambda _: "", print_fn=out.append).status == "ok"
+        assert any("nicht verwertbar" in line for line in out)
+
+    def test_list_error_mid_loop_asks_again(self):
+        client = _StabilityClient([4800] * 3, ["Akustische Referenz"] * 3)
+        original = client.list_measurements
+        state = {"n": 0}
+
+        def listing():
+            state["n"] += 1
+            if state["n"] == 2:
+                raise RewApiError("kurz weg")
+            return original()
+
+        client.list_measurements = listing
+        out = []
+        assert run_stability_test(client, input_fn=lambda _: "", print_fn=out.append).status == "ok"
+        assert any("nicht erreichbar" in line for line in out)
+
+    def test_multiple_new_measurements_are_rejected(self):
+        listings = iter([[], [_meta("a"), _meta("b")], [_meta("a"), _meta("b"), _meta("c")],
+                         [_meta("a"), _meta("b"), _meta("c"), _meta("d")], [_meta("a"), _meta("b"), _meta("c"), _meta("d"), _meta("e")]])
+        ir = dict(self._two_lobe_ir(True), timing_reference="Akustische Referenz")
+
+        class C:
+            def list_measurements(self):
+                return next(listings)
+
+            def get_impulse_response(self, uuid):
+                return ir
+
+        out = []
+        assert run_stability_test(C(), input_fn=lambda _: "", print_fn=out.append).status == "ok"
+        assert any("multiple_found" in line for line in out)
+
+    @pytest.mark.parametrize("flag", [["--dry-run"], ["--resume", "x.json"], ["--block", "1"], ["--aba"]])
+    def test_cli_rejects_conflicting_flags(self, flag):
+        with pytest.raises(SystemExit):
+            gs_module.main(["--stabilitaetstest", *flag])
+
+    @pytest.mark.parametrize("status,code", [("ok", 0), ("warning", 1), ("nicht_beurteilbar", 2), ("abgebrochen", 2)])
+    def test_cli_exit_codes(self, monkeypatch, status, code):
+        monkeypatch.setattr(gs_module, "run_stability_test", lambda client: gs_module.StabilityResult(status, [], [], "x"))
+        assert gs_module.main(["--stabilitaetstest"]) == code
+
+    def test_session_prints_checklist(self, tmp_path):
+        client = _FakeClient([])
+        out = []
+        run_guided_session(
+            PROFILES["wohnzimmer"],
+            use_aba=False,
+            client=client,
+            manifest_path=tmp_path / "m.json",
+            notes_dir=tmp_path / "n",
+            kef_host=None,
+            dry_run=False,
+            input_fn=lambda _: "q",
+            print_fn=out.append,
+        )
+        assert any("Checkliste vor dem ersten Sweep" in line for line in out)
