@@ -484,8 +484,14 @@ START_CHECKLIST: tuple[str, ...] = (
     "REW: Kalibrierdatei 7029991_90deg.txt, Mikrofon senkrecht nach oben.",
     "REW: Acoustic Timing Reference auf linken Hochtoener + 'Adjust clock with acoustic ref'.",
     "REW: kein FDW/MTW im IR-Fenster.",
-    "Stabilitaetstest vorher gemacht? (Option --stabilitaetstest)",
-    "Nach dem ersten Sweep: REW-'Signal to noise' >= 40 dB, sonst Stoerquellen aus "
+    "Stabilitaetstest vorher gemacht? (Option --stabilitaetstest, Starter Option 8)",
+    "Zeitbasis-Test vorher gemacht? (10 Sweeps P01-P08-P01 direkt in REW, als 'Zeitbasis-Test.mdat' "
+    "gespeichert; Ablauf: Startanleitung, Kontrollinstanz ZEITBASIS_TEST_SPEZIFIKATION.md)",
+    "Koordinaten (cm) aller Positionen und der Mitte beider Hochtoener sowie Raumtemperatur notiert "
+    "(raum_akustik.md 16.7).",
+    "Provenienz notiert: 'Distortion figures', Eingangs-Polynom an/aus, Distortion Compensation an/aus; "
+    "REW waehrend der Sitzung nicht aktualisieren (die Versionsnummer speichert die Session selbst).",
+    "Nach dem ersten Sweep: REW-'Signal to noise' >= 40 dB, sonst Stoerquellen aus, ggf. 1M-Sweep "
     "(Repetitions sind bei USB-Mikro gesperrt).",
 )
 
