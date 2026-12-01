@@ -1631,6 +1631,8 @@ def _detect_and_qc(
 # Sofort-QC-Befunde, die beim Messtag immer erscheinen und deshalb KEINE
 # Rueckfrage ausloesen: Clipping ist aus der peak-normierten REW-IR nie
 # pruefbar; ein unbelegter (z. B. englischer) Timing-Text ist ein Hinweis.
+# Ein fehlender timingReference-Wert (None) zaehlt ebenfalls als unbelegt
+# (Warnung im Manifest, aber keine Rueckfrage bei jedem Sweep).
 EXPECTED_WARNING_CHECKS: tuple[str, ...] = ("clipping",)
 
 KEEP_OR_DISCARD_PROMPT = "[Enter]=uebernehmen  [w]=verwerfen und Sweep wiederholen > "
@@ -1648,7 +1650,7 @@ def discard_reasons(
     if id_result.status != "ok":
         reasons.append(f"keine eindeutige REW-Messung ({id_result.status}) - ohne UUID bricht import-rew ab")
     for finding in qc_findings:
-        if finding.severity == "ok" or finding.check in EXPECTED_WARNING_CHECKS:
+        if finding.severity == "ok" or (finding.severity == "warning" and finding.check in EXPECTED_WARNING_CHECKS):
             continue
         if finding.check == "timing_reference" and qc_data.get("timing_kind") == "unknown":
             continue
@@ -1922,6 +1924,24 @@ def run_guided_session(
                 print_fn(str(drift_finding))
                 qc_findings.append(drift_finding)
 
+            metadata_findings: list[MetadataFinding] = []
+            if "rew_meta_raw" in qc_data:
+                metadata_findings = check_rew_metadata(qc_data["rew_meta_raw"])
+                for finding in metadata_findings:
+                    print_fn(f"METADATEN {finding.problem.upper()}: {finding.message}")
+
+            if not dry_run:
+                reasons = discard_reasons(id_result, qc_findings, metadata_findings, qc_data)
+                if reasons and prompt_keep_or_discard(reasons, input_fn, print_fn) == "discard":
+                    print_fn(
+                        "Messung verworfen (nicht im Manifest). Bitte in REW loeschen, Ursache beheben und "
+                        "den Sweep neu ausloesen."
+                    )
+                    if step.aba_state == "A1":
+                        aba_a1_cache.pop(step.position_id, None)
+                    action = UserAction.REPEAT
+                    continue
+
             kef_snapshot = None
             smart453_preset = None
             if profile.name == "wohnzimmer" and kef_host and not dry_run:
@@ -1942,24 +1962,6 @@ def run_guided_session(
                 operating_state=op_state,
             )
             write_notes_sidecar(notes_dir, name, notes_text)
-
-            metadata_findings: list[MetadataFinding] = []
-            if "rew_meta_raw" in qc_data:
-                metadata_findings = check_rew_metadata(qc_data["rew_meta_raw"])
-                for finding in metadata_findings:
-                    print_fn(f"METADATEN {finding.problem.upper()}: {finding.message}")
-
-            if not dry_run:
-                reasons = discard_reasons(id_result, qc_findings, metadata_findings, qc_data)
-                if reasons and prompt_keep_or_discard(reasons, input_fn, print_fn) == "discard":
-                    print_fn(
-                        "Messung verworfen (nicht im Manifest). Bitte in REW loeschen, Ursache beheben und "
-                        "den Sweep neu ausloesen."
-                    )
-                    if step.aba_state == "A1":
-                        aba_a1_cache.pop(step.position_id, None)
-                    action = UserAction.REPEAT
-                    continue
 
             uuid = id_result.new_measurements[0].uuid if id_result.status == "ok" else None
             manifest.add(

@@ -2617,3 +2617,33 @@ class TestDiscardAfterQc:
             notes_dir=tmp_path / "n", kef_host=None, dry_run=True, input_fn=lambda _: "q", print_fn=out.append,
         )
         assert not any("Auffaelligkeiten" in line for line in out)
+
+
+class TestDiscardReviewFixes:
+    """Review PR #68."""
+
+    @pytest.mark.real_discard_prompt
+    def test_discard_happens_before_notes_and_preset(self, tmp_path):
+        client = _QcClient(timing="Keine Timing-Referenz")
+        answers = iter(["", "w", "q"])
+        manifest, _ = _run_two_steps(tmp_path, client, answers)
+        assert manifest.entries == []
+        assert not (tmp_path / "n" / "P01_L.txt").exists()
+
+    @pytest.mark.real_discard_prompt
+    def test_discard_then_skip_and_resume_offers_step_again(self, tmp_path):
+        client = _QcClient(timing="Keine Timing-Referenz")
+        manifest, _ = _run_two_steps(tmp_path, client, iter(["", "w", "s", "q"]))
+        assert [(e.measurement_name, e.status) for e in manifest.entries] == [("P01_L", "skipped")]
+
+    @pytest.mark.real_discard_prompt
+    def test_metadata_finding_alone_triggers_prompt(self, tmp_path):
+        client = _QcClient(meta={"sampleRate": 48000.0})  # Kalibrierung fehlt
+        manifest, out = _run_two_steps(tmp_path, client, iter(["", "", "q"]))
+        assert any("Metadaten micCalPath" in line for line in out)
+        assert [e.measurement_name for e in manifest.entries] == ["P01_L"]
+
+    def test_real_clipping_failure_is_not_silently_ignored(self):
+        ok = gs_module.IdDetectionResult([_meta("u1")], "ok")
+        findings = [gs_module.QcFinding("fail", "clipping", "echtes Clipping")]
+        assert discard_reasons(ok, findings, [], {}) == ["clipping: echtes Clipping"]
