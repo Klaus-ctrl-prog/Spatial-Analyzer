@@ -405,6 +405,12 @@ def check_timing_reference(text: Any) -> QcFinding:
             f"REW meldet {text!r} - Acoustic Timing Reference (linker Hochtoener) und "
             "'Adjust clock with acoustic ref' aktivieren, Messung wiederholen",
         )
+    if text is None:
+        return QcFinding(
+            "warning",
+            "timing_reference",
+            "REW liefert keinen timingReference-Wert - in REW pruefen, ob die Acoustic Timing Reference aktiv war",
+        )
     return QcFinding(
         "warning",
         "timing_reference",
@@ -413,13 +419,56 @@ def check_timing_reference(text: Any) -> QcFinding:
     )
 
 
-def ir_peak_time_s(ir_response: dict[str, Any]) -> float:
-    """Zeit des Betragsmaximums der REW-IR relativ zu t=0 (Sekunden)."""
+def _valid_ir_samples(ir_response: dict[str, Any]) -> np.ndarray:
     samples = np.asarray(ir_response["samples"], dtype=np.float64)
     if samples.size == 0:
         raise ValueError("Impulsantwort ist leer")
+    if not np.all(np.isfinite(samples)):
+        raise ValueError("Impulsantwort enthaelt NaN/Inf")
+    if not np.any(samples):
+        raise ValueError("Impulsantwort ist komplett 0")
+    return samples
+
+
+def ir_peak_time_s(ir_response: dict[str, Any]) -> float:
+    """Zeit des Betragsmaximums der REW-IR relativ zu t=0 (Sekunden)."""
+    samples = _valid_ir_samples(ir_response)
     dt = float(ir_response["sample_interval_s"])
     return float(ir_response["start_time_s"]) + int(np.argmax(np.abs(samples))) * dt
+
+
+# Fenster um den Peak fuer den Laufzeitvergleich (Arbeitswert): Direktschall
+# plus fruehe Anteile; spaete Raumanteile tragen zur Zeitlage nichts bei.
+STABILITY_WINDOW_S = 0.02
+
+
+def relative_delay_s(reference: dict[str, Any], other: dict[str, Any]) -> float:
+    """Zeitversatz der IR `other` gegenueber `reference` (Sekunden, positiv =
+    spaeter), per Kreuzkorrelation der Fenster um den jeweiligen Peak.
+
+    Robuster als der Vergleich der argmax-Zeiten: springt das Maximum
+    zwischen fast gleich hohen Keulen (z. B. Hoch-/Tieftoeneranteil), bleibt
+    die Kreuzkorrelation bei der tatsaechlichen Verschiebung der ganzen
+    Wellenform."""
+    a = _valid_ir_samples(reference)
+    b = _valid_ir_samples(other)
+    dt_a = float(reference["sample_interval_s"])
+    dt_b = float(other["sample_interval_s"])
+    if not np.isclose(dt_a, dt_b, rtol=1e-9, atol=0.0):
+        raise ValueError("Impulsantworten mit unterschiedlichem Sample-Abstand")
+    half = max(int(round(STABILITY_WINDOW_S / dt_a)), 1)
+    pa, pb = int(np.argmax(np.abs(a))), int(np.argmax(np.abs(b)))
+    a0, b0 = max(pa - half, 0), max(pb - half, 0)
+    seg_a, seg_b = a[a0 : pa + half], b[b0 : pb + half]
+    n = seg_a.size + seg_b.size - 1
+    nfft = 1 << (n - 1).bit_length()
+    corr = np.fft.irfft(np.fft.rfft(seg_b, nfft) * np.conj(np.fft.rfft(seg_a, nfft)), nfft)
+    corr = np.concatenate([corr[-(seg_a.size - 1) :], corr[: seg_b.size]]) if seg_a.size > 1 else corr[: seg_b.size]
+    lag = int(np.argmax(corr)) - (seg_a.size - 1)
+    # seg_b[i] ~ seg_a[i - lag]: Ereignis bei Index j in a liegt in b bei j + lag + (a0 - b0).
+    t_a = float(reference["start_time_s"]) + a0 * dt_a
+    t_b = float(other["start_time_s"]) + b0 * dt_b
+    return (t_b - t_a) + lag * dt_a
 
 
 # Stabilitaetstest (Startanleitung Abschnitt 5, 01.12.2026): Arbeitswerte.
@@ -461,7 +510,8 @@ def evaluate_stability(
     confirmed_acoustic: list[bool],
     max_spread_s: float = STABILITY_MAX_SPREAD_S,
 ) -> StabilityResult:
-    """Bewertet die Streuung der IR-Peak-Zeiten mehrerer Wiederholmessungen.
+    """Bewertet die Streuung der Zeitlagen (Sekunden, z. B. `relative_delay_s`
+    gegenueber der ersten Messung) mehrerer Wiederholmessungen.
 
     Ohne Timing-Referenz setzt REW t=0 jeder Messung auf den Peak - die
     Streuung waere dann trivial 0. Deshalb wird nur bewertet, wenn jede
@@ -477,6 +527,8 @@ def evaluate_stability(
             "nicht jede Messung lief nachweislich mit Acoustic Timing Reference - "
             "ohne Referenz ist die Streuung immer 0 und sagt nichts aus",
         )
+    if not all(np.isfinite(peak_times_s)):
+        return StabilityResult("nicht_beurteilbar", peak_times_s, timing_texts, "Zeitlage nicht bestimmbar")
     spread = max(peak_times_s) - min(peak_times_s)
     if spread < max_spread_s:
         return StabilityResult(
@@ -499,8 +551,27 @@ def run_stability_test(
     print_fn: Callable[[str], None] = print,
 ) -> StabilityResult:
     """Gefuehrter Stabilitaetstest der Timing-Referenz: N Sweeps an P01_L
-    direkt in REW, Mikrofon unberuehrt. Schreibt kein Manifest; die
+    direkt in REW, Mikrofon unberuehrt. Zeitlage je Sweep per Kreuzkorrelation
+    gegen den ersten Sweep (`relative_delay_s`). Schreibt kein Manifest; die
     Testmessungen muessen danach in REW geloescht werden (API ist GET-only)."""
+
+    def finish(result: StabilityResult) -> StabilityResult:
+        label = {
+            "ok": "OK",
+            "warning": "WARNUNG",
+            "nicht_beurteilbar": "NICHT BEURTEILBAR",
+            "abgebrochen": "ABGEBROCHEN",
+        }.get(result.status, result.status)
+        print_fn(f"Stabilitaetstest: {label} - {result.message}")
+        print_fn("Danach die Testmessungen in REW loeschen (sie gehoeren nicht zur Messung).")
+        return result
+
+    def ask(prompt: str) -> str | None:
+        try:
+            return input_fn(prompt)
+        except (EOFError, KeyboardInterrupt):
+            return None
+
     print_fn(
         f"Stabilitaetstest: Mikrofon an P01, {sweeps}x hintereinander P01_L in REW messen "
         "(mit Acoustic Timing Reference), Mikrofon nicht beruehren."
@@ -508,18 +579,15 @@ def run_stability_test(
     try:
         known = {m.uuid for m in client.list_measurements()}
     except RewApiError as exc:
-        result = StabilityResult("abgebrochen", [], [], f"REW-API nicht erreichbar ({exc})")
-        print_fn(f"Stabilitaetstest: ABGEBROCHEN - {result.message}")
-        return result
-    peak_times: list[float] = []
+        return finish(StabilityResult("abgebrochen", [], [], f"REW-API nicht erreichbar ({exc})"))
+    irs: list[dict[str, Any]] = []
+    delays: list[float] = []
     texts: list[Any] = []
     confirmed: list[bool] = []
-    while len(peak_times) < sweeps:
-        answer = input_fn(f"Sweep {len(peak_times) + 1}/{sweeps} in REW fertig? [Enter = ja, q = Abbruch] ")
-        if answer.strip().lower() == "q":
-            result = StabilityResult("abgebrochen", peak_times, texts, "vom Nutzer abgebrochen")
-            print_fn(f"Stabilitaetstest: ABGEBROCHEN - {result.message}")
-            return result
+    while len(irs) < sweeps:
+        answer = ask(f"Sweep {len(irs) + 1}/{sweeps} in REW fertig? [Enter = ja, q = Abbruch] ")
+        if answer is None or answer.strip().lower() == "q":
+            return finish(StabilityResult("abgebrochen", delays, texts, "vom Nutzer abgebrochen"))
         try:
             current = client.list_measurements()
         except RewApiError as exc:
@@ -535,29 +603,33 @@ def run_stability_test(
             continue
         try:
             ir = client.get_impulse_response(detection.new_measurements[0].uuid)
-            peak = ir_peak_time_s(ir)
+            delay = relative_delay_s(irs[0], ir) if irs else 0.0
         except (RewApiError, KeyError, TypeError, ValueError) as exc:
             print_fn(f"WARNUNG: Impulsantwort nicht verwertbar ({exc}) - Sweep wiederholen.")
             continue
         text = ir.get("timing_reference")
         print_fn(str(check_timing_reference(text)))
         kind = classify_timing_reference(text)
+        if kind == "none":
+            return finish(
+                StabilityResult(
+                    "nicht_beurteilbar",
+                    delays,
+                    texts + [text],
+                    "Messung ohne Timing-Referenz - in REW Acoustic Timing Reference aktivieren und Test neu starten",
+                )
+            )
         if kind == "unknown":
-            answer = input_fn("Zeigt REW bei dieser Messung die akustische Timing-Referenz? [j/n] ")
-            is_acoustic = answer.strip().lower() in ("j", "ja", "y", "yes")
+            answer = ask("Zeigt REW bei dieser Messung die akustische Timing-Referenz? [j/n] ")
+            is_acoustic = answer is not None and answer.strip().lower() in ("j", "ja", "y", "yes")
         else:
-            is_acoustic = kind == "acoustic"
-        peak_times.append(peak)
+            is_acoustic = True
+        irs.append(ir)
+        delays.append(delay)
         texts.append(text)
         confirmed.append(is_acoustic)
-        print_fn(f"Peak-Zeit relativ zu t=0: {peak * 1e3:.3f} ms")
-    result = evaluate_stability(peak_times, texts, confirmed)
-    label = {"ok": "OK", "warning": "WARNUNG", "nicht_beurteilbar": "NICHT BEURTEILBAR"}.get(
-        result.status, result.status
-    )
-    print_fn(f"Stabilitaetstest: {label} - {result.message}")
-    print_fn("Danach die Testmessungen in REW loeschen (sie gehoeren nicht zur Messung).")
-    return result
+        print_fn(f"Zeitlage gegenueber Sweep 1: {delay * 1e3:+.3f} ms")
+    return finish(evaluate_stability(delays, texts, confirmed))
 
 
 # Sicherheitsabstand vor t=0 der REW-IR fuer das Pre-Trigger-Rauschsegment
@@ -1911,6 +1983,18 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     if args.stabilitaetstest:
+        conflicting = [
+            flag
+            for flag, value in (
+                ("--dry-run", args.dry_run),
+                ("--resume", args.resume),
+                ("--block", args.block),
+                ("--aba", args.aba),
+            )
+            if value
+        ]
+        if conflicting:
+            parser.error(f"--stabilitaetstest ist ein eigener Modus und nicht kombinierbar mit {', '.join(conflicting)}")
         result = run_stability_test(ReadOnlyRewClient(base_url=args.base_url))
         return {"ok": 0, "warning": 1}.get(result.status, 2)
 
