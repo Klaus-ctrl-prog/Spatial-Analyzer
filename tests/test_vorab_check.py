@@ -187,3 +187,57 @@ class TestFetchAndCli:
             lambda **kw: _Client(["VC_S2_HP80_LP60_135_P01", "VC_S2_HP80_LP60_135_P04"]),
         )
         assert vc.main([]) == 0
+
+
+def _rbj(gain, f0, q, fs=48000.0):
+    a_ = 10 ** (gain / 40)
+    w = 2 * np.pi * f0 / fs
+    al = np.sin(w) / (2 * q)
+    b = [1 + al * a_, -2 * np.cos(w), 1 - al * a_]
+    a = [1 + al / a_, -2 * np.cos(w), 1 - al / a_]
+    z = np.exp(-1j * 2 * np.pi * FREQ / fs)
+    h = (b[0] + b[1] * z + b[2] * z ** 2) / (a[0] + a[1] * z + a[2] * z ** 2)
+    return FREQ, 75 + 20 * np.log10(np.abs(h))
+
+
+class TestReviewFixesD:
+    """Review PR #70 (Taltiefe)."""
+
+    @pytest.mark.parametrize("gain,f0,q,expected", [(-6, 115, 3, 4.6), (-4, 100, 2, 2.5), (-6, 100, 1.4, 2.8),
+                                                    (6, 115, 3, 0.0)])
+    def test_rbj_regression_close_to_fable_reference(self, gain, f0, q, expected):
+        # Fable-Review 4 nennt 4,8 / 2,6 / 2,9 / 0 dB (eigene Glaettungsdetails): Abweichung < 0,3 dB.
+        assert vc.metrics(*_rbj(gain, f0, q)).valley_db == pytest.approx(expected, abs=0.3)
+
+    def test_grid_contains_band_edges(self):
+        grid = vc.anchored_grid((42.0, 198.0))
+        assert 60.0 in grid and 140.0 in grid
+        assert np.all(np.diff(grid) > 0)
+
+    @pytest.mark.parametrize("center", [60.0, 140.0])
+    def test_dip_exactly_at_band_edge_counts(self, center):
+        assert vc.metrics(*bell(-6, center=center, oct_width=0.1)).valley_db > 3.0
+
+    def test_dip_well_outside_band_does_not_count(self):
+        assert vc.metrics(*bell(-6, center=45.0, oct_width=0.05)).valley_db < 0.2
+
+    def test_two_dips_deeper_one_wins(self):
+        f, a = bell(-6, center=70.0, oct_width=0.1)
+        _, b = bell(-3, center=120.0, oct_width=0.1)
+        m = vc.metrics(f, a + b - 75)
+        assert m.valley_hz == pytest.approx(70.0, rel=0.03)
+
+    def test_monotone_falling_curve_has_no_valley(self):
+        assert vc.metrics(FREQ, 90 - 10 * np.log2(FREQ / 15)).valley_db == pytest.approx(0.0, abs=1e-9)
+
+    def test_pk_advantage_exactly_at_margin_keeps_ein(self):
+        assert vc.evaluate_phase_correction([3.0, 3.0], [2.0, 2.0]).choose_ein
+
+    def test_no_valley_label_and_hints(self):
+        out = []
+        vc.evaluate({"VC_S1_HP90_LPBYP_135": tilt(6), "VC_S1_HP80_LP60_135": bell(-4),
+                     "VC_S1_HP80_LP80_135": bell(-4.1), "VC_S1_HP90_LP60_135": bell(-4.2),
+                     "VC_S2_HP90_LP80_135_P01": bell(-2), "VC_S2_HP90_LP80_135_P04": bell(-2)}, out.append)
+        text = "\n".join(out)
+        assert "kein Tal" in text and "nan" not in text
+        assert "Platz 4" in text and "Wiederholdifferenz unbekannt" in text

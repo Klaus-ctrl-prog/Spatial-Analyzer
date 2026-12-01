@@ -47,6 +47,7 @@ ASSUMPTIONS: tuple[str, ...] = (
     "P01-Wiederholdifferenz = groesste |D(Stufe 2, P01) - D(Stufe 1)| ueber alle in beiden "
     "gemessenen Kombinationen (konservativ).",
     "Top-3 aus Stufe 1 inklusive der beiden Phasenvarianten.",
+    "Std-Vergleich im Gleichstand ohne Toleranz; der hoehere HP entscheidet nur bei gleicher Std.",
 )
 
 _COMBO = r"HP(?P<hp>\d+)_LP(?P<lp>\d+|BYP)_(?P<phase>\d{2,3})"
@@ -75,6 +76,18 @@ def _combo(match: re.Match[str]) -> Combo:
     return Combo(int(match["hp"]), match["lp"].upper(), int(match["phase"]))
 
 
+def anchored_grid(band: tuple[float, float]) -> np.ndarray:
+    """Log. Gitter (48/Okt.), verankert bei 60 Hz, mit den Bandgrenzen 60/140 Hz
+    als exakten Punkten (Review PR #70: sonst wurde nur 60,8-138,1 Hz bewertet)."""
+    lo, hi = band
+    k = np.arange(int(np.floor(np.log2(lo / EVAL_BAND_HZ[0]) * POINTS_PER_OCTAVE)),
+                  int(np.ceil(np.log2(hi / EVAL_BAND_HZ[0]) * POINTS_PER_OCTAVE)) + 1)
+    grid = EVAL_BAND_HZ[0] * 2 ** (k / POINTS_PER_OCTAVE)
+    grid = grid[(grid >= lo * (1 - 1e-12)) & (grid <= hi * (1 + 1e-12))]
+    extra = [g for g in (lo, hi, *EVAL_BAND_HZ) if lo - 1e-9 <= g <= hi + 1e-9]
+    return np.unique(np.round(np.concatenate([grid, extra]), 9))
+
+
 def smoothed_curve(freq_hz: Sequence[float], spl_db: Sequence[float], band: tuple[float, float]) -> tuple[np.ndarray, np.ndarray]:
     """(Gitter, 1/6-Oktav-geglaetteter Pegel in dB) auf einem log. Gitter im Band."""
     f = np.asarray(freq_hz, dtype=np.float64)
@@ -90,10 +103,9 @@ def smoothed_curve(freq_hz: Sequence[float], spl_db: Sequence[float], band: tupl
     lo, hi = band
     if f[0] > lo * 2 ** -SMOOTH_HALF_OCT or f[-1] < hi * 2 ** SMOOTH_HALF_OCT:
         raise VorabCheckError(f"Messung deckt {lo:g}-{hi:g} Hz samt Glaettungsrand nicht ab")
-    n = int(round(np.log2(hi / lo) * POINTS_PER_OCTAVE)) + 1
-    grid = np.geomspace(lo, hi, n)
+    grid = anchored_grid(band)
     power = 10 ** (spl / 10)
-    out = np.empty(n)
+    out = np.empty(grid.size)
     for i, fc in enumerate(grid):
         sel = (f >= fc * 2 ** -SMOOTH_HALF_OCT) & (f <= fc * 2 ** SMOOTH_HALF_OCT)
         if not sel.any():
@@ -167,7 +179,10 @@ class Candidate:
 
 def rank_stage1(results: dict[Combo, Metrics]) -> list[Candidate]:
     """Stufe 1/Kontrollcheck: nach Taltiefe an P01 sortiert (kleinste zuerst)."""
-    cands = [Candidate(c, m.valley_db, m.std_db, f"Tal bei {m.valley_hz:.0f} Hz") for c, m in results.items()]
+    cands = [
+        Candidate(c, m.valley_db, m.std_db, f"Tal bei {m.valley_hz:.0f} Hz" if m.valley_db > 0 else "kein Tal")
+        for c, m in results.items()
+    ]
     return sorted(cands, key=lambda c: (c.valley_db, c.std_db, -c.combo.hp))
 
 
@@ -268,6 +283,11 @@ def evaluate(data: dict[str, tuple[np.ndarray, np.ndarray]], print_fn: Callable[
         if at135:
             print_fn(f"Bester bei 135 Grad (danach 90/180 Grad messen): {at135[0].combo.label}")
         print_fn("Top-3 fuer Stufe 2: " + "; ".join(c.combo.label for c in ranked[:3]))
+        if len(ranked) > 3 and ranked[3].valley_db - ranked[2].valley_db <= TIE_MIN_DB:
+            print_fn(
+                f"Hinweis: Platz 4 ({ranked[3].combo.label}) liegt nur "
+                f"{ranked[3].valley_db - ranked[2].valley_db:.2f} dB hinter Platz 3 - ggf. ebenfalls in Stufe 2 messen"
+            )
     else:
         print_fn("keine VC_S1_*-Messungen")
 
@@ -279,6 +299,11 @@ def evaluate(data: dict[str, tuple[np.ndarray, np.ndarray]], print_fn: Callable[
             if c in s1
         ]
         repeat_max = max((abs(d) for _, d in repeat), default=0.0)
+        if not repeat:
+            print_fn(
+                f"Hinweis: keine Stufe-2-Kombination auch in Stufe 1 gemessen - Wiederholdifferenz unbekannt, "
+                f"Gleichstand nur +-{TIE_MIN_DB} dB"
+            )
         if repeat:
             print_fn("Wiederholdifferenz P01 (D Stufe 2 minus Stufe 1): " + "; ".join(
                 f"{c.label}: {d:+.2f} dB" for c, d in repeat))
