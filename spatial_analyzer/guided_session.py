@@ -763,8 +763,10 @@ def check_aba_drift(
             "warning",
             "aba_drift",
             f"max |A2-A1| = {max_drift:.2f} dB im Band {thresholds.aba_band_hz} Hz, ueber "
-            f"Schwelle {thresholds.aba_drift_max_db} dB - A1/A2 gelten laut raum_akustik.md "
-            "15.5 als nicht hinreichend stabil, komplette A1/B/A2-Dreiergruppe wiederholen",
+            f"Schwelle {thresholds.aba_drift_max_db} dB - Regel raum_akustik.md Rev. 32: diese A2 "
+            "uebernehmen ([Enter]); ab jetzt an JEDER weiteren Position A2 mitmessen (nicht mehr "
+            "ueberspringen). Trat die Drift erst an P04 auf: A2 an P02/P03 am Blockende mit "
+            "Option 7 nachmessen und im Notes-Feld 'A2 nachgemessen' vermerken",
         )
     return QcFinding("ok", "aba_drift", f"max |A2-A1| = {max_drift:.2f} dB im Band, innerhalb Toleranz")
 
@@ -1633,7 +1635,9 @@ def _detect_and_qc(
 # pruefbar; ein unbelegter (z. B. englischer) Timing-Text ist ein Hinweis.
 # Ein fehlender timingReference-Wert (None) zaehlt ebenfalls als unbelegt
 # (Warnung im Manifest, aber keine Rueckfrage bei jedem Sweep).
-EXPECTED_WARNING_CHECKS: tuple[str, ...] = ("clipping",)
+# Die A2-Drift-Warnung beschreibt die Anlage, nicht einen fehlerhaften Sweep:
+# A2 wird nach Rev. 32 uebernommen, deshalb ebenfalls keine Verwerfen-Rueckfrage.
+EXPECTED_WARNING_CHECKS: tuple[str, ...] = ("clipping", "aba_drift")
 
 KEEP_OR_DISCARD_PROMPT = "[Enter]=uebernehmen  [w]=verwerfen und Sweep wiederholen > "
 
