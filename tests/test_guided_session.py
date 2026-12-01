@@ -2232,7 +2232,8 @@ class TestStartChecklistAndCli:
         out = []
         print_start_checklist(out.append)
         text = "\n".join(out)
-        for word in ("85 dB", "EXCL", "100 %", "Timing Reference", "Stabilitaetstest", "Repetitions"):
+        for word in ("85 dB", "EXCL", "100 %", "Timing Reference", "Stabilitaetstest", "Repetitions",
+                     "Zeitbasis-Test", "Hochtoener", "Eingangs-Polynom", "Distortion Compensation"):
             assert word in text
         assert len(out) == len(START_CHECKLIST) + 1
 
