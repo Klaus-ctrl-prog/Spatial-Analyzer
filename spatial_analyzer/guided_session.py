@@ -495,9 +495,13 @@ def record_rew_version(manifest: Any, client: Any, print_fn: Callable[[str], Non
     an `manifest.rew_versions` an, wenn sie sich gegenueber dem letzten Eintrag
     geaendert hat (z. B. REW-Update zwischen zwei Teilen einer Session).
     Nicht abrufbar: nur ein Hinweis, die Session laeuft weiter."""
+    get_version = getattr(client, "get_version", None)
+    if not callable(get_version):
+        print_fn("Hinweis: REW-Version nicht abrufbar (Client ohne get_version) - bitte von Hand notieren (Help -> About).")
+        return None
     try:
-        version = client.get_version()
-    except (RewApiError, AttributeError, TypeError, ValueError, KeyError, OSError) as exc:
+        version = get_version()
+    except (RewApiError, OSError, ValueError) as exc:
         print_fn(f"Hinweis: REW-Version nicht abrufbar ({exc}) - bitte von Hand notieren (Help -> About).")
         return None
     if not isinstance(version, str) or not version.strip():

@@ -2484,3 +2484,25 @@ class TestRewVersion:
         path.write_text(json.dumps({"profile": "wohnzimmer", "entries": [], "rew_versions": []}), encoding="utf-8")
         with pytest.raises(ManifestReadError):
             load_manifest(path)
+
+    def test_resume_in_place_with_new_version_warns_and_keeps_both(self, tmp_path):
+        path = tmp_path / "m.json"
+        kwargs = dict(use_aba=False, notes_dir=tmp_path / "n", kef_host=None, dry_run=False, input_fn=lambda _: "q")
+        run_guided_session(PROFILES["wohnzimmer"], client=_VersionClient("5.40 Beta 135 API 0.9.8"),
+                           manifest_path=path, print_fn=lambda _: None, **kwargs)
+        out = []
+        run_guided_session(PROFILES["wohnzimmer"], client=_VersionClient(), manifest_path=path,
+                           resume_manifest=load_manifest(path), print_fn=out.append, **kwargs)
+        assert [v["version"] for v in load_manifest(path).rew_versions] == [
+            "5.40 Beta 135 API 0.9.8",
+            "5.40 Beta 153 API 0.9.9",
+        ]
+        assert any("REW-Version hat sich geaendert" in line for line in out)
+
+    def test_programming_errors_are_not_hidden(self):
+        class Broken(_VersionClient):
+            def get_version(self):
+                raise KeyError("bug")
+
+        with pytest.raises(KeyError):
+            record_rew_version(_empty_manifest(), Broken(), lambda _: None)
