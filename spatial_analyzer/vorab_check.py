@@ -1,30 +1,26 @@
-"""Vorab-Check-Auswertung vor Block 1/2 (raum_akustik.md 16.3, Rev. 14-17).
+"""Vorab-Check-Auswertung vor Block 1/2 (raum_akustik.md 16.3, Kriterium Rev. 33).
 
 Nur lesend: holt die Vorab-Check-Messungen per Namensmuster ueber die
-REW-API (GET) und rechnet die in 16.3 festgelegten Kriterien. Die
-Entscheidung trifft der Nutzer; das Skript schlaegt nur vor. Zugriff auf REW
-nur per GET (docs/SPECIFICATION.md Abschnitt 2, wie guided_session).
+REW-API (GET) und rechnet die Kriterien aus 16.3. Die Entscheidung trifft der
+Nutzer; das Skript schlaegt nur vor. Zugriff auf REW nur per GET
+(docs/SPECIFICATION.md Abschnitt 2, wie guided_session).
 
 Namensschema (Startanleitung 5a):
-- a) Phasenkorrektur:  VC_PK_EIN_1..3, VC_PK_AUS_1..3            (P01, 180 Grad)
+- a) Phasenkorrektur:  VC_PK_EIN_1..3, VC_PK_AUS_1..3  (P01, Startkombination HP 90/LP 80/135 Grad)
 - b) Stufe 1 (P01):    VC_S1_HP<80|90>_LP<60|80|BYP>_<090|135|180>
 - b) Stufe 2:          VC_S2_HP.._LP.._<phase>_<P01|P04>
 - Kontrollcheck vor Block 3 (P01): KC_HP.._LP.._<phase>
 
-Festlegungen aus 16.3: Std im Band 60-140 Hz auf logarithmischem Gitter mit
-1/6-Oktav-Glaettung; ueber P01/P04 Mittelwert; Nebenbedingung Max-Min nicht
-schlechter als +1,5 dB gegenueber dem Bestwert; Gleichstand +-0,3 dB -> hoeherer
-KEF-HP. Phasenkorrektur EIN, wenn der mittlere Pegel 100-140 Hz um > 2,0 dB und
-> 2x Wiederholstreuung ueber AUS liegt.
-
-Annahmen, wo 16.3 offen ist (werden mit ausgegeben):
-- Gitter 48 Punkte je Oktave; Glaettung = Leistungsmittel ueber +-1/12 Oktave.
-- "Mittlerer Pegel" = arithmetisches Mittel der geglaetteten dB-Werte im Band.
-- Wiederholstreuung = groesste Spanne (max-min) der Bandmittel innerhalb
-  eines Zustands (EIN bzw. AUS), der groessere der beiden Werte.
-- Max-Min ueber P01/P04 = Mittel der beiden Werte (Punkt 45b, Interpretation).
-- "Top-3 aus Stufe 1" beruecksichtigt alle Stufe-1-Messungen (auch die beiden
-  Phasenvarianten).
+Kriterium seit Rev. 33 (Fable-Review 4, B4/B5): **Taltiefe D** statt Std.
+Fuer jede Frequenz f in 60-140 Hz der 1/6-Oktav-geglaetteten Kurve c:
+D(f) = min(max c in [f/sqrt2, f], max c in [f, f*sqrt2]) - c(f); D = Maximum ueber
+f. Bewertet nur Einbrueche (Neigung, Pegelstufe, Ueberhoehung -> 0), weil ein
+Cut-only-EQ Ueberhoehungen korrigieren kann, Einbrueche nicht.
+- Phasenkorrektur: Ist-Stand EIN bleibt, ausser D_AUS < D_EIN - max(1,0 dB; 2x
+  Wiederholstreuung).
+- Trennfrequenz: kleinstes D (Mittel P01/P04); Gleichstand innerhalb
+  +-max(0,5 dB; 2x P01-Wiederholdifferenz) -> kleinere Std -> hoeherer KEF-HP.
+  Die Max-Min-Nebenbedingung entfaellt.
 """
 
 from __future__ import annotations
@@ -37,22 +33,20 @@ from typing import Any, Callable, Sequence
 
 import numpy as np
 
-STD_BAND_HZ = (60.0, 140.0)
-PK_BAND_HZ = (100.0, 140.0)
+EVAL_BAND_HZ = (60.0, 140.0)
+FLANK_OCT = 0.5
 POINTS_PER_OCTAVE = 48
 SMOOTH_HALF_OCT = 1.0 / 12.0
-PK_MIN_DIFF_DB = 2.0
-MAXMIN_TOLERANCE_DB = 1.5
-TIE_DB = 0.3
+PK_MIN_ADVANTAGE_DB = 1.0
+TIE_MIN_DB = 0.5
 
 ASSUMPTIONS: tuple[str, ...] = (
     "Gitter 48 Punkte/Oktave; 1/6-Oktav-Glaettung als Leistungsmittel ueber +-1/12 Oktave.",
-    "Mittlerer Pegel = arithmetisches Mittel der geglaetteten dB-Werte im Band.",
-    "Wiederholstreuung = groesste Spanne der Bandmittel innerhalb EIN bzw. AUS.",
-    "Max-Min ueber P01/P04 = Mittel beider Werte (Punkt 45b, Interpretation).",
+    "Taltiefe D: Flanken +-1/2 Oktave, Kurve dafuer 42-198 Hz; D = Maximum ueber 60-140 Hz.",
+    "Wiederholstreuung (Phasenkorrektur) = groesste Spanne von D innerhalb EIN bzw. AUS.",
+    "P01-Wiederholdifferenz = groesste |D(Stufe 2, P01) - D(Stufe 1)| ueber alle in beiden "
+    "gemessenen Kombinationen (konservativ).",
     "Top-3 aus Stufe 1 inklusive der beiden Phasenvarianten.",
-    "Max-Min-Bestwert = kleinstes Max-Min aller Stufe-2-Kandidaten (nicht das des Std-Besten).",
-    "Gleichstand +-0,3 dB bezogen auf die beste ZULAESSIGE Std (nach der Max-Min-Nebenbedingung).",
 )
 
 _COMBO = r"HP(?P<hp>\d+)_LP(?P<lp>\d+|BYP)_(?P<phase>\d{2,3})"
@@ -81,8 +75,8 @@ def _combo(match: re.Match[str]) -> Combo:
     return Combo(int(match["hp"]), match["lp"].upper(), int(match["phase"]))
 
 
-def smoothed_band(freq_hz: Sequence[float], spl_db: Sequence[float], band: tuple[float, float]) -> np.ndarray:
-    """1/6-Oktav-geglaetteter Pegel (dB) auf einem log. Gitter im Band."""
+def smoothed_curve(freq_hz: Sequence[float], spl_db: Sequence[float], band: tuple[float, float]) -> tuple[np.ndarray, np.ndarray]:
+    """(Gitter, 1/6-Oktav-geglaetteter Pegel in dB) auf einem log. Gitter im Band."""
     f = np.asarray(freq_hz, dtype=np.float64)
     spl = np.asarray(spl_db, dtype=np.float64)
     if f.shape != spl.shape or f.size < 2:
@@ -105,80 +99,100 @@ def smoothed_band(freq_hz: Sequence[float], spl_db: Sequence[float], band: tuple
         if not sel.any():
             raise VorabCheckError(f"keine Messpunkte um {fc:.1f} Hz")
         out[i] = 10 * np.log10(np.mean(power[sel]))
-    return out
+    return grid, out
 
 
-def band_std(freq_hz, spl_db) -> tuple[float, float]:
-    """(Std, Max-Min) im Band 60-140 Hz, je in dB."""
-    curve = smoothed_band(freq_hz, spl_db, STD_BAND_HZ)
-    return float(np.std(curve)), float(np.max(curve) - np.min(curve))
+def smoothed_band(freq_hz, spl_db, band: tuple[float, float]) -> np.ndarray:
+    return smoothed_curve(freq_hz, spl_db, band)[1]
 
 
-def band_mean(freq_hz, spl_db, band=PK_BAND_HZ) -> float:
-    return float(np.mean(smoothed_band(freq_hz, spl_db, band)))
+@dataclass(frozen=True)
+class Metrics:
+    valley_db: float  # Taltiefe D (Hauptkriterium)
+    std_db: float  # Std 60-140 Hz (nur Gleichstandsregel)
+    valley_hz: float  # Frequenz des tiefsten Tals
+
+
+def metrics(freq_hz, spl_db) -> Metrics:
+    """Taltiefe D und Std im Band 60-140 Hz (1/6-Oktav-Kurve)."""
+    lo, hi = EVAL_BAND_HZ
+    wide = (lo * 2 ** -FLANK_OCT, hi * 2 ** FLANK_OCT)
+    grid, curve = smoothed_curve(freq_hz, spl_db, wide)
+    best, best_f = 0.0, float("nan")
+    for i, fc in enumerate(grid):
+        if fc < lo - 1e-9 or fc > hi + 1e-9:
+            continue
+        left = curve[(grid >= fc * 2 ** -FLANK_OCT - 1e-9) & (grid <= fc + 1e-9)]
+        right = curve[(grid >= fc - 1e-9) & (grid <= fc * 2 ** FLANK_OCT + 1e-9)]
+        depth = min(left.max(), right.max()) - curve[i]
+        if depth > best:
+            best, best_f = float(depth), float(fc)
+    band = curve[(grid >= lo - 1e-9) & (grid <= hi + 1e-9)]
+    return Metrics(best, float(np.std(band)), best_f)
 
 
 @dataclass
 class PkResult:
-    mean_ein: float
-    mean_aus: float
+    d_ein: float
+    d_aus: float
     spread_db: float
     choose_ein: bool
     text: str
 
 
 def evaluate_phase_correction(ein: list[float], aus: list[float]) -> PkResult:
-    """16.3 a): Bandmittel 100-140 Hz der Wiederholungen je Zustand."""
+    """16.3 a) Rev. 33: Taltiefe je Zustand (Startkombination); Ist-Stand EIN bleibt,
+    ausser AUS ist um mehr als max(1,0 dB; 2x Wiederholstreuung) besser."""
     if len(ein) < 2 or len(aus) < 2:
         raise VorabCheckError("Phasenkorrektur: je Zustand mindestens 2 Wiederholungen noetig (Plan: 3)")
-    mean_ein, mean_aus = float(np.mean(ein)), float(np.mean(aus))
+    d_ein, d_aus = float(np.mean(ein)), float(np.mean(aus))
     spread = max(max(ein) - min(ein), max(aus) - min(aus))
-    diff = mean_ein - mean_aus
-    choose = diff > PK_MIN_DIFF_DB and diff > 2 * spread
+    margin = max(PK_MIN_ADVANTAGE_DB, 2 * spread)
+    switch_to_aus = d_aus < d_ein - margin
     text = (
-        f"EIN {mean_ein:.2f} dB, AUS {mean_aus:.2f} dB, Differenz {diff:+.2f} dB, "
-        f"Wiederholstreuung {spread:.2f} dB -> Vorschlag: Phasenkorrektur {'EIN' if choose else 'AUS'}"
+        f"Taltiefe EIN {d_ein:.2f} dB, AUS {d_aus:.2f} dB, Wiederholstreuung {spread:.2f} dB, "
+        f"noetiger Vorteil fuer AUS {margin:.2f} dB -> Vorschlag: Phasenkorrektur "
+        f"{'AUS' if switch_to_aus else 'EIN (Ist-Stand)'}"
     )
-    return PkResult(mean_ein, mean_aus, spread, choose, text)
+    return PkResult(d_ein, d_aus, spread, not switch_to_aus, text)
 
 
 @dataclass
 class Candidate:
     combo: Combo
+    valley_db: float
     std_db: float
-    maxmin_db: float
     detail: str = ""
 
 
-def rank_stage1(results: dict[Combo, tuple[float, float]]) -> list[Candidate]:
-    """Stufe 1: nach Std an P01 sortiert (kleinste zuerst)."""
-    cands = [Candidate(c, s, m) for c, (s, m) in results.items()]
-    return sorted(cands, key=lambda c: (c.std_db, -c.combo.hp))
+def rank_stage1(results: dict[Combo, Metrics]) -> list[Candidate]:
+    """Stufe 1/Kontrollcheck: nach Taltiefe an P01 sortiert (kleinste zuerst)."""
+    cands = [Candidate(c, m.valley_db, m.std_db, f"Tal bei {m.valley_hz:.0f} Hz") for c, m in results.items()]
+    return sorted(cands, key=lambda c: (c.valley_db, c.std_db, -c.combo.hp))
 
 
-def choose_stage2(p01: dict[Combo, tuple[float, float]], p04: dict[Combo, tuple[float, float]]) -> tuple[list[Candidate], Candidate | None, str]:
-    """Stufe 2: Mittel ueber P01/P04, Nebenbedingung Max-Min, Gleichstand -> hoeherer HP."""
+def choose_stage2(
+    p01: dict[Combo, Metrics], p04: dict[Combo, Metrics], repeat_diff_db: float = 0.0
+) -> tuple[list[Candidate], Candidate, str]:
+    """Stufe 2: kleinste mittlere Taltiefe; Gleichstand -> kleinere Std -> hoeherer HP."""
     both = sorted(set(p01) & set(p04), key=lambda c: (c.hp, c.lp, c.phase))
     single = sorted(set(p01) ^ set(p04), key=lambda c: (c.hp, c.lp, c.phase))
     if not both:
         raise VorabCheckError("Stufe 2: noch keine Kombination an P01 UND P04 gemessen")
     cands = []
     for c in both:
-        std = (p01[c][0] + p04[c][0]) / 2
-        mm = (p01[c][1] + p04[c][1]) / 2
-        cands.append(Candidate(c, std, mm, f"Std P01 {p01[c][0]:.2f} / P04 {p04[c][0]:.2f}"))
-    best_mm = min(c.maxmin_db for c in cands)
-    allowed = [c for c in cands if c.maxmin_db <= best_mm + MAXMIN_TOLERANCE_DB + 1e-9]
-    best_std = min(c.std_db for c in allowed)
-    tied = [c for c in allowed if c.std_db <= best_std + TIE_DB + 1e-9]
-    winner = sorted(tied, key=lambda c: (-c.combo.hp, c.std_db))[0]
-    note = (
-        f"Nebenbedingung: Max-Min <= {best_mm + MAXMIN_TOLERANCE_DB:.2f} dB "
-        f"({len(allowed)} von {len(cands)} zulaessig); Gleichstand +-{TIE_DB} dB: {len(tied)} Kandidat(en)"
-    )
+        d = (p01[c].valley_db + p04[c].valley_db) / 2
+        s = (p01[c].std_db + p04[c].std_db) / 2
+        cands.append(Candidate(c, d, s, f"D P01 {p01[c].valley_db:.2f} / P04 {p04[c].valley_db:.2f}"))
+    tie = max(TIE_MIN_DB, 2 * abs(repeat_diff_db))
+    best_d = min(c.valley_db for c in cands)
+    tied = [c for c in cands if c.valley_db <= best_d + tie + 1e-9]
+    winner = sorted(tied, key=lambda c: (round(c.std_db, 6), -c.combo.hp))[0]
+    # Gleichstandsregel 16.3: innerhalb des Gleichstands kleinere Std, bei gleicher Std hoeherer HP
+    note = f"Gleichstand +-{tie:.2f} dB um D = {best_d:.2f} dB: {len(tied)} Kandidat(en)"
     if single:
         note += "; nur an einer Position gemessen (nicht gewertet): " + "; ".join(c.label for c in single)
-    return sorted(cands, key=lambda c: c.std_db), winner, note
+    return sorted(cands, key=lambda c: c.valley_db), winner, note
 
 
 def parsed_key(title: str) -> tuple | None:
@@ -220,20 +234,20 @@ def evaluate(data: dict[str, tuple[np.ndarray, np.ndarray]], print_fn: Callable[
     """Wertet alle vorhandenen Teile aus und gibt Text aus. Rueckgabe fuer Tests."""
     result: dict[str, Any] = {}
     pk: dict[str, list[float]] = {"EIN": [], "AUS": []}
-    s1: dict[Combo, tuple[float, float]] = {}
-    s2: dict[str, dict[Combo, tuple[float, float]]] = {"P01": {}, "P04": {}}
-    kc: dict[Combo, tuple[float, float]] = {}
+    s1: dict[Combo, Metrics] = {}
+    s2: dict[str, dict[Combo, Metrics]] = {"P01": {}, "P04": {}}
+    kc: dict[Combo, Metrics] = {}
     for title, (f, spl) in sorted(data.items()):
         if m := RE_PK.match(title):
-            pk[m["state"].upper()].append(band_mean(f, spl))
+            pk[m["state"].upper()].append(metrics(f, spl).valley_db)
         elif m := RE_S1.match(title):
-            s1[_combo(m)] = band_std(f, spl)
+            s1[_combo(m)] = metrics(f, spl)
         elif m := RE_S2.match(title):
-            s2[m["pos"].upper()][_combo(m)] = band_std(f, spl)
+            s2[m["pos"].upper()][_combo(m)] = metrics(f, spl)
         elif m := RE_KC.match(title):
-            kc[_combo(m)] = band_std(f, spl)
+            kc[_combo(m)] = metrics(f, spl)
 
-    print_fn("== a) Phasenkorrektur (100-140 Hz) ==")
+    print_fn("== a) Phasenkorrektur (Taltiefe 60-140 Hz, Startkombination) ==")
     if pk["EIN"] or pk["AUS"]:
         try:
             res = evaluate_phase_correction(pk["EIN"], pk["AUS"])
@@ -244,12 +258,12 @@ def evaluate(data: dict[str, tuple[np.ndarray, np.ndarray]], print_fn: Callable[
     else:
         print_fn("keine VC_PK_*-Messungen")
 
-    print_fn("== b) Stufe 1 an P01 (Std 60-140 Hz, kleinste zuerst) ==")
+    print_fn("== b) Stufe 1 an P01 (Taltiefe D, kleinste zuerst) ==")
     if s1:
         ranked = rank_stage1(s1)
         result["s1"] = ranked
         for c in ranked:
-            print_fn(f"  {c.combo.label:40s} Std {c.std_db:5.2f} dB  Max-Min {c.maxmin_db:5.2f} dB")
+            print_fn(f"  {c.combo.label:40s} D {c.valley_db:5.2f} dB  Std {c.std_db:5.2f} dB  ({c.detail})")
         at135 = [c for c in ranked if c.combo.phase == 135]
         if at135:
             print_fn(f"Bester bei 135 Grad (danach 90/180 Grad messen): {at135[0].combo.label}")
@@ -259,20 +273,25 @@ def evaluate(data: dict[str, tuple[np.ndarray, np.ndarray]], print_fn: Callable[
 
     print_fn("== b) Stufe 2, Mittel P01/P04 ==")
     if s2["P01"] or s2["P04"]:
+        repeat = [
+            (c, s2["P01"][c].valley_db - s1[c].valley_db)
+            for c in sorted(s2["P01"], key=lambda c: (c.hp, c.lp, c.phase))
+            if c in s1
+        ]
+        repeat_max = max((abs(d) for _, d in repeat), default=0.0)
+        if repeat:
+            print_fn("Wiederholdifferenz P01 (D Stufe 2 minus Stufe 1): " + "; ".join(
+                f"{c.label}: {d:+.2f} dB" for c, d in repeat))
+            result["repeat_p01"] = repeat
         try:
-            cands, winner, note = choose_stage2(s2["P01"], s2["P04"])
+            cands, winner, note = choose_stage2(s2["P01"], s2["P04"], repeat_max)
             result["s2"] = (cands, winner)
             for c in cands:
-                print_fn(f"  {c.combo.label:40s} Std {c.std_db:5.2f} dB  Max-Min {c.maxmin_db:5.2f} dB  ({c.detail})")
+                print_fn(f"  {c.combo.label:40s} D {c.valley_db:5.2f} dB  Std {c.std_db:5.2f} dB  ({c.detail})")
             print_fn(note)
             print_fn(f"VORSCHLAG fuer Block 2 und 3: {winner.combo.label}")
         except VorabCheckError as exc:
             print_fn(f"unvollstaendig: {exc}")
-        repeat = [(c, s2["P01"][c][0] - s1[c][0]) for c in sorted(s2["P01"], key=lambda c: (c.hp, c.lp, c.phase)) if c in s1]
-        if repeat:
-            print_fn("Wiederholstreuung P01 (Std Stufe 2 minus Stufe 1): " + "; ".join(
-                f"{c.label}: {d:+.2f} dB" for c, d in repeat))
-            result["repeat_p01"] = repeat
     else:
         print_fn("keine VC_S2_*-Messungen")
 
@@ -281,7 +300,7 @@ def evaluate(data: dict[str, tuple[np.ndarray, np.ndarray]], print_fn: Callable[
         ranked_kc = rank_stage1(kc)
         result["kc"] = ranked_kc
         for c in ranked_kc:
-            print_fn(f"  {c.combo.label:40s} Std {c.std_db:5.2f} dB")
+            print_fn(f"  {c.combo.label:40s} D {c.valley_db:5.2f} dB")
         print_fn(f"Optimum fuer _port_offen an P01: {ranked_kc[0].combo.label}")
 
     print_fn("Annahmen (16.3 laesst offen):")

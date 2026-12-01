@@ -180,14 +180,14 @@ BLOCKS: dict[int, BlockSpec] = {
         2,
         True,
         "stopfen_ein",
-        "15 Hz - 500 Hz",
+        "15 Hz - 2.000 Hz (Rev. 33)",
         "A1/B/A2: A = KEF mit aktivem Hochpass, Saxx gemutet; B = KEF + Saxx aktiv; Stopfen drin",
     ),
     3: BlockSpec(
         3,
         True,
         "offen",
-        "15 Hz - 500 Hz",
+        "15 Hz - 2.000 Hz (Rev. 33)",
         "A1/B/A2 wie Block 2, Stopfen entfernt (nach einmaligem Stopfen-Ziehen), gleiche Kombination wie Block 2",
     ),
     4: BlockSpec(
