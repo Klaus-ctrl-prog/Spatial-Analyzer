@@ -371,6 +371,195 @@ def check_ir_windows(windows: dict[str, Any]) -> QcFinding:
     )
 
 
+# REW-Text `timingReference` der Impulsantwort. Belegt NUR fuer die deutsche
+# REW-Oberflaeche (timing-probe, 29.11.2026, REW 5.40 beta 135): usedTimingRef
+# true <-> "Akustische Referenz", false <-> "Keine Timing-Referenz". Der Text
+# der englischen Oberflaeche ist nicht belegt und wird deshalb nie als OK
+# gewertet, sondern zur Kontrolle ausgegeben.
+TIMING_REF_ACOUSTIC_TEXTS: tuple[str, ...] = ("akustische referenz",)
+TIMING_REF_NONE_TEXTS: tuple[str, ...] = ("keine timing-referenz",)
+
+
+def classify_timing_reference(text: Any) -> str:
+    """'acoustic' | 'none' | 'unknown' (nur belegte Texte werden eingeordnet)."""
+    if not isinstance(text, str):
+        return "unknown"
+    norm = text.strip().casefold()
+    if norm in TIMING_REF_ACOUSTIC_TEXTS:
+        return "acoustic"
+    if norm in TIMING_REF_NONE_TEXTS:
+        return "none"
+    return "unknown"
+
+
+def check_timing_reference(text: Any) -> QcFinding:
+    """Sofort-Hinweis zur Acoustic Timing Reference einer Messung. Aendert den
+    Timing-QC-Status der Session NICHT (der bleibt ohne Nachweis INCONCLUSIVE)."""
+    kind = classify_timing_reference(text)
+    if kind == "acoustic":
+        return QcFinding("ok", "timing_reference", f"REW meldet {text!r}")
+    if kind == "none":
+        return QcFinding(
+            "warning",
+            "timing_reference",
+            f"REW meldet {text!r} - Acoustic Timing Reference (linker Hochtoener) und "
+            "'Adjust clock with acoustic ref' aktivieren, Messung wiederholen",
+        )
+    return QcFinding(
+        "warning",
+        "timing_reference",
+        f"REW-Text {text!r} nicht belegt (nur die deutsche Oberflaeche ist belegt) - "
+        "in REW pruefen, ob die Acoustic Timing Reference aktiv war",
+    )
+
+
+def ir_peak_time_s(ir_response: dict[str, Any]) -> float:
+    """Zeit des Betragsmaximums der REW-IR relativ zu t=0 (Sekunden)."""
+    samples = np.asarray(ir_response["samples"], dtype=np.float64)
+    if samples.size == 0:
+        raise ValueError("Impulsantwort ist leer")
+    dt = float(ir_response["sample_interval_s"])
+    return float(ir_response["start_time_s"]) + int(np.argmax(np.abs(samples))) * dt
+
+
+# Stabilitaetstest (Startanleitung Abschnitt 5, 01.12.2026): Arbeitswerte.
+STABILITY_SWEEPS = 3
+STABILITY_MAX_SPREAD_S = 1e-4
+
+START_CHECKLIST: tuple[str, ...] = (
+    "Hoechstens 85 dB SPL am Mikrofon.",
+    "Windows: Dolby Atmos / raeumlicher Sound / Audioverbesserungen auf jedem Geraet AUS; "
+    "in REW den Ausgang mit 'EXCL:' waehlen (nicht bei Bluetooth).",
+    "UMIK-1-Mikrofonpegel in Windows 100 % (alte Messungen liefen mit 52 %).",
+    "UMIK-1 direkt am PC-USB-Port, kein Hub, keine Verlaengerung.",
+    "REW: Kalibrierdatei 7029991_90deg.txt, Mikrofon senkrecht nach oben.",
+    "REW: Acoustic Timing Reference auf linken Hochtoener + 'Adjust clock with acoustic ref'.",
+    "REW: kein FDW/MTW im IR-Fenster.",
+    "Stabilitaetstest vorher gemacht? (Option --stabilitaetstest)",
+    "Nach dem ersten Sweep: REW-'Signal to noise' >= 40 dB, sonst Stoerquellen aus "
+    "(Repetitions sind bei USB-Mikro gesperrt).",
+)
+
+
+def print_start_checklist(print_fn: Callable[[str], None] = print) -> None:
+    print_fn("Checkliste vor dem ersten Sweep (Startanleitung Abschnitt 5):")
+    for item in START_CHECKLIST:
+        print_fn(f"  [ ] {item}")
+
+
+@dataclass
+class StabilityResult:
+    status: str  # "ok" | "warning" | "nicht_beurteilbar" | "abgebrochen"
+    peak_times_s: list[float]
+    timing_texts: list[Any]
+    message: str
+
+
+def evaluate_stability(
+    peak_times_s: list[float],
+    timing_texts: list[Any],
+    confirmed_acoustic: list[bool],
+    max_spread_s: float = STABILITY_MAX_SPREAD_S,
+) -> StabilityResult:
+    """Bewertet die Streuung der IR-Peak-Zeiten mehrerer Wiederholmessungen.
+
+    Ohne Timing-Referenz setzt REW t=0 jeder Messung auf den Peak - die
+    Streuung waere dann trivial 0. Deshalb wird nur bewertet, wenn jede
+    Messung laut REW-Text (belegt) oder Nutzerbestaetigung mit akustischer
+    Referenz lief."""
+    if len(peak_times_s) < 2:
+        return StabilityResult("nicht_beurteilbar", peak_times_s, timing_texts, "zu wenige Messungen")
+    if len(confirmed_acoustic) != len(peak_times_s) or not all(confirmed_acoustic):
+        return StabilityResult(
+            "nicht_beurteilbar",
+            peak_times_s,
+            timing_texts,
+            "nicht jede Messung lief nachweislich mit Acoustic Timing Reference - "
+            "ohne Referenz ist die Streuung immer 0 und sagt nichts aus",
+        )
+    spread = max(peak_times_s) - min(peak_times_s)
+    if spread < max_spread_s:
+        return StabilityResult(
+            "ok", peak_times_s, timing_texts, f"Streuung {spread * 1e3:.3f} ms < {max_spread_s * 1e3:.1f} ms"
+        )
+    return StabilityResult(
+        "warning",
+        peak_times_s,
+        timing_texts,
+        f"Streuung {spread * 1e3:.3f} ms >= {max_spread_s * 1e3:.1f} ms - anderen USB-Port direkt am PC "
+        "(kein Hub/Verlaengerung) nehmen und Test wiederholen",
+    )
+
+
+def run_stability_test(
+    client: Any,
+    *,
+    sweeps: int = STABILITY_SWEEPS,
+    input_fn: Callable[[str], str] = input,
+    print_fn: Callable[[str], None] = print,
+) -> StabilityResult:
+    """Gefuehrter Stabilitaetstest der Timing-Referenz: N Sweeps an P01_L
+    direkt in REW, Mikrofon unberuehrt. Schreibt kein Manifest; die
+    Testmessungen muessen danach in REW geloescht werden (API ist GET-only)."""
+    print_fn(
+        f"Stabilitaetstest: Mikrofon an P01, {sweeps}x hintereinander P01_L in REW messen "
+        "(mit Acoustic Timing Reference), Mikrofon nicht beruehren."
+    )
+    try:
+        known = {m.uuid for m in client.list_measurements()}
+    except RewApiError as exc:
+        result = StabilityResult("abgebrochen", [], [], f"REW-API nicht erreichbar ({exc})")
+        print_fn(f"Stabilitaetstest: ABGEBROCHEN - {result.message}")
+        return result
+    peak_times: list[float] = []
+    texts: list[Any] = []
+    confirmed: list[bool] = []
+    while len(peak_times) < sweeps:
+        answer = input_fn(f"Sweep {len(peak_times) + 1}/{sweeps} in REW fertig? [Enter = ja, q = Abbruch] ")
+        if answer.strip().lower() == "q":
+            result = StabilityResult("abgebrochen", peak_times, texts, "vom Nutzer abgebrochen")
+            print_fn(f"Stabilitaetstest: ABGEBROCHEN - {result.message}")
+            return result
+        try:
+            current = client.list_measurements()
+        except RewApiError as exc:
+            print_fn(f"WARNUNG: REW-API nicht erreichbar ({exc}) - bitte erneut bestaetigen.")
+            continue
+        detection = detect_new_measurement(known, current)
+        known = {m.uuid for m in current}
+        if detection.status != "ok":
+            print_fn(
+                "WARNUNG: keine eindeutige neue Messung erkannt "
+                f"({detection.status}) - Sweep wiederholen und erneut bestaetigen."
+            )
+            continue
+        try:
+            ir = client.get_impulse_response(detection.new_measurements[0].uuid)
+            peak = ir_peak_time_s(ir)
+        except (RewApiError, KeyError, TypeError, ValueError) as exc:
+            print_fn(f"WARNUNG: Impulsantwort nicht verwertbar ({exc}) - Sweep wiederholen.")
+            continue
+        text = ir.get("timing_reference")
+        print_fn(str(check_timing_reference(text)))
+        kind = classify_timing_reference(text)
+        if kind == "unknown":
+            answer = input_fn("Zeigt REW bei dieser Messung die akustische Timing-Referenz? [j/n] ")
+            is_acoustic = answer.strip().lower() in ("j", "ja", "y", "yes")
+        else:
+            is_acoustic = kind == "acoustic"
+        peak_times.append(peak)
+        texts.append(text)
+        confirmed.append(is_acoustic)
+        print_fn(f"Peak-Zeit relativ zu t=0: {peak * 1e3:.3f} ms")
+    result = evaluate_stability(peak_times, texts, confirmed)
+    label = {"ok": "OK", "warning": "WARNUNG", "nicht_beurteilbar": "NICHT BEURTEILBAR"}.get(
+        result.status, result.status
+    )
+    print_fn(f"Stabilitaetstest: {label} - {result.message}")
+    print_fn("Danach die Testmessungen in REW loeschen (sie gehoeren nicht zur Messung).")
+    return result
+
+
 # Sicherheitsabstand vor t=0 der REW-IR fuer das Pre-Trigger-Rauschsegment
 # (Arbeitswert): Klirrprodukte eines Sweeps erscheinen kurz vor t=0.
 PRETRIGGER_GUARD_S = 0.1
@@ -1295,6 +1484,7 @@ def _detect_and_qc(
         qc_findings.append(
             check_pretrigger_noise(ir, qc_thresholds, pretrigger_end=t0_index - guard)
         )
+        qc_findings.append(check_timing_reference(ir_response.get("timing_reference")))
     except RewApiError as exc:
         print_fn(f"Hinweis: Impulsantwort nicht abrufbar ({exc}) - IR-QC ausgelassen.")
 
@@ -1468,6 +1658,7 @@ def run_guided_session(
         print_fn(f"Portzustand: {block_spec.port_state}")
     if manifest.setup_notes:
         print_fn(f"Setup-Notiz: {manifest.setup_notes}")
+    print_start_checklist(print_fn)
 
     # Bereits aus dem Manifest bekannte UUIDs zusaetzlich zur frischen
     # REW-Abfrage beruecksichtigen (robust, falls eine fruehere Messung aus
@@ -1687,6 +1878,14 @@ def build_parser() -> argparse.ArgumentParser:
         choices=list(DYNAMIC_EQ_CHOICES),
         help="Dynamic-EQ-Status: aus oder high active (Pflicht fuer neue Messungen; high active erzeugt eine Warnung)",
     )
+    parser.add_argument(
+        "--stabilitaetstest",
+        action="store_true",
+        help=(
+            f"Nur den Stabilitaetstest der Timing-Referenz ausfuehren ({STABILITY_SWEEPS}x P01_L direkt in REW, "
+            "Streuung < 0,1 ms); schreibt kein Manifest"
+        ),
+    )
     parser.add_argument("--manifest", default="session_manifest.json", help="Pfad fuer das Session-Manifest (JSON)")
     parser.add_argument(
         "--resume",
@@ -1711,6 +1910,9 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+    if args.stabilitaetstest:
+        result = run_stability_test(ReadOnlyRewClient(base_url=args.base_url))
+        return {"ok": 0, "warning": 1}.get(result.status, 2)
 
     resume_manifest: SessionManifest | None = None
     predecessor: dict[str, Any] | None = None
