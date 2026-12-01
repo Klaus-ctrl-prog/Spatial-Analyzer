@@ -33,3 +33,6 @@ spatial_analyzer = ["adapters/schemas/*.json", "adapters/saxx_ds120/*.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = [
+    "real_discard_prompt: guided-session-Tests mit echter Verwerfen-Rueckfrage (sonst automatisch uebernehmen)",
+]

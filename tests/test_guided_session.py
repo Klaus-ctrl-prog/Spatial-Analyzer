@@ -2507,3 +2507,113 @@ class TestRewVersion:
 
         with pytest.raises(KeyError):
             record_rew_version(_empty_manifest(), Broken(), lambda _: None)
+
+
+# ---------------------------------------------------------------------------
+# Verwerfen nach der QC (Fable-Review 3, Befund 2)
+# ---------------------------------------------------------------------------
+
+from spatial_analyzer.guided_session import discard_reasons, prompt_keep_or_discard  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _keep_by_default(request, monkeypatch):
+    """Bestehende Ablauf-Tests rechnen nicht mit der Rueckfrage: standardmaessig
+    'uebernehmen'. Tests mit Marker real_discard_prompt nutzen die echte Abfrage."""
+    if request.node.get_closest_marker("real_discard_prompt") is None:
+        monkeypatch.setattr(gs_module, "prompt_keep_or_discard", lambda reasons, input_fn=input, print_fn=print: "keep")
+
+
+class _QcClient(_VersionClient):
+    """Liefert je Bestaetigung genau eine neue Messung mit gutem SNR und Metadaten."""
+
+    def __init__(self, timing="Akustische Referenz", meta=None):
+        super().__init__()
+        self.timing = timing
+        self.meta = {"sampleRate": 48000.0, "micCalPath": "7029991_90deg.txt"} if meta is None else meta
+        self.count = 0
+        self.calls = 0
+
+    def list_measurements(self):
+        self.calls += 1
+        if self.calls > 1:
+            self.count += 1
+        return [RewMeasurementMeta(uuid=f"u{i}", title="", is_sweep=True, raw=dict(self.meta))
+                for i in range(self.count)]
+
+    def get_frequency_response(self, uuid):
+        return {"freq_hz": np.linspace(20, 200, 50), "spl_db": np.full(50, 70.0)}
+
+    def get_impulse_response(self, uuid):
+        samples = np.zeros(4000)
+        samples[2000] = 1.0
+        samples[:1000] = 1e-6
+        return {"samples": samples, "start_time_s": -0.2, "sample_interval_s": 1e-4,
+                "timing_reference": self.timing}
+
+
+def _run_two_steps(tmp_path, client, answers):
+    out = []
+    manifest = run_guided_session(
+        PROFILES["wohnzimmer"], use_aba=False, client=client, manifest_path=tmp_path / "m.json",
+        notes_dir=tmp_path / "n", kef_host=None, dry_run=False,
+        input_fn=lambda _: next(answers), print_fn=out.append,
+    )
+    return manifest, out
+
+
+class TestDiscardAfterQc:
+    def test_reasons_ignore_expected_clipping_and_unknown_timing_text(self):
+        findings = [gs_module.QcFinding("warning", "clipping", "x"), gs_module.QcFinding("warning", "timing_reference", "y"),
+                    gs_module.QcFinding("ok", "noise_floor", "z")]
+        ok = gs_module.IdDetectionResult([_meta("u1")], "ok")
+        assert discard_reasons(ok, findings, [], {"timing_kind": "unknown"}) == []
+
+    def test_reasons_include_missing_uuid_noise_none_timing_and_metadata(self):
+        findings = [gs_module.QcFinding("warning", "noise_floor", "SNR 12 dB"), gs_module.QcFinding("warning", "timing_reference", "keine")]
+        meta = [gs_module.MetadataFinding("micCalPath", "fehlend", "fehlt")]
+        none = gs_module.IdDetectionResult([], "none_found")
+        reasons = discard_reasons(none, findings, meta, {"timing_kind": "none"})
+        assert len(reasons) == 4
+
+    @pytest.mark.real_discard_prompt
+    def test_prompt_answers(self):
+        answers = iter(["x", "w"])
+        assert prompt_keep_or_discard(["r"], lambda _: next(answers), lambda _: None) == "discard"
+        assert prompt_keep_or_discard(["r"], lambda _: "", lambda _: None) == "keep"
+
+        def eof(_):
+            raise EOFError
+
+        assert prompt_keep_or_discard(["r"], eof, lambda _: None) == "keep"
+
+    @pytest.mark.real_discard_prompt
+    def test_clean_sweep_asks_nothing(self, tmp_path):
+        manifest, out = _run_two_steps(tmp_path, _QcClient(), iter(["", "", "q"]))
+        assert [e.measurement_name for e in manifest.entries] == ["P01_L", "P01_R"]
+        assert not any("Auffaelligkeiten" in line for line in out)
+
+    @pytest.mark.real_discard_prompt
+    def test_discarded_sweep_is_not_logged_and_step_is_repeated(self, tmp_path):
+        client = _QcClient(timing="Keine Timing-Referenz")
+        # P01_L: Enter -> Rueckfrage w (verwerfen) -> Enter (neuer Sweep) -> Rueckfrage Enter (behalten) -> q
+        manifest, out = _run_two_steps(tmp_path, client, iter(["", "w", "", "", "q"]))
+        assert [(e.measurement_name, e.uuid) for e in manifest.entries] == [("P01_L", "u1")]
+        assert any("Messung verworfen" in line for line in out)
+        loaded = load_manifest(tmp_path / "m.json")
+        assert [e.uuid for e in loaded.entries] == ["u1"]
+
+    @pytest.mark.real_discard_prompt
+    def test_english_timing_text_does_not_ask(self, tmp_path):
+        manifest, out = _run_two_steps(tmp_path, _QcClient(timing="Acoustic reference"), iter(["", "q"]))
+        assert [e.measurement_name for e in manifest.entries] == ["P01_L"]
+        assert not any("Auffaelligkeiten" in line for line in out)
+
+    @pytest.mark.real_discard_prompt
+    def test_dry_run_never_asks(self, tmp_path):
+        out = []
+        run_guided_session(
+            PROFILES["wohnzimmer"], use_aba=False, client=_QcClient(), manifest_path=tmp_path / "m.json",
+            notes_dir=tmp_path / "n", kef_host=None, dry_run=True, input_fn=lambda _: "q", print_fn=out.append,
+        )
+        assert not any("Auffaelligkeiten" in line for line in out)
