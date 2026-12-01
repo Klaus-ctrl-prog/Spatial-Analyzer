@@ -2647,3 +2647,16 @@ class TestDiscardReviewFixes:
         ok = gs_module.IdDetectionResult([_meta("u1")], "ok")
         findings = [gs_module.QcFinding("fail", "clipping", "echtes Clipping")]
         assert discard_reasons(ok, findings, [], {}) == ["clipping: echtes Clipping"]
+
+
+class TestDriftRuleRev32:
+    def test_drift_message_states_rev32_rule(self):
+        freqs = np.linspace(20, 120, 50)
+        finding = gs_module.check_aba_drift(np.zeros(50), np.full(50, 3.0), freqs, QcThresholds())
+        assert finding.severity == "warning"
+        assert "Rev. 32" in finding.message and "JEDER weiteren Position A2" in finding.message
+
+    def test_drift_warning_does_not_offer_discard(self):
+        ok = gs_module.IdDetectionResult([_meta("u1")], "ok")
+        findings = [gs_module.QcFinding("warning", "aba_drift", "Drift")]
+        assert discard_reasons(ok, findings, [], {}) == []
