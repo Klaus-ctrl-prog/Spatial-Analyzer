@@ -490,6 +490,32 @@ START_CHECKLIST: tuple[str, ...] = (
 )
 
 
+def record_rew_version(manifest: Any, client: Any, print_fn: Callable[[str], None] = print) -> str | None:
+    """Liest die REW-/API-Version (GET /version), gibt sie aus und haengt sie
+    an `manifest.rew_versions` an, wenn sie sich gegenueber dem letzten Eintrag
+    geaendert hat (z. B. REW-Update zwischen zwei Teilen einer Session).
+    Nicht abrufbar: nur ein Hinweis, die Session laeuft weiter."""
+    try:
+        version = client.get_version()
+    except (RewApiError, AttributeError, TypeError, ValueError, KeyError, OSError) as exc:
+        print_fn(f"Hinweis: REW-Version nicht abrufbar ({exc}) - bitte von Hand notieren (Help -> About).")
+        return None
+    if not isinstance(version, str) or not version.strip():
+        print_fn("Hinweis: REW-Version nicht abrufbar - bitte von Hand notieren (Help -> About).")
+        return None
+    version = version.strip()
+    previous = manifest.rew_versions[-1]["version"] if manifest.rew_versions else None
+    if previous is not None and previous != version:
+        print_fn(
+            f"WARNUNG: REW-Version hat sich geaendert ({previous} -> {version}). "
+            "Messungen vor und nach dem Wechsel sind nur eingeschraenkt vergleichbar."
+        )
+    if previous != version:
+        manifest.rew_versions.append({"version": version, "seen_at": _now_iso()})
+    print_fn(f"REW-Version: {version} (im Manifest gespeichert)")
+    return version
+
+
 def print_start_checklist(print_fn: Callable[[str], None] = print) -> None:
     print_fn("Checkliste vor dem ersten Sweep (Startanleitung Abschnitt 5):")
     for item in START_CHECKLIST:
@@ -1155,6 +1181,10 @@ class SessionManifest:
     predecessor: dict[str, Any] | None = None
     # Nachtraegliche Angaben zu historischen Messungen, getrennt von `entries`.
     nachtraege: list[dict[str, str]] = field(default_factory=list)
+    # REW-/API-Version (GET /version) je Sitzungsstart; ein neuer Eintrag nur,
+    # wenn sich die Version gegenueber dem letzten geaendert hat. Optional in
+    # Version 2 (aeltere V2-Manifeste haben das Feld nicht).
+    rew_versions: list[dict[str, str]] = field(default_factory=list)
 
     @property
     def is_legacy(self) -> bool:
@@ -1179,6 +1209,7 @@ class SessionManifest:
             "timing_qc": self.timing_qc,
             "predecessor": self.predecessor,
             "nachtraege": self.nachtraege,
+            "rew_versions": self.rew_versions,
             "entries": [e.to_dict() for e in self.entries],
         }
 
@@ -1299,7 +1330,7 @@ def _validate_manifest_schema(data: dict[str, Any], raw_entries: list[dict[str, 
         # Legacy: V2-only-Felder duerfen nicht vorhanden sein - auch nicht als null oder leer.
         # Das gilt insbesondere fuer `operating_state`: Legacy-Manifeste lehnen den Schluessel
         # ab, auch wenn sein Wert null ist (Befund I).
-        for key in ("run_id", "operating_state", "timing_qc", "predecessor", "nachtraege"):
+        for key in ("run_id", "operating_state", "timing_qc", "predecessor", "nachtraege", "rew_versions"):
             if key in data:
                 bad(key, "nur in Version 2 zulaessig")
 
@@ -1351,6 +1382,14 @@ def _validate_manifest_schema(data: dict[str, Any], raw_entries: list[dict[str, 
             or pred["entries_inherited"] < 0
         ):
             bad("predecessor.entries_inherited", "muss nichtnegative Ganzzahl sein")
+
+    rew_versions = data.get("rew_versions", [])
+    list_of_dicts("rew_versions", rew_versions)
+    for item in rew_versions:
+        if set(item) != {"version", "seen_at"}:
+            bad("rew_versions", "Schluessel unvollstaendig oder unzulaessig")
+        text("rew_versions.version", item["version"], nonempty=True)
+        text("rew_versions.seen_at", item["seen_at"], nonempty=True)
 
     nachtraege = data.get("nachtraege", [])
     list_of_dicts("nachtraege", nachtraege)
@@ -1446,6 +1485,7 @@ def load_manifest(path: str | Path) -> SessionManifest:
         timing_qc=data.get("timing_qc"),
         predecessor=data.get("predecessor"),
         nachtraege=data.get("nachtraege", []),
+        rew_versions=data.get("rew_versions", []),
     )
 
 
@@ -1723,6 +1763,8 @@ def run_guided_session(
         else "Phasenabhaengige Auswertung freigegeben."
     )
     print_fn(f"Timing-QC: {manifest.timing_qc['status']} - {manifest.timing_qc['reason']}. {gate_hint}")
+    if not dry_run:
+        record_rew_version(manifest, client, print_fn)
 
     if block_spec is not None:
         print_fn(f"Block {block_spec.number}: {block_spec.description}")

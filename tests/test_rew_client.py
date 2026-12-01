@@ -304,3 +304,24 @@ class TestDecodeIrWindows:
         from spatial_analyzer.rew_client import RewApiError, decode_ir_windows
         with pytest.raises(RewApiError):
             decode_ir_windows([])
+
+
+class TestGetVersion:
+    def test_reads_message(self, monkeypatch):
+        client = ReadOnlyRewClient()
+        calls = []
+
+        def fake(path, raw=False):
+            calls.append(path)
+            return {"message": " 5.40 Beta 135 API 0.9.8 "}
+
+        monkeypatch.setattr(client, "_request", fake)
+        assert client.get_version() == "5.40 Beta 135 API 0.9.8"
+        assert calls == ["/version"]
+
+    @pytest.mark.parametrize("data", [{}, {"message": ""}, {"message": 5}, ["x"], None])
+    def test_missing_message_raises(self, monkeypatch, data):
+        client = ReadOnlyRewClient()
+        monkeypatch.setattr(client, "_request", lambda path, raw=False: data)
+        with pytest.raises(RewApiError):
+            client.get_version()
