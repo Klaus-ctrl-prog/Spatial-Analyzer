@@ -1607,6 +1607,7 @@ def _detect_and_qc(
             check_pretrigger_noise(ir, qc_thresholds, pretrigger_end=t0_index - guard)
         )
         qc_findings.append(check_timing_reference(ir_response.get("timing_reference")))
+        qc_data["timing_kind"] = classify_timing_reference(ir_response.get("timing_reference"))
     except RewApiError as exc:
         print_fn(f"Hinweis: Impulsantwort nicht abrufbar ({exc}) - IR-QC ausgelassen.")
 
@@ -1625,6 +1626,58 @@ def _detect_and_qc(
         print_fn(str(finding))
 
     return id_result, qc_findings, qc_data, updated_known
+
+
+# Sofort-QC-Befunde, die beim Messtag immer erscheinen und deshalb KEINE
+# Rueckfrage ausloesen: Clipping ist aus der peak-normierten REW-IR nie
+# pruefbar; ein unbelegter (z. B. englischer) Timing-Text ist ein Hinweis.
+# Ein fehlender timingReference-Wert (None) zaehlt ebenfalls als unbelegt
+# (Warnung im Manifest, aber keine Rueckfrage bei jedem Sweep).
+EXPECTED_WARNING_CHECKS: tuple[str, ...] = ("clipping",)
+
+KEEP_OR_DISCARD_PROMPT = "[Enter]=uebernehmen  [w]=verwerfen und Sweep wiederholen > "
+
+
+def discard_reasons(
+    id_result: IdDetectionResult,
+    qc_findings: list[QcFinding],
+    metadata_findings: list[MetadataFinding],
+    qc_data: dict[str, Any],
+) -> list[str]:
+    """Gruende, einen gerade bestaetigten Sweep vor dem Eintrag ins Manifest
+    zur Verwerfung anzubieten (Fable-Review 3, Befund 2). Leer = keine Rueckfrage."""
+    reasons: list[str] = []
+    if id_result.status != "ok":
+        reasons.append(f"keine eindeutige REW-Messung ({id_result.status}) - ohne UUID bricht import-rew ab")
+    for finding in qc_findings:
+        if finding.severity == "ok" or (finding.severity == "warning" and finding.check in EXPECTED_WARNING_CHECKS):
+            continue
+        if finding.check == "timing_reference" and qc_data.get("timing_kind") == "unknown":
+            continue
+        reasons.append(f"{finding.check}: {finding.message}")
+    for finding in metadata_findings:
+        reasons.append(f"Metadaten {finding.field}: {finding.message}")
+    return reasons
+
+
+def prompt_keep_or_discard(
+    reasons: list[str], input_fn: Callable[[str], str] = input, print_fn: Callable[[str], None] = print
+) -> str:
+    """'keep' oder 'discard'. Nur aufgerufen, wenn es Gruende gibt."""
+    print_fn("Achtung, diese Messung hat Auffaelligkeiten:")
+    for reason in reasons:
+        print_fn(f"  - {reason}")
+    while True:
+        try:
+            raw = input_fn(KEEP_OR_DISCARD_PROMPT)
+        except EOFError:
+            return "keep"
+        answer = raw.strip().lower()
+        if answer == "":
+            return "keep"
+        if answer == "w":
+            return "discard"
+        print_fn(f"Unbekannte Eingabe {raw!r} - bitte [Enter] oder w verwenden.")
 
 
 def run_guided_session(
@@ -1871,6 +1924,24 @@ def run_guided_session(
                 print_fn(str(drift_finding))
                 qc_findings.append(drift_finding)
 
+            metadata_findings: list[MetadataFinding] = []
+            if "rew_meta_raw" in qc_data:
+                metadata_findings = check_rew_metadata(qc_data["rew_meta_raw"])
+                for finding in metadata_findings:
+                    print_fn(f"METADATEN {finding.problem.upper()}: {finding.message}")
+
+            if not dry_run:
+                reasons = discard_reasons(id_result, qc_findings, metadata_findings, qc_data)
+                if reasons and prompt_keep_or_discard(reasons, input_fn, print_fn) == "discard":
+                    print_fn(
+                        "Messung verworfen (nicht im Manifest). Bitte in REW loeschen, Ursache beheben und "
+                        "den Sweep neu ausloesen."
+                    )
+                    if step.aba_state == "A1":
+                        aba_a1_cache.pop(step.position_id, None)
+                    action = UserAction.REPEAT
+                    continue
+
             kef_snapshot = None
             smart453_preset = None
             if profile.name == "wohnzimmer" and kef_host and not dry_run:
@@ -1891,12 +1962,6 @@ def run_guided_session(
                 operating_state=op_state,
             )
             write_notes_sidecar(notes_dir, name, notes_text)
-
-            metadata_findings: list[MetadataFinding] = []
-            if "rew_meta_raw" in qc_data:
-                metadata_findings = check_rew_metadata(qc_data["rew_meta_raw"])
-                for finding in metadata_findings:
-                    print_fn(f"METADATEN {finding.problem.upper()}: {finding.message}")
 
             uuid = id_result.new_measurements[0].uuid if id_result.status == "ok" else None
             manifest.add(
