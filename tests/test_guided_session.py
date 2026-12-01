@@ -2388,3 +2388,121 @@ class TestStabilityReviewFixes:
             print_fn=out.append,
         )
         assert any("Checkliste vor dem ersten Sweep" in line for line in out)
+
+
+# ---------------------------------------------------------------------------
+# REW-Version im Manifest (01.12.2026)
+# ---------------------------------------------------------------------------
+
+from spatial_analyzer.guided_session import SessionManifest, record_rew_version  # noqa: E402
+
+
+class _VersionClient(_FakeClient):
+    def __init__(self, version="5.40 Beta 153 API 0.9.9", error=None):
+        super().__init__([])
+        self.version = version
+        self.error = error
+
+    def get_version(self):
+        if self.error:
+            raise self.error
+        return self.version
+
+
+def _empty_manifest():
+    return SessionManifest(profile="wohnzimmer", dry_run=False, created_at="2026-12-01T00:00:00Z", run_id="r1",
+                           timing_qc={"status": "INCONCLUSIVE", "reason": "x"})
+
+
+class TestRewVersion:
+    def test_first_version_is_recorded(self):
+        manifest, out = _empty_manifest(), []
+        assert record_rew_version(manifest, _VersionClient(), out.append) == "5.40 Beta 153 API 0.9.9"
+        assert [v["version"] for v in manifest.rew_versions] == ["5.40 Beta 153 API 0.9.9"]
+        assert any("REW-Version: 5.40 Beta 153" in line for line in out)
+
+    def test_same_version_is_not_duplicated(self):
+        manifest = _empty_manifest()
+        record_rew_version(manifest, _VersionClient(), lambda _: None)
+        record_rew_version(manifest, _VersionClient(), lambda _: None)
+        assert len(manifest.rew_versions) == 1
+
+    def test_changed_version_warns_and_appends(self):
+        manifest, out = _empty_manifest(), []
+        record_rew_version(manifest, _VersionClient("5.40 Beta 135 API 0.9.8"), lambda _: None)
+        record_rew_version(manifest, _VersionClient(), out.append)
+        assert len(manifest.rew_versions) == 2
+        assert any("WARNUNG: REW-Version hat sich geaendert" in line for line in out)
+
+    @pytest.mark.parametrize("client", [_VersionClient(error=RewApiError("weg")), _FakeClient([]), _VersionClient("  ")])
+    def test_unavailable_version_is_only_a_hint(self, client):
+        manifest, out = _empty_manifest(), []
+        assert record_rew_version(manifest, client, out.append) is None
+        assert manifest.rew_versions == []
+        assert any("von Hand notieren" in line for line in out)
+
+    def test_session_stores_version_and_roundtrips(self, tmp_path):
+        path = tmp_path / "m.json"
+        run_guided_session(
+            PROFILES["wohnzimmer"], use_aba=False, client=_VersionClient(), manifest_path=path,
+            notes_dir=tmp_path / "n", kef_host=None, dry_run=False, input_fn=lambda _: "q", print_fn=lambda _: None,
+        )
+        loaded = load_manifest(path)
+        assert [v["version"] for v in loaded.rew_versions] == ["5.40 Beta 153 API 0.9.9"]
+
+    def test_dry_run_does_not_query_version(self, tmp_path):
+        client = _VersionClient(error=AssertionError("darf nicht abgefragt werden"))
+        out = []
+        run_guided_session(
+            PROFILES["wohnzimmer"], use_aba=False, client=client, manifest_path=tmp_path / "m.json",
+            notes_dir=tmp_path / "n", kef_host=None, dry_run=True, input_fn=lambda _: "q", print_fn=out.append,
+        )
+        assert not any("REW-Version" in line for line in out)
+
+    def test_v2_manifest_without_field_still_loads(self, tmp_path):
+        path = tmp_path / "m.json"
+        _empty_manifest().write(path)
+        data = json.loads(path.read_text(encoding="utf-8"))
+        del data["rew_versions"]
+        path.write_text(json.dumps(data), encoding="utf-8")
+        assert load_manifest(path).rew_versions == []
+
+    @pytest.mark.parametrize(
+        "value", [[{"version": "x"}], [{"version": "", "seen_at": "t"}], ["x"], [{"version": "x", "seen_at": "t", "y": 1}]]
+    )
+    def test_invalid_entries_rejected(self, tmp_path, value):
+        path = tmp_path / "m.json"
+        _empty_manifest().write(path)
+        data = json.loads(path.read_text(encoding="utf-8"))
+        data["rew_versions"] = value
+        path.write_text(json.dumps(data), encoding="utf-8")
+        with pytest.raises(ManifestReadError):
+            load_manifest(path)
+
+    def test_legacy_manifest_rejects_field(self, tmp_path):
+        path = tmp_path / "m.json"
+        path.write_text(json.dumps({"profile": "wohnzimmer", "entries": [], "rew_versions": []}), encoding="utf-8")
+        with pytest.raises(ManifestReadError):
+            load_manifest(path)
+
+    def test_resume_in_place_with_new_version_warns_and_keeps_both(self, tmp_path):
+        path = tmp_path / "m.json"
+        kwargs = dict(use_aba=False, notes_dir=tmp_path / "n", kef_host=None, dry_run=False, input_fn=lambda _: "q")
+        run_guided_session(PROFILES["wohnzimmer"], client=_VersionClient("5.40 Beta 135 API 0.9.8"),
+                           manifest_path=path, print_fn=lambda _: None, **kwargs)
+        out = []
+        run_guided_session(PROFILES["wohnzimmer"], client=_VersionClient(), manifest_path=path,
+                           resume_manifest=load_manifest(path), print_fn=out.append, **kwargs)
+        assert [v["version"] for v in load_manifest(path).rew_versions] == [
+            "5.40 Beta 135 API 0.9.8",
+            "5.40 Beta 153 API 0.9.9",
+        ]
+        assert any("REW-Version hat sich geaendert" in line for line in out)
+
+    def test_programming_errors_are_not_hidden(self):
+        class Broken(_VersionClient):
+            def get_version(self):
+                raise KeyError("bug")
+
+        with pytest.raises(KeyError):
+            record_rew_version(_empty_manifest(), Broken(), lambda _: None)

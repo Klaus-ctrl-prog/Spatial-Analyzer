@@ -323,6 +323,7 @@ def build_pipeline_input(
             "analyzer_version": __version__,
             "manifest_run_id": manifest.get("run_id"),
             "timing_qc": manifest.get("timing_qc"),
+            "rew_versions": manifest.get("rew_versions"),
             "phase_imported": with_phase,
             "measurements": provenance_rows,
             "metadata_warnings": metadata_warnings,

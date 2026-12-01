@@ -106,6 +106,15 @@ class ReadOnlyRewClient:
             return []
         return [item for item in data if isinstance(item, dict)]
 
+    def get_version(self) -> str:
+        """REW- und API-Version als Text, z. B. "5.40 Beta 135 API 0.9.8"
+        (Format `{"message": ...}` am echten REW belegt, 27.11.2026)."""
+        data = self._request("/version")
+        message = data.get("message") if isinstance(data, dict) else None
+        if not isinstance(message, str) or not message.strip():
+            raise RewApiError("/version lieferte keine Versionsangabe")
+        return message.strip()
+
     def get_measurement_meta(self, uuid: str) -> dict[str, Any]:
         self._require_uuid(uuid)
         return self._request(f"/measurements/{uuid}")

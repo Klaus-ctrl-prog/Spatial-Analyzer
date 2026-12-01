@@ -444,3 +444,9 @@ class TestImportMetadataCheck:
         out = capsys.readouterr().out
         line = f"Hinweis: {entries[0]['measurement_name']}: Metadaten sampleRate: sampleRate 44100 Hz statt 48000 Hz"
         assert out.count(line) == 1
+
+    def test_rew_versions_from_manifest_reach_provenance(self):
+        manifest = _manifest(_lr_entries())
+        manifest["rew_versions"] = [{"version": "5.40 Beta 153 API 0.9.9", "seen_at": "t"}]
+        result = build_pipeline_input(manifest, FakeRewClient())
+        assert result["provenance"]["rew_versions"] == manifest["rew_versions"]
