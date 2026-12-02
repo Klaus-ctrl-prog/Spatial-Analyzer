@@ -450,3 +450,9 @@ class TestImportMetadataCheck:
         manifest["rew_versions"] = [{"version": "5.40 Beta 153 API 0.9.9", "seen_at": "t"}]
         result = build_pipeline_input(manifest, FakeRewClient())
         assert result["provenance"]["rew_versions"] == manifest["rew_versions"]
+
+    def test_rew_settings_from_manifest_reach_provenance(self):
+        manifest = _manifest(_lr_entries())
+        manifest["rew_settings"] = [{"settings": {"figures": {"highPass": 20}}, "seen_at": "t"}]
+        result = build_pipeline_input(manifest, FakeRewClient())
+        assert result["provenance"]["rew_settings"] == manifest["rew_settings"]

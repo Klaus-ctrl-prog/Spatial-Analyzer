@@ -489,8 +489,10 @@ START_CHECKLIST: tuple[str, ...] = (
     "gespeichert; Ablauf: Startanleitung, Kontrollinstanz ZEITBASIS_TEST_SPEZIFIKATION.md)",
     "Koordinaten (cm) aller Positionen und der Mitte beider Hochtoener sowie Raumtemperatur notiert "
     "(raum_akustik.md 16.7).",
-    "Provenienz notiert: 'Distortion figures', Eingangs-Polynom an/aus, Distortion Compensation an/aus; "
-    "REW waehrend der Sitzung nicht aktualisieren (die Versionsnummer speichert die Session selbst).",
+    "Provenienz: Distortion figures, Eingangs-Polynom und Ausgangs-Polynom speichert die Session selbst; von Hand "
+    "notieren nur den Schalter 'Distortion Compensation' an/aus (in der API nicht belegt, neutrales "
+    "Polynom heisst nicht 'aus'); REW waehrend der Sitzung nicht aktualisieren (die Versionsnummer "
+    "speichert die Session selbst).",
     "Nach dem ersten Sweep: REW-'Signal to noise' >= 40 dB, sonst Stoerquellen aus, ggf. 1M-Sweep "
     "(Repetitions sind bei USB-Mikro gesperrt).",
 )
@@ -524,6 +526,47 @@ def record_rew_version(manifest: Any, client: Any, print_fn: Callable[[str], Non
         manifest.rew_versions.append({"version": version, "seen_at": _now_iso()})
     print_fn(f"REW-Version: {version} (im Manifest gespeichert)")
     return version
+
+
+def record_rew_settings(manifest: Any, client: Any, print_fn: Callable[[str], None] = print) -> dict[str, Any] | None:
+    """Liest die verzerrungsrelevanten REW-Einstellungen (Figures, Eingangs-/
+    Ausgangspolynom; nur GET) und haengt sie an `manifest.rew_settings` an,
+    wenn sie sich gegenueber dem letzten Eintrag geaendert haben. Nur Ablage,
+    keine Bewertung. Nicht abrufbar: Hinweis, die Session laeuft weiter;
+    einzelne fehlende Endpunkte stehen als `null` im Eintrag."""
+    getter = getattr(client, "get_distortion_settings", None)
+    if not callable(getter):
+        print_fn("Hinweis: REW-Verzerrungseinstellungen nicht abrufbar (Client ohne get_distortion_settings) - bitte von Hand notieren.")
+        return None
+    try:
+        settings = getter()
+    except (RewApiError, OSError, ValueError) as exc:
+        print_fn(f"Hinweis: REW-Verzerrungseinstellungen nicht abrufbar ({exc}) - bitte von Hand notieren.")
+        return None
+    keys = ("figures", "input_polynomial", "output_polynomial")
+    if not isinstance(settings, dict) or set(settings) != set(keys) or all(settings[k] is None for k in keys):
+        print_fn("Hinweis: REW-Verzerrungseinstellungen nicht abrufbar - bitte von Hand notieren.")
+        return None
+    missing = [k for k in keys if settings[k] is None]
+    if missing:
+        print_fn(f"Hinweis: nicht abrufbar: {', '.join(missing)} - bitte von Hand notieren.")
+    previous = manifest.rew_settings[-1]["settings"] if manifest.rew_settings else None
+    # Vergleich nur ueber Bloecke, die jetzt UND zuvor abrufbar waren: ein einmaliger
+    # Teilausfall (null) ist keine Einstellungsaenderung und erzeugt weder Warnung
+    # noch Eintrag. Ein vorher fehlender, jetzt abrufbarer Block wird still ergaenzt.
+    changed = previous is not None and any(
+        previous[k] is not None and settings[k] is not None and previous[k] != settings[k] for k in keys
+    )
+    gained = previous is not None and any(previous[k] is None and settings[k] is not None for k in keys)
+    if changed:
+        print_fn(
+            "WARNUNG: REW-Verzerrungseinstellungen haben sich geaendert. "
+            "Verzerrungsdaten vor und nach dem Wechsel sind nur eingeschraenkt vergleichbar."
+        )
+    if previous is None or changed or gained:
+        manifest.rew_settings.append({"settings": settings, "seen_at": _now_iso()})
+    print_fn("REW-Verzerrungseinstellungen im Manifest gespeichert.")
+    return settings
 
 
 def print_start_checklist(print_fn: Callable[[str], None] = print) -> None:
@@ -1197,6 +1240,9 @@ class SessionManifest:
     # wenn sich die Version gegenueber dem letzten geaendert hat. Optional in
     # Version 2 (aeltere V2-Manifeste haben das Feld nicht).
     rew_versions: list[dict[str, str]] = field(default_factory=list)
+    # Verzerrungsrelevante REW-Einstellungen (Figures, Ein-/Ausgangspolynom) je
+    # Sitzungsstart, neuer Eintrag nur bei Aenderung. Optional in Version 2.
+    rew_settings: list[dict[str, Any]] = field(default_factory=list)
 
     @property
     def is_legacy(self) -> bool:
@@ -1222,6 +1268,7 @@ class SessionManifest:
             "predecessor": self.predecessor,
             "nachtraege": self.nachtraege,
             "rew_versions": self.rew_versions,
+            "rew_settings": self.rew_settings,
             "entries": [e.to_dict() for e in self.entries],
         }
 
@@ -1342,7 +1389,7 @@ def _validate_manifest_schema(data: dict[str, Any], raw_entries: list[dict[str, 
         # Legacy: V2-only-Felder duerfen nicht vorhanden sein - auch nicht als null oder leer.
         # Das gilt insbesondere fuer `operating_state`: Legacy-Manifeste lehnen den Schluessel
         # ab, auch wenn sein Wert null ist (Befund I).
-        for key in ("run_id", "operating_state", "timing_qc", "predecessor", "nachtraege", "rew_versions"):
+        for key in ("run_id", "operating_state", "timing_qc", "predecessor", "nachtraege", "rew_versions", "rew_settings"):
             if key in data:
                 bad(key, "nur in Version 2 zulaessig")
 
@@ -1402,6 +1449,19 @@ def _validate_manifest_schema(data: dict[str, Any], raw_entries: list[dict[str, 
             bad("rew_versions", "Schluessel unvollstaendig oder unzulaessig")
         text("rew_versions.version", item["version"], nonempty=True)
         text("rew_versions.seen_at", item["seen_at"], nonempty=True)
+
+    rew_settings = data.get("rew_settings", [])
+    list_of_dicts("rew_settings", rew_settings)
+    for item in rew_settings:
+        if set(item) != {"settings", "seen_at"}:
+            bad("rew_settings", "Schluessel unvollstaendig oder unzulaessig")
+        text("rew_settings.seen_at", item["seen_at"], nonempty=True)
+        stored = item["settings"]
+        if not isinstance(stored, dict) or set(stored) != {"figures", "input_polynomial", "output_polynomial"}:
+            bad("rew_settings.settings", "Schluessel unvollstaendig oder unzulaessig")
+        for key, value in stored.items():
+            if value is not None and not isinstance(value, dict):
+                bad(f"rew_settings.settings.{key}", "muss Objekt oder null sein")
 
     nachtraege = data.get("nachtraege", [])
     list_of_dicts("nachtraege", nachtraege)
@@ -1498,6 +1558,7 @@ def load_manifest(path: str | Path) -> SessionManifest:
         predecessor=data.get("predecessor"),
         nachtraege=data.get("nachtraege", []),
         rew_versions=data.get("rew_versions", []),
+        rew_settings=data.get("rew_settings", []),
     )
 
 
@@ -1832,6 +1893,7 @@ def run_guided_session(
     print_fn(f"Timing-QC: {manifest.timing_qc['status']} - {manifest.timing_qc['reason']}. {gate_hint}")
     if not dry_run:
         record_rew_version(manifest, client, print_fn)
+        record_rew_settings(manifest, client, print_fn)
 
     if block_spec is not None:
         print_fn(f"Block {block_spec.number}: {block_spec.description}")

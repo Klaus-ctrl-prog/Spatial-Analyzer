@@ -1,3 +1,4 @@
+import copy
 import hashlib
 import json
 
@@ -2507,6 +2508,165 @@ class TestRewVersion:
 
         with pytest.raises(KeyError):
             record_rew_version(_empty_manifest(), Broken(), lambda _: None)
+
+
+# ---------------------------------------------------------------------------
+# REW-Verzerrungseinstellungen (Provenienz, nur Ablage)
+# ---------------------------------------------------------------------------
+
+from spatial_analyzer.guided_session import record_rew_settings  # noqa: E402
+
+_SETTINGS = {
+    "figures": {"lowPass": 20000, "highPass": 20, "distortionUnit": "percent"},
+    "input_polynomial": {"compensations": {"2": {"polyCoefficients": [1.0], "polyPhases": [0.0]}}},
+    "output_polynomial": {"compensations": {"48000": {"polyCoefficients": [1.0], "polyPhases": [0.0]}}},
+}
+
+
+class _SettingsClient(_VersionClient):
+    def __init__(self, settings=None, error=None):
+        super().__init__()
+        self.settings = copy.deepcopy(_SETTINGS if settings is None else settings)
+        self.settings_error = error
+
+    def get_distortion_settings(self):
+        if self.settings_error:
+            raise self.settings_error
+        return self.settings
+
+
+class TestRewSettings:
+    def test_first_settings_are_recorded(self):
+        manifest, out = _empty_manifest(), []
+        assert record_rew_settings(manifest, _SettingsClient(), out.append) == _SETTINGS
+        assert [e["settings"] for e in manifest.rew_settings] == [_SETTINGS]
+        assert any("im Manifest gespeichert" in line for line in out)
+
+    def test_same_settings_not_duplicated(self):
+        manifest = _empty_manifest()
+        record_rew_settings(manifest, _SettingsClient(), lambda _: None)
+        record_rew_settings(manifest, _SettingsClient(), lambda _: None)
+        assert len(manifest.rew_settings) == 1
+
+    def test_changed_settings_warn_and_append(self):
+        manifest, out = _empty_manifest(), []
+        record_rew_settings(manifest, _SettingsClient(), lambda _: None)
+        changed = {**_SETTINGS, "figures": {**_SETTINGS["figures"], "highPass": 40}}
+        record_rew_settings(manifest, _SettingsClient(changed), out.append)
+        assert len(manifest.rew_settings) == 2
+        assert any("Verzerrungseinstellungen haben sich geaendert" in line for line in out)
+
+    def test_transient_partial_failure_is_no_change(self):
+        manifest, out = _empty_manifest(), []
+        record_rew_settings(manifest, _SettingsClient(), lambda _: None)
+        record_rew_settings(manifest, _SettingsClient({**_SETTINGS, "output_polynomial": None}), out.append)
+        record_rew_settings(manifest, _SettingsClient(), out.append)
+        assert len(manifest.rew_settings) == 1
+        assert not any("geaendert" in line for line in out)
+        assert any("nicht abrufbar: output_polynomial" in line for line in out)
+
+    def test_block_gained_after_gap_is_added_without_warning(self):
+        manifest, out = _empty_manifest(), []
+        record_rew_settings(manifest, _SettingsClient({**_SETTINGS, "output_polynomial": None}), lambda _: None)
+        record_rew_settings(manifest, _SettingsClient(), out.append)
+        assert len(manifest.rew_settings) == 2
+        assert manifest.rew_settings[-1]["settings"] == _SETTINGS
+        assert not any("geaendert" in line for line in out)
+
+    def test_change_in_one_block_warns_even_if_another_is_missing(self):
+        manifest, out = _empty_manifest(), []
+        record_rew_settings(manifest, _SettingsClient(), lambda _: None)
+        changed = {**_SETTINGS, "figures": {**_SETTINGS["figures"], "highPass": 40}, "output_polynomial": None}
+        record_rew_settings(manifest, _SettingsClient(changed), out.append)
+        assert len(manifest.rew_settings) == 2
+        assert any("geaendert" in line for line in out)
+
+    def test_resume_over_two_sessions_keeps_both_on_change(self, tmp_path):
+        path = tmp_path / "m.json"
+        kwargs = dict(use_aba=False, notes_dir=tmp_path / "n", kef_host=None, dry_run=False, input_fn=lambda _: "q")
+        run_guided_session(PROFILES["wohnzimmer"], client=_SettingsClient(), manifest_path=path,
+                           print_fn=lambda _: None, **kwargs)
+        changed = {**_SETTINGS, "figures": {**_SETTINGS["figures"], "highPass": 40}}
+        out = []
+        run_guided_session(PROFILES["wohnzimmer"], client=_SettingsClient(changed), manifest_path=path,
+                           resume_manifest=load_manifest(path), print_fn=out.append, **kwargs)
+        assert [e["settings"]["figures"]["highPass"] for e in load_manifest(path).rew_settings] == [20, 40]
+        assert any("Verzerrungseinstellungen haben sich geaendert" in line for line in out)
+
+    def test_partial_endpoint_failure_keeps_null_and_hints(self):
+        manifest, out = _empty_manifest(), []
+        partial = {**_SETTINGS, "output_polynomial": None}
+        assert record_rew_settings(manifest, _SettingsClient(partial), out.append) == partial
+        assert manifest.rew_settings[0]["settings"]["output_polynomial"] is None
+        assert any("nicht abrufbar: output_polynomial" in line for line in out)
+
+    @pytest.mark.parametrize(
+        "client",
+        [
+            _SettingsClient(error=RewApiError("weg")),
+            _VersionClient(),
+            _SettingsClient({"figures": None, "input_polynomial": None, "output_polynomial": None}),
+            _SettingsClient({"figures": {}}),
+        ],
+    )
+    def test_unavailable_is_only_a_hint(self, client):
+        manifest, out = _empty_manifest(), []
+        assert record_rew_settings(manifest, client, out.append) is None
+        assert manifest.rew_settings == []
+        assert any("von Hand notieren" in line for line in out)
+
+    def test_programming_errors_are_not_hidden(self):
+        with pytest.raises(KeyError):
+            record_rew_settings(_empty_manifest(), _SettingsClient(error=KeyError("bug")), lambda _: None)
+
+    def test_session_stores_settings_and_roundtrips(self, tmp_path):
+        path = tmp_path / "m.json"
+        run_guided_session(
+            PROFILES["wohnzimmer"], use_aba=False, client=_SettingsClient(), manifest_path=path,
+            notes_dir=tmp_path / "n", kef_host=None, dry_run=False, input_fn=lambda _: "q", print_fn=lambda _: None,
+        )
+        assert [e["settings"] for e in load_manifest(path).rew_settings] == [_SETTINGS]
+
+    def test_dry_run_does_not_query(self, tmp_path):
+        client = _SettingsClient(error=AssertionError("darf nicht abgefragt werden"))
+        run_guided_session(
+            PROFILES["wohnzimmer"], use_aba=False, client=client, manifest_path=tmp_path / "m.json",
+            notes_dir=tmp_path / "n", kef_host=None, dry_run=True, input_fn=lambda _: "q", print_fn=lambda _: None,
+        )
+
+    def test_v2_manifest_without_field_still_loads(self, tmp_path):
+        path = tmp_path / "m.json"
+        _empty_manifest().write(path)
+        data = json.loads(path.read_text(encoding="utf-8"))
+        del data["rew_settings"]
+        path.write_text(json.dumps(data), encoding="utf-8")
+        assert load_manifest(path).rew_settings == []
+
+    @pytest.mark.parametrize(
+        "value",
+        [
+            [{"settings": _SETTINGS}],
+            [{"settings": _SETTINGS, "seen_at": ""}],
+            [{"settings": {"figures": None}, "seen_at": "t"}],
+            [{"settings": {**_SETTINGS, "figures": "x"}, "seen_at": "t"}],
+            [{"settings": _SETTINGS, "seen_at": "t", "y": 1}],
+            ["x"],
+        ],
+    )
+    def test_invalid_entries_rejected(self, tmp_path, value):
+        path = tmp_path / "m.json"
+        _empty_manifest().write(path)
+        data = json.loads(path.read_text(encoding="utf-8"))
+        data["rew_settings"] = value
+        path.write_text(json.dumps(data), encoding="utf-8")
+        with pytest.raises(ManifestReadError):
+            load_manifest(path)
+
+    def test_legacy_manifest_rejects_field(self, tmp_path):
+        path = tmp_path / "m.json"
+        path.write_text(json.dumps({"profile": "wohnzimmer", "entries": [], "rew_settings": []}), encoding="utf-8")
+        with pytest.raises(ManifestReadError):
+            load_manifest(path)
 
 
 # ---------------------------------------------------------------------------
