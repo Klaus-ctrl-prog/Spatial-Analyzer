@@ -325,3 +325,38 @@ class TestGetVersion:
         monkeypatch.setattr(client, "_request", lambda path, raw=False: data)
         with pytest.raises(RewApiError):
             client.get_version()
+
+
+class TestGetDistortionSettings:
+    def test_reads_three_endpoints_get_only(self, monkeypatch):
+        client = ReadOnlyRewClient()
+        calls = []
+
+        def fake(path, raw=False):
+            calls.append(path)
+            return {"path": path}
+
+        monkeypatch.setattr(client, "_request", fake)
+        result = client.get_distortion_settings()
+        assert calls == [
+            "/rta/distortion-configuration",
+            "/audio/input-distortion-compensation-polynomial",
+            "/audio/output-distortion-compensation-polynomial",
+        ]
+        assert set(result) == {"figures", "input_polynomial", "output_polynomial"}
+        assert result["figures"] == {"path": "/rta/distortion-configuration"}
+
+    def test_failed_endpoint_becomes_none_not_error(self, monkeypatch):
+        client = ReadOnlyRewClient()
+
+        def fake(path, raw=False):
+            if "output" in path:
+                raise RewApiError("HTTP 404")
+            return ["kein", "dict"] if "input" in path else {"ok": 1}
+
+        monkeypatch.setattr(client, "_request", fake)
+        assert client.get_distortion_settings() == {
+            "figures": {"ok": 1},
+            "input_polynomial": None,
+            "output_polynomial": None,
+        }

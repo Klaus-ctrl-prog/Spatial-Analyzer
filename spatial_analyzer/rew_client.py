@@ -115,6 +115,30 @@ class ReadOnlyRewClient:
             raise RewApiError("/version lieferte keine Versionsangabe")
         return message.strip()
 
+    def get_distortion_settings(self) -> dict[str, Any]:
+        """Verzerrungsrelevante REW-Einstellungen (nur GET), fuer die Provenienz.
+
+        Liefert `figures` (/rta/distortion-configuration), `input_polynomial`
+        und `output_polynomial` (/audio/{input,output}-distortion-compensation-
+        polynomial; Rohantwort, z. B. {"compensations": {"2": {...}}}). Ein
+        nicht abrufbarer Endpunkt ergibt `None` an dieser Stelle - nie einen
+        Default und nie einen Abbruch. Am echten REW 5.40 Beta 154 belegt
+        (02.12.2026); API-Felder koennen sich in der Beta aendern.
+        """
+        paths = {
+            "figures": "/rta/distortion-configuration",
+            "input_polynomial": "/audio/input-distortion-compensation-polynomial",
+            "output_polynomial": "/audio/output-distortion-compensation-polynomial",
+        }
+        result: dict[str, Any] = {}
+        for key, path in paths.items():
+            try:
+                data = self._request(path)
+            except RewApiError:
+                data = None
+            result[key] = data if isinstance(data, dict) else None
+        return result
+
     def get_measurement_meta(self, uuid: str) -> dict[str, Any]:
         self._require_uuid(uuid)
         return self._request(f"/measurements/{uuid}")
