@@ -1,4 +1,5 @@
 """Hoerbarkeit des Nachklingens je Mode nach Fazenda, Stephenson & Goldberg (2015).
+Bezug: docs/SPECIFICATION.md Abschnitt 3.D.1 (Bassresonanz- & Abklinganalyse).
 
 Quelle: B. M. Fazenda, M. Stephenson, A. Goldberg, "Perceptual thresholds for the effects of room
 modes as a function of modal decay", J. Acoust. Soc. Am. 137(3), 1088-1098 (2015),

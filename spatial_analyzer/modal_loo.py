@@ -1,4 +1,5 @@
 """Paket D (PROTOTYP, nicht in der Pipeline): Leave-One-Out-Vorhersage nach Kontrollinstanz K1.
+Bezug: docs/SPECIFICATION.md Abschnitt 3.D.1 (Bassresonanz- & Abklinganalyse).
 
 Methode (festgelegt 30.11.2026 an fremden Daten, ISOBEL; vor der eigenen Wohnzimmer-Messung):
 1. Zurueckgehaltene Position p weglassen; Modalfit (`fit_modes`, gleitende Baender) nur auf den
