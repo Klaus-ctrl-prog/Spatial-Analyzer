@@ -314,8 +314,8 @@ def test_only_requested_fields_change():
 
 @pytest.mark.parametrize("spec", [
     {"delay_ms": 5.1}, {"delay_ms": -0.1}, {"delay_ms": True}, {"level_db": 0.5}, {"level_db": -13},
-    {"phase_deg": 90}, {"phase_deg": True}, {"nope": 1}, {}, {"highpass": {"slope_db": 18, "fc_hz": 80}},
-    {"highpass": {"type": "chebyshev", "slope_db": 12, "fc_hz": 80}}, {"highpass": {"slope_db": 12}},
+    {"phase_deg": 90}, {"phase_deg": True}, {"nope": 1}, {}, {"highpass": {"slope_db": 30, "fc_hz": 80}},
+    {"highpass": {"type": "elliptic", "slope_db": 12, "fc_hz": 80}}, {"highpass": {"slope_db": 12}},
     {"lowpass": {"slope_db": 12, "fc_hz": 10}}, {"highpass": "x"},
 ])
 def test_invalid_channel_params_are_rejected(spec):
@@ -358,3 +358,15 @@ def test_cli_accepts_channels_only_json(tmp_path):
     assert read_sd4(o)[1409] == "192" and read_sd4(o)[1392] == "1"
     j.write_text(json.dumps({"channels": {"1": {"delay_ms": 99}}}), encoding="utf-8")
     assert main(["mosconi-sd4", str(t), str(tmp_path / "p.SD4"), str(j)]) == 1
+
+
+@pytest.mark.parametrize("typ,slope,byte", [("butterworth", 6, 166), ("bessel", 6, 165), ("butterworth", 18, 174),
+                                            ("chebyshev", 24, 179), ("chebyshev", 6, 167), ("chebyshev", 18, 175)])
+def test_filter_bytes_the_gui_displayed_in_test_T49(typ, slope, byte):
+    out, notes = patch_channel_params(_template(), {1: {"highpass": {"type": typ, "slope_db": slope, "fc_hz": 100}}})
+    assert int(out[2304]) == byte and notes == ()
+
+
+def test_filter_combination_not_individually_seen_is_flagged():
+    _, notes = patch_channel_params(_template(), {1: {"lowpass": {"type": "chebyshev", "slope_db": 12, "fc_hz": 500}}})
+    assert any("nicht einzeln" in n for n in notes)

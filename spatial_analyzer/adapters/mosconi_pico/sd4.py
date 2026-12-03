@@ -54,10 +54,10 @@ DELAY_STEPS_PER_MS = 192
 DELAY_RANGE_MS = (0.0, 5.0)          # belegt 0..5 ms (T44/T44b); darueber nicht getestet
 LEVEL_RANGE_DB = (-12.0, 0.0)        # belegt -5,0..+0,5 dB; Aufschlag (+) bewusst nicht erlaubt
 FILTER_FC_RANGE_HZ = (20.0, 20000.0)
-FILTER_CHAR = {"linkwitz": 0, "bessel": 1, "butterworth": 2}
-FILTER_SLOPES = (0, 12, 24)          # 0 = aus; 6/18 dB und Tschebyscheff nicht belegt
+FILTER_CHAR = {"linkwitz": 0, "bessel": 1, "butterworth": 2, "chebyshev": 3}
+FILTER_SLOPES = (0, 6, 12, 18, 24)   # 0 = aus; 6/18 dB und Tschebyscheff per GUI belegt (T49)
 # Typ-Bytes, die per GUI/Datei einzeln belegt sind (T05, T05b, T05c, T46, pc.SD4); der Rest folgt der Formel.
-PROVEN_FILTER_TYPES = frozenset({162, 168, 170, 176, 177})
+PROVEN_FILTER_TYPES = frozenset({162, 165, 166, 167, 168, 170, 174, 175, 176, 177, 179})
 CHANNEL_PARAM_KEYS = {"delay_ms", "level_db", "phase_deg", "highpass", "lowpass"}
 
 MARKER_OFF = 127
@@ -206,13 +206,13 @@ def patch_peq(lines: list[str], peq_by_channel: dict[int, list[dict[str, Any]]])
 def _encode_filter(spec: Any, where: str, notes: list[str]) -> tuple[int, int | None]:
     """(Typ-Byte, Frequenz Hz oder None bei 'aus')."""
     if not isinstance(spec, dict) or set(spec) - {"type", "slope_db", "fc_hz"} or "slope_db" not in spec:
-        raise Sd4Error(f"{where}: braucht slope_db (0, 12 oder 24), type und fc_hz (bei slope_db > 0).")
+        raise Sd4Error(f"{where}: braucht slope_db (0, 6, 12, 18 oder 24), type und fc_hz (bei slope_db > 0).")
     slope = spec["slope_db"]
     typ = spec.get("type", "butterworth")
     if isinstance(slope, bool) or slope not in FILTER_SLOPES:
-        raise Sd4Error(f"{where}: slope_db muss 0, 12 oder 24 sein (6/18 dB nicht belegt).")
+        raise Sd4Error(f"{where}: slope_db muss 0, 6, 12, 18 oder 24 sein.")
     if typ not in FILTER_CHAR:
-        raise Sd4Error(f"{where}: type muss einer von {tuple(FILTER_CHAR)} sein (Tschebyscheff nicht belegt).")
+        raise Sd4Error(f"{where}: type muss einer von {tuple(FILTER_CHAR)} sein (linkwitz, bessel, butterworth, chebyshev).")
     byte = 0xA0 + 4 * (slope // 6) + FILTER_CHAR[typ]
     if slope == 0:
         return byte, None
