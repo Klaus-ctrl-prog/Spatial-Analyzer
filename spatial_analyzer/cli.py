@@ -64,11 +64,13 @@ def build_parser() -> argparse.ArgumentParser:
 
     sd4 = subparsers.add_parser(
         "mosconi-sd4",
-        help="Schreibt PEQ-Baender (Ausgang 1-10) in eine KOPIE einer Mosconi-PICO-.SD4-Vorlage (nur Parameterbytes).",
+        help="Schreibt PEQ, Delay, Level, Phase, Hoch-/Tiefpass (Ausgang 1-10) in eine KOPIE einer Mosconi-PICO-.SD4-Vorlage (nur Parameterbytes).",
     )
     sd4.add_argument("template", help="Vorlage (.SD4, mit Mosconi-GUI V3.51 gespeichert); wird nie veraendert")
     sd4.add_argument("output", help="Zieldatei (.SD4); nie die Vorlage, vorhandene nur mit --overwrite")
-    sd4.add_argument("peq_json", help='JSON: {"peq": {"1": [{"fc_hz": 100, "q": 1.0, "gain_db": -3.0, "type": "peq"}]}}')
+    sd4.add_argument("peq_json", help='JSON: {"peq": {"1": [{"fc_hz": 100, "q": 1.0, "gain_db": -3.0, "type": "peq"}]}, '
+                     '"channels": {"1": {"delay_ms": 1.0, "level_db": -2.0, "phase_deg": 180, '
+                     '"highpass": {"type": "linkwitz", "slope_db": 24, "fc_hz": 80}}}}')
     sd4.add_argument("--overwrite", action="store_true", help="Vorhandene Zieldatei ueberschreiben")
 
     rew_import = subparsers.add_parser(
@@ -178,22 +180,28 @@ def _run_apo_export(path: str, output: str, allow_unreleased: bool, overwrite: b
 def _run_mosconi_sd4(template: str, output: str, peq_json: str, overwrite: bool) -> int:
     import json
 
-    from spatial_analyzer.adapters.mosconi_pico.sd4 import Sd4Error, export_peq_sd4
+    from spatial_analyzer.adapters.mosconi_pico.sd4 import Sd4Error, export_sd4
 
     try:
         with open(peq_json, encoding="utf-8") as fh:
             doc = json.load(fh)
-        if not isinstance(doc, dict) or not isinstance(doc.get("peq"), dict):
-            raise Sd4Error('JSON braucht das Feld "peq" (Objekt Kanal -> Bandliste).')
-        keys = list(doc["peq"])
-        if any(not (isinstance(k, str) and k.isascii() and k.isdigit() and k == str(int(k))) for k in keys):
-            raise Sd4Error('Kanalschluessel muessen Dezimalzahlen ohne fuehrende Null sein ("1", "5", ...).')
-        peq = {int(k): v for k, v in doc["peq"].items()}
-        report = export_peq_sd4(template, output, peq, overwrite=overwrite)
+        if not isinstance(doc, dict) or set(doc) - {"peq", "channels"} or not (doc.get("peq") or doc.get("channels")):
+            raise Sd4Error('JSON braucht "peq" und/oder "channels" (Objekt Kanal -> Bandliste bzw. Parameter).')
+        parts = {}
+        for name in ("peq", "channels"):
+            if name not in doc:
+                continue
+            if not isinstance(doc[name], dict):
+                raise Sd4Error(f'"{name}" muss ein Objekt Kanal -> Wert sein.')
+            keys = list(doc[name])
+            if any(not (isinstance(k, str) and k.isascii() and k.isdigit() and k == str(int(k))) for k in keys):
+                raise Sd4Error('Kanalschluessel muessen Dezimalzahlen ohne fuehrende Null sein ("1", "5", ...).')
+            parts[name] = {int(k): v for k, v in doc[name].items()}
+        report = export_sd4(template, output, peq=parts.get("peq"), channels=parts.get("channels"), overwrite=overwrite)
     except (Sd4Error, OSError, ValueError) as exc:
         print(f"Mosconi-SD4-Export nicht moeglich: {exc}")
         return 1
-    print(f"SD4 geschrieben: {output} ({report.bands_written} Baender, Kanaele {sorted(report.channels)}).")
+    print(f"SD4 geschrieben: {output} ({report.bands_written} PEQ-Baender, PEQ-Kanaele {sorted(report.channels)}).")
     for adj in report.adjustments:
         print(f"Anpassung: {adj}")
     print(f"Hinweis: {report.note}")
