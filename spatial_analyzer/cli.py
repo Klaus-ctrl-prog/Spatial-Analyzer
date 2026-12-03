@@ -159,10 +159,10 @@ def _run_apo_export(path: str, output: str, allow_unreleased: bool, overwrite: b
 
     try:
         export_apo_txt(output, load_filter_export(path), allow_unreleased=allow_unreleased, overwrite=overwrite)
-    except (ApoExportError, FilterExportError, OSError) as exc:
+    except (ApoExportError, FilterExportError, OSError, KeyError, TypeError, ValueError) as exc:
         print(f"APO-Export nicht moeglich: {exc}")
         return 1
-    print(f"APO-Datei geschrieben: {output}" + (" (NICHT FREIGEGEBEN)" if allow_unreleased else ""))
+    print(f"APO-Datei geschrieben (Zielpfad {output}; nicht freigegebene Exporte tragen _NICHT_FREIGEGEBEN im Namen).")
     return 0
 
 

@@ -15,6 +15,9 @@ Format::
     ...
 
 Festlegungen (Issue #60, offene Punkte):
+- Nur Peaking-Filter (PK). Shelves werden abgelehnt: APO kennt LS/HS (feste Flanke) und LSC/HSC (Q-Form)
+  mit unterschiedlicher Fc-Definition; die Abbildung auf unser RBJ-Modell ist nicht gegen Equalizer APO
+  verifiziert (KEFplayer vermerkt dasselbe). Die Pipeline erzeugt heute ohnehin keine Shelves.
 - Nur KEF-Satellitenziel; Subwoofer-/Auto-Ziele werden nie als APO exportiert.
 - Standard fail-closed: nur `approval.status == RELEASED` (SAFE) wird geschrieben.
   Mit `allow_unreleased=True` entsteht eine Datei mit `#`-Kopfzeilen
@@ -25,7 +28,10 @@ Festlegungen (Issue #60, offene Punkte):
 - Rundung: Fc und Gain auf 2, Q auf 3 Nachkommastellen (wie der REW-Export).
 - Delay wird nicht exportiert (nicht Teil des filter_export-Vertrags).
 - Freigegebene Dateien enthalten keine Kommentarzeilen (Parser-Toleranz fuer
-  `#` ist bei KEFplayer nicht belegt).
+  `#` ist bei KEFplayer nicht belegt). Hinweis: KEFplayer liest `#`-Kopfzeilen ohne Fehler (geprueft
+  gegen `parse_apo`), eine nicht freigegebene Datei ist dort also ladbar. Deshalb traegt ihr Dateiname
+  immer `_NICHT_FREIGEGEBEN`.
+- Ein freigegebener, absichtlich flacher Export (keine Filter) ist kein APO-Export (Fehler).
 """
 
 from __future__ import annotations
@@ -37,7 +43,7 @@ from spatial_analyzer.biquad_preview import PeakingFilter
 from spatial_analyzer.exporters import auto_preamp_db
 from spatial_analyzer.filter_export import SATELLITE_TARGETS, is_device_released, validate_filter_export
 
-_APO_TYPE_CODE = {"peq": "PK", "lowshelf": "LS", "highshelf": "HS"}
+_APO_TYPE_CODE = {"peq": "PK"}
 
 
 class ApoExportError(ValueError):
@@ -48,7 +54,9 @@ def _rounded_filters(items: list[dict[str, Any]]) -> list[PeakingFilter]:
     out: list[PeakingFilter] = []
     for d in items:
         if d["type"] not in _APO_TYPE_CODE:
-            raise ApoExportError(f"Filtertyp {d['type']!r} ist im APO-Export nicht vorgesehen.")
+            raise ApoExportError(
+                f"Filtertyp {d['type']!r} ist im APO-Export nicht vorgesehen (Shelves: Abbildung auf APO nicht verifiziert)."
+            )
         out.append(PeakingFilter(d["type"], round(float(d["fc_hz"]), 2), round(float(d["gain_db"]), 2),
                                  round(float(d["q"]), 3)))
     return out
@@ -99,7 +107,11 @@ def export_apo_txt(path: str | Path, doc: Any, *, allow_unreleased: bool = False
     """Schreibt den APO-Text (UTF-8, LF). Ueberschreibt nur mit `overwrite=True`."""
     text = build_apo_text(doc, allow_unreleased=allow_unreleased)
     p = Path(path)
-    if p.exists() and not overwrite:
-        raise ApoExportError(f"{p} existiert bereits (overwrite=False).")
-    p.write_text(text, encoding="utf-8", newline="\n")
+    if not is_device_released(doc) and "NICHT_FREIGEGEBEN" not in p.stem:
+        p = p.with_name(f"{p.stem}_NICHT_FREIGEGEBEN{p.suffix}")  # nie als normale Datei ladbar aussehen
+    try:
+        with open(p, "w" if overwrite else "x", encoding="utf-8", newline="\n") as fh:
+            fh.write(text)
+    except FileExistsError as exc:
+        raise ApoExportError(f"{p} existiert bereits (overwrite=False).") from exc
     return text

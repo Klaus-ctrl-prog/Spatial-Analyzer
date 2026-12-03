@@ -8,7 +8,7 @@ import pytest
 from spatial_analyzer.apo_export import ApoExportError, build_apo_text, export_apo_txt
 from spatial_analyzer.biquad_preview import PeakingFilter, response_complex
 from spatial_analyzer.eq_solver import NoHarmResult, NoHarmStatus
-from spatial_analyzer.filter_export import is_device_released
+from spatial_analyzer.filter_export import FilterExportError, is_device_released
 
 from tests.test_filter_export import _kef_doc, _sub_doc
 
@@ -57,7 +57,7 @@ def _assert_no_clip(preamp, ch):
 
 
 def test_boost_filters_get_negative_preamp_even_unreleased():
-    filters = [PeakingFilter("peq", 100.004, 3.004, 1.0004), PeakingFilter("lowshelf", 60.0, 2.0, 0.7)]
+    filters = [PeakingFilter("peq", 100.004, 3.004, 1.0004), PeakingFilter("peq", 60.0, 2.0, 0.7)]
     doc = _kef_doc(filters, no_harm=NoHarmResult(NoHarmStatus.SAFE, "x", 5))
     preamp, ch = _parse(build_apo_text(doc, allow_unreleased=True))
     assert preamp < 0
@@ -86,7 +86,7 @@ def test_subwoofer_target_never_exports():
 def test_invalid_document_is_rejected():
     bad = copy.deepcopy(_released())
     bad["approval"]["do_no_harm"] = "UNSAFE"  # RELEASED bleibt gesetzt: Widerspruch
-    with pytest.raises(Exception):
+    with pytest.raises(FilterExportError):
         build_apo_text(bad)
 
 
@@ -123,6 +123,30 @@ def test_cli_refuses_unreleased_and_writes_released(tmp_path, capsys):
     out = tmp_path / "out.txt"
     assert main(["apo-export", str(bad), str(out)]) == 1
     assert not out.exists()
+    assert main(["apo-export", str(bad), str(out), "--allow-unreleased"]) == 0
+    assert not out.exists() and (tmp_path / "out_NICHT_FREIGEGEBEN.txt").exists()
     assert main(["apo-export", str(ok), str(out)]) == 0
     assert out.read_text(encoding="utf-8").startswith("Preamp:")
     assert main(["apo-export", str(ok), str(out)]) == 1  # kein stilles Ueberschreiben
+
+
+def test_shelves_are_refused_failclosed():
+    filters = [PeakingFilter("lowshelf", 60.0, -2.0, 0.7)]
+    doc = _kef_doc(filters, no_harm=NoHarmResult(NoHarmStatus.SAFE, "x", 5))
+    with pytest.raises(ApoExportError, match="Shelves"):
+        build_apo_text(doc, allow_unreleased=True)
+
+
+def test_unreleased_file_name_carries_marker(tmp_path):
+    doc = _kef_doc(no_harm=NoHarmResult(NoHarmStatus.UNSAFE, "x", 5))
+    export_apo_txt(tmp_path / "eq.txt", doc, allow_unreleased=True)
+    assert (tmp_path / "eq_NICHT_FREIGEGEBEN.txt").exists() and not (tmp_path / "eq.txt").exists()
+
+
+def test_apo_file_is_readable_by_kefplayer_parser_format():
+    """Format-Gegenprobe: jede Filterzeile hat genau die von KEFplayer `parse_apo` gelesene Form."""
+    import re
+
+    text = build_apo_text(_released())
+    pat = re.compile(r"^Filter \d+: ON PK Fc \d+\.\d{2} Hz Gain -?\d+\.\d{2} dB Q \d+\.\d{3}$")
+    assert all(pat.match(line) for line in text.splitlines() if line.startswith("Filter"))
