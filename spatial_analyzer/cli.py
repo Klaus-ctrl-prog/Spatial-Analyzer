@@ -62,6 +62,15 @@ def build_parser() -> argparse.ArgumentParser:
                      help="Auch nicht freigegebene Exporte schreiben (mit '# NICHT FREIGEGEBEN'-Kopf, nur zur Sichtung)")
     apo.add_argument("--overwrite", action="store_true", help="Vorhandene Zieldatei ueberschreiben")
 
+    sd4 = subparsers.add_parser(
+        "mosconi-sd4",
+        help="Schreibt PEQ-Baender (Ausgang 1, 2, 5, 6) in eine KOPIE einer Mosconi-PICO-.SD4-Vorlage (nur Parameterbytes).",
+    )
+    sd4.add_argument("template", help="Vorlage (.SD4, mit Mosconi-GUI V3.51 gespeichert); wird nie veraendert")
+    sd4.add_argument("output", help="Zieldatei (.SD4); nie die Vorlage, vorhandene nur mit --overwrite")
+    sd4.add_argument("peq_json", help='JSON: {"peq": {"1": [{"fc_hz": 100, "q": 1.0, "gain_db": -3.0, "type": "peq"}]}}')
+    sd4.add_argument("--overwrite", action="store_true", help="Vorhandene Zieldatei ueberschreiben")
+
     rew_import = subparsers.add_parser(
         "import-rew",
         help="Baut aus einem guided-session-Manifest und der laufenden REW-API (nur GET) die Eingabe-JSON fuer 'analyze'.",
@@ -166,6 +175,31 @@ def _run_apo_export(path: str, output: str, allow_unreleased: bool, overwrite: b
     return 0
 
 
+def _run_mosconi_sd4(template: str, output: str, peq_json: str, overwrite: bool) -> int:
+    import json
+
+    from spatial_analyzer.adapters.mosconi_pico.sd4 import Sd4Error, export_peq_sd4
+
+    try:
+        with open(peq_json, encoding="utf-8") as fh:
+            doc = json.load(fh)
+        if not isinstance(doc, dict) or not isinstance(doc.get("peq"), dict):
+            raise Sd4Error('JSON braucht das Feld "peq" (Objekt Kanal -> Bandliste).')
+        keys = list(doc["peq"])
+        if any(not (isinstance(k, str) and k.isascii() and k.isdigit() and k == str(int(k))) for k in keys):
+            raise Sd4Error('Kanalschluessel muessen Dezimalzahlen ohne fuehrende Null sein ("1", "5", ...).')
+        peq = {int(k): v for k, v in doc["peq"].items()}
+        report = export_peq_sd4(template, output, peq, overwrite=overwrite)
+    except (Sd4Error, OSError, ValueError) as exc:
+        print(f"Mosconi-SD4-Export nicht moeglich: {exc}")
+        return 1
+    print(f"SD4 geschrieben: {output} ({report.bands_written} Baender, Kanaele {sorted(report.channels)}).")
+    for adj in report.adjustments:
+        print(f"Anpassung: {adj}")
+    print(f"Hinweis: {report.note}")
+    return 0
+
+
 def _run_dry_run(input_path: str) -> int:
     issues = validate_file(input_path)
     if not issues:
@@ -225,6 +259,9 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "saxx-preview":
         return _run_saxx_preview(args.export_json)
+
+    if args.command == "mosconi-sd4":
+        return _run_mosconi_sd4(args.template, args.output, args.peq_json, args.overwrite)
 
     if args.command == "apo-export":
         return _run_apo_export(args.export_json, args.output, args.allow_unreleased, args.overwrite)
