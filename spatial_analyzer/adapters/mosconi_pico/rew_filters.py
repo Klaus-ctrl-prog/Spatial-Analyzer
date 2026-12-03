@@ -5,16 +5,25 @@ Baender weg, die ausserhalb des Durchlassbereichs des Wegs liegen (dort wirkt di
 sowie exakte Doppelte. Alles Weggelassene wird zurueckgegeben, damit der Aufrufer es sieht.
 
 Doppelte: nur bei exakt gleichen Werten (fc, gain, q wie von REW geliefert). Nahe, aber verschiedene
-Filter (z. B. 100,04 Hz gegen 100,0 Hz) sind verschiedene Filter und bleiben beide erhalten; dass sie im
-SD4 evtl. gleich quantisiert werden (ganze Hz, Q/Gain in 1/1024), meldet der SD4-Schreiber selbst. Achtung:
-REW wendet auch exakte Doppelte beide an (Wirkung addiert sich); das Weglassen wird deshalb ausdruecklich
-gemeldet und muss vom Aufrufer bestaetigt werden.
+Filter (z. B. 100,04 Hz gegen 100,0 Hz) sind verschiedene Filter und bleiben beide erhalten. Sie koennen im
+SD4 gleich quantisiert werden (ganze Hz, Q/Gain in 1/1024); `patch_peq` meldet solche nach der Quantisierung
+identischen Baender in `adjustments` (die Rundungsmeldung allein greift erst ab 0,05 Hz Abweichung).
+
+Bewusste Abweichung, offene Designfrage: REW wendet auch exakte Doppelte beide an (Wirkung addiert sich);
+hier wird nur einer uebernommen und der andere in der Weggelassen-Liste gemeldet. Eine Bestaetigung durch den
+Aufrufer wird NICHT erzwungen; Produktivcode ruft diese Funktion noch nicht auf. Vor einer Anbindung klaeren,
+ob Doppelte verworfen, addiert oder nur nach Bestaetigung verworfen werden.
+
+Grenzen (fail-closed, RewFilterError): nicht endliche Werte, bool statt Zahl, und mehr als
+`BANDS_PER_SLOT` (10, SD4-Dateikapazitaet je Kanal) uebrig bleibende Baender - nichts wird still abgeschnitten.
 """
 
 from __future__ import annotations
 
 import math
 from typing import Any
+
+from spatial_analyzer.adapters.mosconi_pico.sd4 import BANDS_PER_SLOT
 
 HALF_OCTAVE = 2 ** 0.5
 
@@ -54,9 +63,14 @@ def peq_from_rew_filters(filters: list[dict[str, Any]], *, passband_hz: tuple[fl
             dropped.append(f"Filter {idx}: Typ {typ} wird nicht uebernommen (nur PK)")
             continue
         try:
-            fc, gain, q = float(f["frequency"]), float(f["gaindB"]), float(f["q"])
+            raw = (f["frequency"], f["gaindB"], f["q"])
+            if any(isinstance(v, bool) for v in raw):
+                raise TypeError("bool")
+            fc, gain, q = (float(v) for v in raw)
         except (KeyError, TypeError, ValueError) as exc:
-            raise RewFilterError(f"Filter {idx}: frequency, gaindB und q erforderlich.") from exc
+            raise RewFilterError(f"Filter {idx}: frequency, gaindB und q als Zahlen erforderlich.") from exc
+        if not all(math.isfinite(v) for v in (fc, gain, q)):
+            raise RewFilterError(f"Filter {idx}: frequency, gaindB und q muessen endlich sein.")
         if passband_hz is not None and not passband_hz[0] / margin <= fc <= passband_hz[1] * margin:
             dropped.append(f"Filter {idx}: {fc:g} Hz ausserhalb des Durchlassbereichs {passband_hz[0]:g}-{passband_hz[1]:g} Hz")
             continue
@@ -67,5 +81,8 @@ def peq_from_rew_filters(filters: list[dict[str, Any]], *, passband_hz: tuple[fl
             continue
         seen[key] = idx
         bands.append({"fc_hz": fc, "gain_db": gain, "q": q})
+    if len(bands) > BANDS_PER_SLOT:
+        raise RewFilterError(f"{len(bands)} Baender uebrig, die SD4-Datei fasst {BANDS_PER_SLOT} je Kanal; "
+                             "nichts wird still abgeschnitten (Durchlassbereich enger fassen oder in REW reduzieren).")
     bands.sort(key=lambda b: b["fc_hz"])
     return bands, dropped

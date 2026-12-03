@@ -373,3 +373,22 @@ def test_filter_bytes_the_gui_displayed_in_test_T49(typ, slope, byte):
 def test_filter_combination_not_individually_seen_is_flagged():
     _, notes = patch_channel_params(_template(), {1: {"lowpass": {"type": "chebyshev", "slope_db": 12, "fc_hz": 500}}})
     assert any("nicht einzeln" in n for n in notes)
+
+
+# ---- Review PR #81 ----
+
+
+@pytest.mark.parametrize("typ,byte,flagged", [("bessel", 161, True), ("chebyshev", 163, True), ("butterworth", 162, False)])
+def test_filter_off_type_byte_reported_unless_proven(typ, byte, flagged):
+    out, notes = patch_channel_params(_template(), {1: {"highpass": {"type": typ, "slope_db": 0}}})
+    assert int(out[2304]) == byte
+    assert any(f"Typ-Byte {byte}" in n for n in notes) is flagged
+
+
+def test_bands_identical_after_quantisation_are_reported():
+    _, rep = patch_peq(_template(), {1: [{"fc_hz": 100.0, "q": 2.0, "gain_db": -3.0},
+                                        {"fc_hz": 100.04, "q": 2.0, "gain_db": -3.0}]})
+    assert any("identisch mit Band 1" in n for n in rep.adjustments)
+    _, rep = patch_peq(_template(), {1: [{"fc_hz": 100.0, "q": 2.0, "gain_db": -3.0},
+                                        {"fc_hz": 101.0, "q": 2.0, "gain_db": -3.0}]})
+    assert not any("identisch" in n for n in rep.adjustments)

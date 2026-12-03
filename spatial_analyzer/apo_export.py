@@ -38,6 +38,8 @@ Festlegungen (Issue #60, offene Punkte):
 
 from __future__ import annotations
 
+import os
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -121,9 +123,25 @@ def export_apo_txt(path: str | Path, doc: Any, *, allow_unreleased: bool = False
     p = Path(path)
     if not is_device_released(doc) and "NICHT_FREIGEGEBEN" not in p.stem:
         p = p.with_name(f"{p.stem}_NICHT_FREIGEGEBEN{p.suffix}")  # nie als normale Datei ladbar aussehen
+    if p.exists() and not overwrite:
+        raise ApoExportError(f"{p} existiert bereits (overwrite=False).")
+    # Atomar wie write_sd4: erst Temp-Datei im Zielordner, dann an den Zielort. Ein Schreibfehler hinterlaesst
+    # keine halbe Datei und laesst eine vorhandene Datei unveraendert. Ohne overwrite per os.link (scheitert,
+    # wenn das Ziel inzwischen entstanden ist: kein Ueberschreiben per Race).
+    fd, tmp = tempfile.mkstemp(prefix=".apo_", suffix=".tmp", dir=str(p.parent))
     try:
-        with open(p, "w" if overwrite else "x", encoding="utf-8", newline="\n") as fh:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
             fh.write(text)
-    except FileExistsError as exc:
-        raise ApoExportError(f"{p} existiert bereits (overwrite=False).") from exc
+            fh.flush()
+            os.fsync(fh.fileno())
+        if overwrite:
+            os.replace(tmp, p)
+        else:
+            try:
+                os.link(tmp, p)
+            except FileExistsError as exc:
+                raise ApoExportError(f"{p} existiert bereits (overwrite=False).") from exc
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
     return p

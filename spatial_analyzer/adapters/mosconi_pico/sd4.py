@@ -185,6 +185,14 @@ def patch_peq(lines: list[str], peq_by_channel: dict[int, list[dict[str, Any]]])
     notes: list[str] = []
     encoded = {ch: [_encode_band(b, f"Kanal {ch} Band {i + 1}", notes) for i, b in enumerate(bands)]
                for ch, bands in peq_by_channel.items()}
+    for ch, enc in encoded.items():
+        first: dict[tuple[int, int, int, int], int] = {}
+        for i, e in enumerate(enc, start=1):
+            if e in first:
+                notes.append(f"Kanal {ch} Band {i}: nach Quantisierung identisch mit Band {first[e]} "
+                             "(Wirkung addiert sich) - pruefen.")
+            else:
+                first[e] = i
     _check_template(lines, set(slots.values()))
     out = list(lines)
     written = 0

@@ -54,3 +54,26 @@ def test_invalid_lists(args):
 def test_invalid_passband(pb):
     with pytest.raises(RewFilterError):
         peq_from_rew_filters([], passband_hz=pb)
+
+
+# ---- Review PR #81 ----
+
+
+@pytest.mark.parametrize("field,value", [("frequency", float("nan")), ("gaindB", float("inf")), ("q", "-inf"),
+                                         ("frequency", True), ("q", False)])
+def test_non_finite_and_bool_values_are_rejected(field, value):
+    f = _f(1, 100)
+    f[field] = value
+    with pytest.raises(RewFilterError, match="Filter 1"):
+        peq_from_rew_filters([f])
+
+
+def test_more_than_ten_bands_is_an_error_not_truncated():
+    flt = [_f(i, 100 + 50 * i) for i in range(1, 12)]
+    with pytest.raises(RewFilterError, match="11 Baender"):
+        peq_from_rew_filters(flt)
+    bands, _ = peq_from_rew_filters(flt[:10])
+    assert len(bands) == 10
+    # Weggelassene zaehlen nicht mit: 11 Filter, einer ausserhalb des Durchlassbereichs -> 10 Baender, ok.
+    bands, dropped = peq_from_rew_filters(flt[:10] + [_f(99, 19000)], passband_hz=(100, 1000))
+    assert len(bands) == 10 and len(dropped) == 1
