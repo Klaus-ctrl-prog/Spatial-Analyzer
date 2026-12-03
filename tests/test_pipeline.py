@@ -21,7 +21,7 @@ def _synthetic_ir_with_slow_decay(fs=4000.0, n=8000, f0=60.0, true_tau_60db=1.0)
     return {"samples": samples.tolist(), "sample_interval_s": dt}
 
 
-def _synthetic_position(position_id, with_ir=False):
+def _synthetic_position(position_id, with_ir=False, ir_tau_60db=1.0):
     freq = np.linspace(20.0, 2000.0, 400)
     spl = np.full_like(freq, 70.0)
     # Konsistenter Peak bei ~60 Hz (Lorentz-Form), an jeder Position vorhanden.
@@ -30,7 +30,7 @@ def _synthetic_position(position_id, with_ir=False):
 
     l_entry = {"freq_hz": freq.tolist(), "spl_db": spl.tolist(), "phase_deg": phase.tolist()}
     if with_ir:
-        l_entry["impulse_response"] = _synthetic_ir_with_slow_decay()
+        l_entry["impulse_response"] = _synthetic_ir_with_slow_decay(true_tau_60db=ir_tau_60db)
 
     r_entry = {"freq_hz": freq.tolist(), "spl_db": spl.tolist(), "phase_deg": phase.tolist()}
     return {"id": position_id, "l": l_entry, "r": r_entry}
@@ -83,6 +83,21 @@ class TestRunPipeline:
         cut_proposals = [p for p in report.eq_proposals_l if abs(p.filter.fc - 60.0) < 5.0]
         assert len(cut_proposals) >= 1
         assert all(p.filter.gain_db < 0 for p in cut_proposals)
+
+    def test_filter_dominated_decay_yields_none_and_no_cut(self, tmp_path):
+        # Kurze Abklingzeit (T60 0,1 s bei 60 Hz): B*T60 der Terz < 4,8, die Terzschaetzung
+        # misst das Filter. validated_decay_time -> NaN -> decay_confirmed None, kein Mode-Cut.
+        positions = [_synthetic_position("sofa_mitte", with_ir=True, ir_tau_60db=0.1)]
+        positions += [_synthetic_position(f"wander_{i}") for i in range(3)]
+        data = {"room_dimensions_m": [5.72, 3.72, 2.40], "positions": positions}
+        input_path = tmp_path / "input.json"
+        input_path.write_text(json.dumps(data), encoding="utf-8")
+
+        report = run_pipeline(input_path, tmp_path / "out")
+
+        assert len(report.mode_confirmations) >= 1
+        assert all(c.decay_confirmed is None for c in report.mode_confirmations)
+        assert not [p for p in report.eq_proposals_l if abs(p.filter.fc - 60.0) < 5.0]
 
     def test_missing_reference_ir_adds_note_and_skips_decay(self, tmp_path):
         positions = [_synthetic_position("sofa_mitte", with_ir=False)]
