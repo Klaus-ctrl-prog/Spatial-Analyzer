@@ -59,6 +59,7 @@
 ### F. Zielkurve, Export-Module & Berichte
 - **Zielkurve & Sicherheitsregeln:** Konfigurierbare psychoakustische Raum-Zielkurve (sanfter Bassanstieg unter 150 Hz, leichter Höhenabfall ab 2 kHz; als Modell gekennzeichnet), *Cut-only*-Regel im Modenbereich (`20–200 Hz`, keine schmalen Boosts in Auslöschungen) und begrenzte Filtergüte `Q` im Mittel-/Hochton.
 - **Verbindlicher Export:** `KEFplayer`-kompatibles JSON-Profil (`L` und `R` getrennt, inkl. Preamp-Headroom) sowie REW-Generic-EQ-Textformat (`.txt`).
+- **Equalizer-APO-Textformat (Issue #60, `apo_export.py`, CLI `apo-export`):** liest nur ein validiertes `filter_export.json` (Kopplung zu KEFplayer nur über die Datei). Nur KEF-Satellitenziel; Standard fail-closed (nur `approval.status == RELEASED`); mit `--allow-unreleased` entsteht eine Datei mit `# NICHT FREIGEGEBEN`-Kopf. Ein gemeinsamer `Preamp` aus den bereits gerundeten Filtern (kein Clipping durch Rundung); Fc/Gain 2, Q 3 Nachkommastellen; kein Delay.
 - **Berichte:** Nachvollziehbare CSV-, JSON- und HTML-Berichte mit klarer Trennung von Messwerten, Modellannahmen und Filterempfehlungen.
 
 ### G. Offene Punkte (als GitHub-Issues im neuen Repo anlegen)
