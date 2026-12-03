@@ -107,9 +107,9 @@ def test_input_template_is_not_mutated():
 
 
 def test_proven_channels_only():
-    assert PROVEN_CHANNEL_SLOT == {1: 0, 2: 1, 5: 6, 6: 7}
+    assert PROVEN_CHANNEL_SLOT == {1: 0, 2: 1, 3: 2, 4: 3, 5: 6, 6: 7, 7: 8, 8: 9}
     band = [{"fc_hz": 100, "q": 1.0, "gain_db": -3.0}]
-    for ch in (3, 4, 7, 8, 9, 10):
+    for ch in (9, 10):  # GUI zeigt dort bei Slot 4/5 'Flat'; Zuordnung offen
         with pytest.raises(Sd4Error, match="nicht per GUI belegt"):
             patch_peq(_template(), {ch: band})
     for ch in (0, 11, -1, True, "1", 1.0):
@@ -182,7 +182,7 @@ def test_failed_export_leaves_no_file(tmp_path):
     write_sd4(t, _template())
     out = tmp_path / "neu.SD4"
     with pytest.raises(Sd4Error):
-        export_peq_sd4(t, out, {3: [{"fc_hz": 100, "q": 1.0, "gain_db": 0.0}]})
+        export_peq_sd4(t, out, {9: [{"fc_hz": 100, "q": 1.0, "gain_db": 0.0}]})
     assert not out.exists()
 
 
@@ -196,7 +196,7 @@ def test_cli_writes_copy_and_refuses_unproven_channel(tmp_path, capsys):
     ok = tmp_path / "ok.json"
     ok.write_text(json.dumps({"peq": {"1": [{"fc_hz": 100, "q": 1.0, "gain_db": -3.0}]}}), encoding="utf-8")
     bad = tmp_path / "bad.json"
-    bad.write_text(json.dumps({"peq": {"3": [{"fc_hz": 100, "q": 1.0, "gain_db": -3.0}]}}), encoding="utf-8")
+    bad.write_text(json.dumps({"peq": {"9": [{"fc_hz": 100, "q": 1.0, "gain_db": -3.0}]}}), encoding="utf-8")
     out = tmp_path / "out.SD4"
     assert main(["mosconi-sd4", str(t), str(out), str(bad)]) == 1 and not out.exists()
     assert main(["mosconi-sd4", str(t), str(out), str(ok)]) == 0 and out.exists()
@@ -250,3 +250,13 @@ def test_failed_write_keeps_existing_file_and_leaves_no_temp(tmp_path, monkeypat
         export_peq_sd4(t, out, {1: [{"fc_hz": 100, "q": 1.0, "gain_db": -3.0}]}, overwrite=True)
     assert out.read_bytes() == good  # alte gute Datei unveraendert
     assert not [p for p in tmp_path.iterdir() if p.name.startswith(".sd4_")]
+
+
+@pytest.mark.parametrize("ch,slot", [(1, 0), (2, 1), (3, 2), (4, 3), (5, 6), (6, 7), (7, 8), (8, 9)])
+def test_each_proven_channel_writes_into_its_slot_only(ch, slot):
+    t = _template()
+    out, _ = patch_peq(t, {ch: [{"fc_hz": 200 * (slot + 1), "q": 1.0, "gain_db": -3.0}]})
+    assert _decode(out, slot, 0)[:2] == (134, 200 * (slot + 1))  # wie im GUI-Foto T42: Band 1 = 200*(Slot+1) Hz
+    other = [i for i in range(SD4_LINES) if out[i] != t[i] and not any(
+        _start(slot, b) + PARAM_OFFSET <= i < _start(slot, b) + PARAM_OFFSET + 12 for b in range(10))]
+    assert other == []
