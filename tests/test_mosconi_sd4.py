@@ -257,3 +257,104 @@ def test_each_proven_channel_writes_into_its_slot_only(ch, slot):
     other = [i for i in range(SD4_LINES) if out[i] != t[i] and not any(
         _start(slot, b) + PARAM_OFFSET <= i < _start(slot, b) + PARAM_OFFSET + 12 for b in range(10))]
     assert other == []
+
+
+# --- Delay, Level, Phase, Hoch-/Tiefpass (T44, T44b, T45, T46) ---------------------------------
+
+from spatial_analyzer.adapters.mosconi_pico.sd4 import export_sd4, patch_channel_params  # noqa: E402
+
+
+def _ints(lines, a, n):
+    return [int(x) if x != "" else 0 for x in lines[a:a + n]]
+
+
+@pytest.mark.parametrize("ch,slot", sorted(PROVEN_CHANNEL_SLOT.items()))
+def test_delay_level_phase_land_in_the_proven_slot(ch, slot):
+    out, notes = patch_channel_params(_template(), {ch: {"delay_ms": 0.5 * ch, "level_db": -0.5 * ch, "phase_deg": 180}})
+    assert _ints(out, 1408 + 2 * slot, 2) == [(96 * ch) >> 8, (96 * ch) & 255]  # 0,5*ch ms * 192
+    assert int(out[1280 + slot]) == 24 + ch  # (24 - w) * 0,5 = -0,5*ch
+    assert (int(out[1392 + slot // 8]) >> (slot % 8)) & 1 == 1
+    assert notes == ()
+
+
+def test_phase_pattern_of_test_T45_gives_the_bytes_the_gui_accepted():
+    out, _ = patch_channel_params(_template(), {ch: {"phase_deg": 180} for ch in (2, 3, 5, 8, 9)})
+    assert (int(out[1392]), int(out[1393])) == (70, 6)
+
+
+def test_phase_zero_clears_only_its_own_bit():
+    base = _template()
+    base[1392] = "255"
+    out, _ = patch_channel_params(base, {2: {"phase_deg": 0}})
+    assert int(out[1392]) == 255 - 2
+
+
+def test_filter_blocks_of_test_T46():
+    out, notes = patch_channel_params(_template(), {3: {
+        "highpass": {"type": "linkwitz", "slope_db": 12, "fc_hz": 300},
+        "lowpass": {"type": "butterworth", "slope_db": 12, "fc_hz": 5200}}})
+    assert _ints(out, 2304 + 20, 8) == [168, 1, 44, 0, 0, 170, 20, 80]  # Slot 2; Bytes 3/4 unveraendert
+    assert notes == ()
+
+
+def test_filter_off_writes_type_only_and_unproven_type_is_reported():
+    base = _template()
+    base[2304 + 1], base[2304 + 2] = "24", "156"
+    out, notes = patch_channel_params(base, {1: {"highpass": {"slope_db": 0}}})
+    assert int(out[2304]) == 162 and out[2305:2307] == ["24", "156"]
+    out, notes = patch_channel_params(base, {1: {"highpass": {"type": "bessel", "slope_db": 12, "fc_hz": 80}}})
+    assert int(out[2304]) == 169 and any("nicht einzeln" in n for n in notes)
+
+
+def test_only_requested_fields_change():
+    base = _template()
+    out, _ = patch_channel_params(base, {1: {"delay_ms": 2.0}})
+    assert [i for i in range(SD4_LINES) if out[i] != base[i]] == [1408, 1409]
+
+
+@pytest.mark.parametrize("spec", [
+    {"delay_ms": 5.1}, {"delay_ms": -0.1}, {"delay_ms": True}, {"level_db": 0.5}, {"level_db": -13},
+    {"phase_deg": 90}, {"phase_deg": True}, {"nope": 1}, {}, {"highpass": {"slope_db": 18, "fc_hz": 80}},
+    {"highpass": {"type": "chebyshev", "slope_db": 12, "fc_hz": 80}}, {"highpass": {"slope_db": 12}},
+    {"lowpass": {"slope_db": 12, "fc_hz": 10}}, {"highpass": "x"},
+])
+def test_invalid_channel_params_are_rejected(spec):
+    with pytest.raises(Sd4Error):
+        patch_channel_params(_template(), {1: spec})
+
+
+def test_channel_params_only_for_proven_channels():
+    for ch in (0, 11, True, "1"):
+        with pytest.raises(Sd4Error):
+            patch_channel_params(_template(), {ch: {"delay_ms": 1.0}})
+
+
+def test_rounding_is_reported():
+    _, notes = patch_channel_params(_template(), {1: {"delay_ms": 1.003, "level_db": -1.25}})
+    assert len(notes) == 2
+
+
+def test_export_sd4_combines_peq_and_channel_params(tmp_path):
+    t, o = tmp_path / "v.SD4", tmp_path / "o.SD4"
+    write_sd4(t, _template())
+    rep = export_sd4(t, o, peq={1: [{"fc_hz": 100, "q": 1.0, "gain_db": -3.0}]}, channels={1: {"delay_ms": 1.0}})
+    out = read_sd4(o)
+    assert rep.hardware_validated is False and rep.bands_written == 1
+    assert _decode(out, 0, 0) == (134, 100, 1.0, -3.0) and out[1408:1410] == ["0", "192"]
+    with pytest.raises(Sd4Error):
+        export_sd4(t, tmp_path / "x.SD4")
+    assert read_sd4(t) == _template()
+
+
+def test_cli_accepts_channels_only_json(tmp_path):
+    import json
+
+    from spatial_analyzer.cli import main
+
+    t, j, o = tmp_path / "v.SD4", tmp_path / "c.json", tmp_path / "o.SD4"
+    write_sd4(t, _template())
+    j.write_text(json.dumps({"channels": {"1": {"delay_ms": 1.0, "phase_deg": 180}}}), encoding="utf-8")
+    assert main(["mosconi-sd4", str(t), str(o), str(j)]) == 0
+    assert read_sd4(o)[1409] == "192" and read_sd4(o)[1392] == "1"
+    j.write_text(json.dumps({"channels": {"1": {"delay_ms": 99}}}), encoding="utf-8")
+    assert main(["mosconi-sd4", str(t), str(tmp_path / "p.SD4"), str(j)]) == 1
