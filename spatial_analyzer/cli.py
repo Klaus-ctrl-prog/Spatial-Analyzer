@@ -52,6 +52,16 @@ def build_parser() -> argparse.ArgumentParser:
     )
     saxx.add_argument("export_json", help="Pfad zu filter_export_saxx.json (aus 'analyze')")
 
+    apo = subparsers.add_parser(
+        "apo-export",
+        help="Schreibt ein freigegebenes filter_export.json (KEF) im Equalizer-APO-Textformat (fuer KEFplayer).",
+    )
+    apo.add_argument("export_json", help="Pfad zu filter_export_kef.json (aus 'analyze')")
+    apo.add_argument("output", help="Zielpfad der APO-Textdatei")
+    apo.add_argument("--allow-unreleased", action="store_true",
+                     help="Auch nicht freigegebene Exporte schreiben (mit '# NICHT FREIGEGEBEN'-Kopf, nur zur Sichtung)")
+    apo.add_argument("--overwrite", action="store_true", help="Vorhandene Zieldatei ueberschreiben")
+
     rew_import = subparsers.add_parser(
         "import-rew",
         help="Baut aus einem guided-session-Manifest und der laufenden REW-API (nur GET) die Eingabe-JSON fuer 'analyze'.",
@@ -143,6 +153,19 @@ def _run_saxx_preview(path: str) -> int:
     return 0
 
 
+def _run_apo_export(path: str, output: str, allow_unreleased: bool, overwrite: bool) -> int:
+    from spatial_analyzer.apo_export import ApoExportError, export_apo_txt
+    from spatial_analyzer.filter_export import FilterExportError, load_filter_export
+
+    try:
+        export_apo_txt(output, load_filter_export(path), allow_unreleased=allow_unreleased, overwrite=overwrite)
+    except (ApoExportError, FilterExportError, OSError, KeyError, TypeError, ValueError) as exc:
+        print(f"APO-Export nicht moeglich: {exc}")
+        return 1
+    print(f"APO-Datei geschrieben (Zielpfad {output}; nicht freigegebene Exporte tragen _NICHT_FREIGEGEBEN im Namen).")
+    return 0
+
+
 def _run_dry_run(input_path: str) -> int:
     issues = validate_file(input_path)
     if not issues:
@@ -202,6 +225,9 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "saxx-preview":
         return _run_saxx_preview(args.export_json)
+
+    if args.command == "apo-export":
+        return _run_apo_export(args.export_json, args.output, args.allow_unreleased, args.overwrite)
 
     parser.error(f"Unbekannter Befehl: {args.command}")
     return 2
