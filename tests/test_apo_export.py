@@ -106,8 +106,9 @@ def test_no_filters_raises():
 
 def test_file_written_utf8_lf_and_no_silent_overwrite(tmp_path):
     p = tmp_path / "x.txt"
-    text = export_apo_txt(p, _released())
-    assert p.read_bytes() == text.encode("utf-8") and b"\r" not in p.read_bytes()
+    written = export_apo_txt(p, _released())
+    assert written == p
+    assert p.read_bytes() == build_apo_text(_released()).encode("utf-8") and b"\r" not in p.read_bytes()
     with pytest.raises(ApoExportError, match="existiert bereits"):
         export_apo_txt(p, _released())
     export_apo_txt(p, _released(), overwrite=True)
@@ -123,9 +124,15 @@ def test_cli_refuses_unreleased_and_writes_released(tmp_path, capsys):
     out = tmp_path / "out.txt"
     assert main(["apo-export", str(bad), str(out)]) == 1
     assert not out.exists()
+    capsys.readouterr()
     assert main(["apo-export", str(bad), str(out), "--allow-unreleased"]) == 0
     assert not out.exists() and (tmp_path / "out_NICHT_FREIGEGEBEN.txt").exists()
+    printed = capsys.readouterr().out
+    # Die CLI nennt den tatsaechlich geschriebenen Pfad, nicht den angefragten.
+    assert f"geschrieben: {tmp_path / 'out_NICHT_FREIGEGEBEN.txt'}\n" in printed
+    assert f"geschrieben: {out}\n" not in printed and "NICHT FREIGEGEBEN" in printed
     assert main(["apo-export", str(ok), str(out)]) == 0
+    assert f"geschrieben: {out}\n" in capsys.readouterr().out
     assert out.read_text(encoding="utf-8").startswith("Preamp:")
     assert main(["apo-export", str(ok), str(out)]) == 1  # kein stilles Ueberschreiben
 
@@ -139,8 +146,25 @@ def test_shelves_are_refused_failclosed():
 
 def test_unreleased_file_name_carries_marker(tmp_path):
     doc = _kef_doc(no_harm=NoHarmResult(NoHarmStatus.UNSAFE, "x", 5))
-    export_apo_txt(tmp_path / "eq.txt", doc, allow_unreleased=True)
-    assert (tmp_path / "eq_NICHT_FREIGEGEBEN.txt").exists() and not (tmp_path / "eq.txt").exists()
+    written = export_apo_txt(tmp_path / "eq.txt", doc, allow_unreleased=True)
+    assert written == tmp_path / "eq_NICHT_FREIGEGEBEN.txt"
+    assert written.exists() and not (tmp_path / "eq.txt").exists()
+
+
+def test_unreleased_file_is_inert_guard_line_and_filters_off():
+    """Nicht freigegeben: Sperrzeile ohne '#' (KEFplayer lehnt unbekannte Zeilen ab) und alle Filter OFF."""
+    from spatial_analyzer.apo_export import UNRELEASED_GUARD_LINE
+
+    doc = _kef_doc(no_harm=NoHarmResult(NoHarmStatus.UNSAFE, "x", 5))
+    lines = build_apo_text(doc, allow_unreleased=True).splitlines()
+    first_active = next(line for line in lines if not line.startswith("#"))
+    assert first_active == UNRELEASED_GUARD_LINE
+    assert not first_active.lower().startswith(("preamp:", "channel:", "filter", "delay:"))
+    filters = [line for line in lines if line.startswith("Filter")]
+    assert filters and all(": OFF PK " in line for line in filters)
+    released = build_apo_text(_released()).splitlines()
+    assert UNRELEASED_GUARD_LINE not in released
+    assert all(": ON PK " in line for line in released if line.startswith("Filter"))
 
 
 def test_apo_file_is_readable_by_kefplayer_parser_format():

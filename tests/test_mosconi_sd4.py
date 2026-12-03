@@ -301,7 +301,10 @@ def test_filter_off_writes_type_only_and_unproven_type_is_reported():
     base = _template()
     base[2304 + 1], base[2304 + 2] = "24", "156"
     out, notes = patch_channel_params(base, {1: {"highpass": {"slope_db": 0}}})
-    assert int(out[2304]) == 162 and out[2305:2307] == ["24", "156"]
+    assert int(out[2304]) == 162 and out[2305:2307] == ["24", "156"] and notes == ()
+    # Review 03.12.2026: auch "aus" mit nicht belegtem Typ-Byte (160 = aus/Linkwitz) wird gemeldet.
+    out, notes = patch_channel_params(base, {1: {"highpass": {"type": "linkwitz", "slope_db": 0}}})
+    assert int(out[2304]) == 160 and any("Typ-Byte 160" in n for n in notes)
     out, notes = patch_channel_params(base, {1: {"highpass": {"type": "bessel", "slope_db": 12, "fc_hz": 80}}})
     assert int(out[2304]) == 169 and any("nicht einzeln" in n for n in notes)
 
