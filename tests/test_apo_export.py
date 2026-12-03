@@ -174,3 +174,113 @@ def test_apo_file_is_readable_by_kefplayer_parser_format():
     text = build_apo_text(_released())
     pat = re.compile(r"^Filter \d+: ON PK Fc \d+\.\d{2} Hz Gain -?\d+\.\d{2} dB Q \d+\.\d{3}$")
     assert all(pat.match(line) for line in text.splitlines() if line.startswith("Filter"))
+
+
+# ---- Review PR #81: atomares Schreiben, Kantenfaelle, echte KEFplayer-Gegenprobe ----
+
+
+@pytest.mark.parametrize("overwrite", [False, True])
+def test_failed_write_keeps_existing_file_and_leaves_no_temp(tmp_path, monkeypatch, overwrite):
+    import os as _os
+
+    import spatial_analyzer.apo_export as apo
+
+    p = tmp_path / "eq.txt"
+    if overwrite:
+        p.write_bytes(b"Preamp: -1.00 dB\n")
+    good = p.read_bytes() if p.exists() else None
+
+    def boom(*a, **k):
+        raise OSError("Platte voll")
+
+    monkeypatch.setattr(apo.os, "fsync", boom)
+    with pytest.raises(OSError, match="Platte voll"):
+        export_apo_txt(p, _released(), overwrite=overwrite)
+    assert (p.read_bytes() if p.exists() else None) == good  # Ziel unveraendert bzw. nicht angelegt
+    assert [x.name for x in tmp_path.iterdir()] == (["eq.txt"] if overwrite else [])
+    monkeypatch.setattr(apo.os, "fsync", _os.fsync)
+    monkeypatch.setattr(apo.os, "replace", boom)
+    if overwrite:
+        with pytest.raises(OSError):
+            export_apo_txt(p, _released(), overwrite=True)
+        assert p.read_bytes() == good and [x.name for x in tmp_path.iterdir()] == ["eq.txt"]
+
+
+def test_no_overwrite_even_if_target_appears_after_check(tmp_path, monkeypatch):
+    """Race: Ziel entsteht zwischen Vorpruefung und Schreiben -> Fehler, vorhandene Datei bleibt."""
+    import spatial_analyzer.apo_export as apo
+
+    p = tmp_path / "eq.txt"
+    real_link = apo.os.link
+
+    def link_after_race(src, dst):
+        p.write_bytes(b"fremd\n")
+        return real_link(src, dst)
+
+    monkeypatch.setattr(apo.os, "link", link_after_race)
+    with pytest.raises(ApoExportError, match="existiert bereits"):
+        export_apo_txt(p, _released())
+    assert p.read_bytes() == b"fremd\n" and [x.name for x in tmp_path.iterdir()] == ["eq.txt"]
+
+
+def _unreleased_doc():
+    return _kef_doc(no_harm=NoHarmResult(NoHarmStatus.UNSAFE, "x", 5))
+
+
+def test_marker_already_in_name_is_not_doubled(tmp_path):
+    written = export_apo_txt(tmp_path / "eq_NICHT_FREIGEGEBEN.txt", _unreleased_doc(), allow_unreleased=True)
+    assert written == tmp_path / "eq_NICHT_FREIGEGEBEN.txt"
+
+
+def test_path_without_suffix_gets_marker(tmp_path):
+    written = export_apo_txt(tmp_path / "eq", _unreleased_doc(), allow_unreleased=True)
+    assert written == tmp_path / "eq_NICHT_FREIGEGEBEN" and written.exists()
+
+
+def test_overwrite_unreleased_replaces_only_marked_file(tmp_path):
+    released = export_apo_txt(tmp_path / "eq.txt", _released())
+    before = released.read_bytes()
+    first = export_apo_txt(tmp_path / "eq.txt", _unreleased_doc(), allow_unreleased=True)
+    with pytest.raises(ApoExportError, match="existiert bereits"):
+        export_apo_txt(tmp_path / "eq.txt", _unreleased_doc(), allow_unreleased=True)
+    first.write_text("alt\n", encoding="utf-8")
+    again = export_apo_txt(tmp_path / "eq.txt", _unreleased_doc(), allow_unreleased=True, overwrite=True)
+    assert again == first and "NICHT_FREIGEGEBEN:" in again.read_text(encoding="utf-8")
+    assert released.read_bytes() == before  # freigegebene Datei nie angetastet
+
+
+def test_one_empty_channel_file_written(tmp_path):
+    doc = _kef_doc(no_harm=NoHarmResult(NoHarmStatus.SAFE, "x", 5), eq_proposals_l=[])
+    text = export_apo_txt(tmp_path / "r.txt", doc, allow_unreleased=True).read_text(encoding="utf-8")
+    assert "Channel: R" in text and "Channel: L" not in text
+
+
+def _kefplayer_parse_apo():
+    import importlib.util
+    import sys
+    from pathlib import Path
+
+    path = Path(__file__).resolve().parents[2] / "KEFplayer" / "kefplayer" / "dsp.py"
+    if not path.is_file():
+        pytest.skip("KEFplayer nicht neben dem Repo vorhanden")
+    name = "_kefplayer_dsp_gegenprobe"
+    if name not in sys.modules:
+        spec = importlib.util.spec_from_file_location(name, path)
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules[name] = mod  # dataclasses brauchen das Modul in sys.modules
+        try:
+            spec.loader.exec_module(mod)
+        except Exception as exc:  # z. B. fehlende Abhaengigkeit
+            del sys.modules[name]
+            pytest.skip(f"KEFplayer dsp.py nicht ladbar: {exc}")
+    return sys.modules[name].parse_apo
+
+
+def test_real_kefplayer_parse_apo_rejects_unreleased_and_loads_released():
+    parse_apo = _kefplayer_parse_apo()
+    with pytest.raises(ValueError, match="nicht unterstuetzt"):
+        parse_apo(build_apo_text(_unreleased_doc(), allow_unreleased=True))
+    prof = parse_apo(build_apo_text(_released()))
+    preamp, ch = _parse(build_apo_text(_released()))
+    assert prof.preamp_db == pytest.approx(preamp)
+    assert len(prof.channels[0].filters) == len(ch["L"]) and len(prof.channels[1].filters) == len(ch["R"])
