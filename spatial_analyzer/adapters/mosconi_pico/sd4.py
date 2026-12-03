@@ -14,7 +14,7 @@ Belegte Grundlage (lokale Entschluesselung, Tests T00-T42 mit GUI V3.51, 03.12.2
   Die GUI rechnet sie beim Laden+Speichern neu (belegt durch T10, T40, T41).
 
 Fail-closed:
-- Nur Kanaele, deren Slot per GUI belegt ist (Ausgang 1, 2, 5, 6). Alle anderen werden verweigert.
+- Nur Kanaele, deren Slot per GUI belegt ist (Ausgang 1-8, Fotos T42). Ausgang 9 und 10 werden verweigert.
 - Die Vorlage muss ein gueltiges SD4-Raster haben (Marker aller Baender der Zielslots bekannt).
 - Ausgabe nie ueber die Vorlage und nie ueber eine vorhandene Datei (ausser `overwrite=True`).
 
@@ -39,9 +39,10 @@ BAND_STRIDE = 32
 PARAM_OFFSET = 20
 BANDS_PER_SLOT = 10
 
-# Ausgangskanal (GUI 1..10) -> Slot (0-basiert); nur per GUI belegte Eintraege (T42, pc.SD4).
-PROVEN_CHANNEL_SLOT = {1: 0, 2: 1, 5: 6, 6: 7}
-UNPROVEN_NOTE = "Slot-Zuordnung fuer diesen Kanal nicht per GUI belegt (belegt: Ausgang 1, 2, 5, 6)"
+# Ausgangskanal (GUI 1..10) -> Slot (0-basiert); nur per GUI belegte Eintraege (T42-Fotos: Band 1 = 200*(Slot+1) Hz).
+# Ausgang 9/10 sind NICHT Slot 4/5 (die GUI zeigt dort 'Flat'); vermutlich Slot 10/11, noch nicht belegt.
+PROVEN_CHANNEL_SLOT = {1: 0, 2: 1, 3: 2, 4: 3, 5: 6, 6: 7, 7: 8, 8: 9}
+UNPROVEN_NOTE = "Slot-Zuordnung fuer diesen Kanal nicht per GUI belegt (belegt: Ausgang 1-8)"
 
 MARKER_OFF = 127
 MARKER_BY_TYPE = {"peq": 134, "lowshelf": 133, "highshelf": 132}

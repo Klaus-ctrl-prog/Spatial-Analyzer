@@ -64,7 +64,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     sd4 = subparsers.add_parser(
         "mosconi-sd4",
-        help="Schreibt PEQ-Baender (Ausgang 1, 2, 5, 6) in eine KOPIE einer Mosconi-PICO-.SD4-Vorlage (nur Parameterbytes).",
+        help="Schreibt PEQ-Baender (Ausgang 1-8) in eine KOPIE einer Mosconi-PICO-.SD4-Vorlage (nur Parameterbytes).",
     )
     sd4.add_argument("template", help="Vorlage (.SD4, mit Mosconi-GUI V3.51 gespeichert); wird nie veraendert")
     sd4.add_argument("output", help="Zieldatei (.SD4); nie die Vorlage, vorhandene nur mit --overwrite")
