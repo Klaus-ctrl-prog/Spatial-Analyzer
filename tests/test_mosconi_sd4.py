@@ -203,3 +203,50 @@ def test_cli_writes_copy_and_refuses_unproven_channel(tmp_path, capsys):
     assert "Hinweis" in capsys.readouterr().out
     assert main(["mosconi-sd4", str(t), str(out), str(ok)]) == 1  # kein stilles Ueberschreiben
     assert read_sd4(t) == _template()
+
+
+def test_fractional_frequency_is_rounded_half_up_and_reported():
+    t = _template()
+    out, rep = patch_peq(t, {1: [{"fc_hz": 31.5, "q": 1.0, "gain_db": -3.0}, {"fc_hz": 32.5, "q": 1.0, "gain_db": -3.0}]})
+    assert _decode(out, 0, 0)[1] == 32 and _decode(out, 0, 1)[1] == 33  # nicht beide 32 (Banker-Rundung)
+    assert sum("ganze Hz" in a for a in rep.adjustments) == 2
+
+
+def test_integer_values_need_no_adjustment_and_shelf_is_flagged():
+    _, rep = patch_peq(_template(), {1: [{"fc_hz": 100, "q": 1.0, "gain_db": -3.0}]})
+    assert rep.adjustments == ()
+    _, rep2 = patch_peq(_template(), {1: [{"type": "lowshelf", "fc_hz": 48, "q": 1.0, "gain_db": -6.0}]})
+    assert any("Shelf" in a for a in rep2.adjustments)
+
+
+def test_cli_rejects_ambiguous_channel_keys(tmp_path):
+    import json
+
+    from spatial_analyzer.cli import main
+
+    t = tmp_path / "v.SD4"
+    write_sd4(t, _template())
+    band = [{"fc_hz": 100, "q": 1.0, "gain_db": 0.0}]
+    for keys in ({"1": band, "01": band}, {" 1": band}, {"+1": band}, {"1_0": band}):
+        j = tmp_path / "k.json"
+        j.write_text(json.dumps({"peq": keys}), encoding="utf-8")
+        out = tmp_path / "o.SD4"
+        assert main(["mosconi-sd4", str(t), str(out), str(j)]) == 1 and not out.exists()
+
+
+def test_failed_write_keeps_existing_file_and_leaves_no_temp(tmp_path, monkeypatch):
+    t = tmp_path / "v.SD4"
+    write_sd4(t, _template())
+    out = tmp_path / "out.SD4"
+    write_sd4(out, _template())
+    good = out.read_bytes()
+    import os as _os
+
+    def boom(*a, **k):
+        raise OSError("Platte voll")
+
+    monkeypatch.setattr(_os, "replace", boom)
+    with pytest.raises(OSError):
+        export_peq_sd4(t, out, {1: [{"fc_hz": 100, "q": 1.0, "gain_db": -3.0}]}, overwrite=True)
+    assert out.read_bytes() == good  # alte gute Datei unveraendert
+    assert not [p for p in tmp_path.iterdir() if p.name.startswith(".sd4_")]

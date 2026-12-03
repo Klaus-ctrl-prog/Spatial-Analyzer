@@ -26,6 +26,8 @@ einmal speichern, dann ans Geraet senden und danach nachmessen. `hardware_valida
 from __future__ import annotations
 
 import math
+import os
+import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -60,6 +62,7 @@ class Sd4Report:
     hardware_validated: bool = False
     channels: dict[int, int] = field(default_factory=dict)  # Kanal -> Zahl geschriebener Baender
     bands_written: int = 0
+    adjustments: tuple[str, ...] = ()  # Rundungen und Hinweise, die der Aufrufer sehen muss
     note: str = ("Nur Parameterbytes geschrieben. Datei in GUI V3.51 laden, einmal speichern, an das Geraet "
                  "senden, nachmessen. Keine Hardwarevalidierung.")
 
@@ -110,8 +113,17 @@ def _check_template(lines: list[str], slots: set[int]) -> None:
                 )
 
 
-def _encode_band(band: Any, where: str) -> tuple[int, int, int, int]:
-    """(Marker, Frequenz Hz, Q*1024, Gain*1024 als 16-Bit-Zweierkomplement)."""
+def _half_up(x: float) -> int:
+    return math.floor(x + 0.5)  # kaufmaennisch, nicht Python-Banker-Rundung (31,5 -> 32, 32,5 -> 33)
+
+
+def _encode_band(band: Any, where: str, notes: list[str] | None = None) -> tuple[int, int, int, int]:
+    """(Marker, Frequenz Hz, Q*1024, Gain*1024 als 16-Bit-Zweierkomplement).
+
+    Die Datei speichert die Frequenz in ganzen Hz (belegt); Abweichungen > 0,05 Hz bzw. > 0,001 bei Q und
+    Gain werden in `notes` gemeldet. Shelf: Marker und Gain sind belegt (T41), die Bedeutung von Q
+    (Flanke) nicht - das wird ebenfalls gemeldet.
+    """
     if not isinstance(band, dict) or not {"fc_hz", "gain_db", "q"} <= set(band) or set(band) - {"fc_hz", "gain_db", "q", "type"}:
         raise Sd4Error(f"{where}: Band braucht fc_hz, gain_db, q (optional type).")
     typ = band.get("type", "peq")
@@ -121,8 +133,15 @@ def _encode_band(band: Any, where: str) -> tuple[int, int, int, int]:
         v = band[key]
         if not _num(v) or not lo <= v <= hi:
             raise Sd4Error(f"{where}: {key} muss eine Zahl in [{lo:g}, {hi:g}] sein (erhalten: {v!r}).")
-    return (MARKER_BY_TYPE[typ], int(round(band["fc_hz"])), int(round(band["q"] * 1024)),
-            int(round(band["gain_db"] * 1024)) & 0xFFFF)
+    f, q, g = _half_up(band["fc_hz"]), _half_up(band["q"] * 1024), _half_up(band["gain_db"] * 1024)
+    if notes is not None:
+        if abs(f - band["fc_hz"]) > 0.05:
+            notes.append(f"{where}: fc {band['fc_hz']:g} Hz wird als {f} Hz gespeichert (Datei kennt nur ganze Hz).")
+        if abs(q / 1024 - band["q"]) > 0.001 or abs(g / 1024 - band["gain_db"]) > 0.001:
+            notes.append(f"{where}: Q/Gain auf 1/1024 gerundet ({q / 1024:.4f} / {g / 1024:.4f} dB).")
+        if typ != "peq":
+            notes.append(f"{where}: Shelf - Marker und Gain belegt, Bedeutung von Q (Flanke) nicht verifiziert.")
+    return MARKER_BY_TYPE[typ], f, q, g & 0xFFFF
 
 
 def patch_peq(lines: list[str], peq_by_channel: dict[int, list[dict[str, Any]]]) -> tuple[list[str], Sd4Report]:
@@ -144,7 +163,8 @@ def patch_peq(lines: list[str], peq_by_channel: dict[int, list[dict[str, Any]]])
         if not isinstance(bands, list) or len(bands) > BANDS_PER_SLOT:
             raise Sd4Error(f"Kanal {ch}: Bandliste fehlt oder hat mehr als {BANDS_PER_SLOT} Baender.")
         slots[ch] = PROVEN_CHANNEL_SLOT[ch]
-    encoded = {ch: [_encode_band(b, f"Kanal {ch} Band {i + 1}") for i, b in enumerate(bands)]
+    notes: list[str] = []
+    encoded = {ch: [_encode_band(b, f"Kanal {ch} Band {i + 1}", notes) for i, b in enumerate(bands)]
                for ch, bands in peq_by_channel.items()}
     _check_template(lines, set(slots.values()))
     out = list(lines)
@@ -162,7 +182,8 @@ def patch_peq(lines: list[str], peq_by_channel: dict[int, list[dict[str, Any]]])
             else:
                 out[p] = str(MARKER_OFF)
                 out[p + 7] = out[p + 8] = "0"
-    return out, Sd4Report(channels={ch: len(b) for ch, b in peq_by_channel.items()}, bands_written=written)
+    return out, Sd4Report(channels={ch: len(b) for ch, b in peq_by_channel.items()}, bands_written=written,
+                          adjustments=tuple(notes))
 
 
 def write_sd4(path: str | Path, lines: list[str], *, template: str | Path | None = None, overwrite: bool = False) -> Path:
@@ -171,11 +192,27 @@ def write_sd4(path: str | Path, lines: list[str], *, template: str | Path | None
     p = Path(path)
     if template is not None and p.resolve() == Path(template).resolve():
         raise Sd4Error("Ausgabe darf nicht die Vorlage sein (Original nie ueberschreiben).")
+    if p.exists() and not overwrite:
+        raise Sd4Error(f"{p} existiert bereits (overwrite=False).")
+    # Erst in eine Temp-Datei im Zielordner, dann atomar an den Zielort: ein Schreibfehler (z. B. Platte voll)
+    # hinterlaesst nie eine halbe Datei und zerstoert bei overwrite nicht die vorhandene gute Datei.
+    fd, tmp = tempfile.mkstemp(prefix=".sd4_", suffix=".tmp", dir=str(p.parent))
     try:
-        with open(p, "wb" if overwrite else "xb") as fh:
+        with os.fdopen(fd, "wb") as fh:
             fh.write(("\r\n".join(lines) + "\r\n").encode("ascii"))
-    except FileExistsError as exc:
-        raise Sd4Error(f"{p} existiert bereits (overwrite=False).") from exc
+        if overwrite:
+            os.replace(tmp, p)
+        else:
+            try:
+                os.link(tmp, p)  # scheitert, wenn das Ziel inzwischen existiert
+            except FileExistsError as exc:
+                raise Sd4Error(f"{p} existiert bereits (overwrite=False).") from exc
+            finally:
+                os.unlink(tmp)
+    except BaseException:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        raise
     return p
 
 

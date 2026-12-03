@@ -185,12 +185,17 @@ def _run_mosconi_sd4(template: str, output: str, peq_json: str, overwrite: bool)
             doc = json.load(fh)
         if not isinstance(doc, dict) or not isinstance(doc.get("peq"), dict):
             raise Sd4Error('JSON braucht das Feld "peq" (Objekt Kanal -> Bandliste).')
+        keys = list(doc["peq"])
+        if any(not (isinstance(k, str) and k.isascii() and k.isdigit() and k == str(int(k))) for k in keys):
+            raise Sd4Error('Kanalschluessel muessen Dezimalzahlen ohne fuehrende Null sein ("1", "5", ...).')
         peq = {int(k): v for k, v in doc["peq"].items()}
         report = export_peq_sd4(template, output, peq, overwrite=overwrite)
     except (Sd4Error, OSError, ValueError) as exc:
         print(f"Mosconi-SD4-Export nicht moeglich: {exc}")
         return 1
     print(f"SD4 geschrieben: {output} ({report.bands_written} Baender, Kanaele {sorted(report.channels)}).")
+    for adj in report.adjustments:
+        print(f"Anpassung: {adj}")
     print(f"Hinweis: {report.note}")
     return 0
 
