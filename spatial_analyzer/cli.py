@@ -59,7 +59,8 @@ def build_parser() -> argparse.ArgumentParser:
     apo.add_argument("export_json", help="Pfad zu filter_export_kef.json (aus 'analyze')")
     apo.add_argument("output", help="Zielpfad der APO-Textdatei")
     apo.add_argument("--allow-unreleased", action="store_true",
-                     help="Auch nicht freigegebene Exporte schreiben (mit '# NICHT FREIGEGEBEN'-Kopf, nur zur Sichtung)")
+                     help="Auch nicht freigegebene Exporte schreiben (nur zur Sichtung: Sperrzeile, Filter OFF, "
+                          "Dateiname mit _NICHT_FREIGEGEBEN)")
     apo.add_argument("--overwrite", action="store_true", help="Vorhandene Zieldatei ueberschreiben")
 
     sd4 = subparsers.add_parser(
@@ -166,14 +167,18 @@ def _run_saxx_preview(path: str) -> int:
 
 def _run_apo_export(path: str, output: str, allow_unreleased: bool, overwrite: bool) -> int:
     from spatial_analyzer.apo_export import ApoExportError, export_apo_txt
-    from spatial_analyzer.filter_export import FilterExportError, load_filter_export
+    from spatial_analyzer.filter_export import FilterExportError, is_device_released, load_filter_export
 
     try:
-        export_apo_txt(output, load_filter_export(path), allow_unreleased=allow_unreleased, overwrite=overwrite)
+        doc = load_filter_export(path)
+        written = export_apo_txt(output, doc, allow_unreleased=allow_unreleased, overwrite=overwrite)
+        released = is_device_released(doc)
     except (ApoExportError, FilterExportError, OSError, KeyError, TypeError, ValueError) as exc:
         print(f"APO-Export nicht moeglich: {exc}")
         return 1
-    print(f"APO-Datei geschrieben (Zielpfad {output}; nicht freigegebene Exporte tragen _NICHT_FREIGEGEBEN im Namen).")
+    print(f"APO-Datei geschrieben: {written}")
+    if not released:
+        print("Hinweis: NICHT FREIGEGEBEN - nur zur Sichtung; Filter stehen auf OFF, KEFplayer laedt die Datei nicht.")
     return 0
 
 

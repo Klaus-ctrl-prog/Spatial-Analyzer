@@ -14,7 +14,9 @@ Belegte Grundlage (lokale Entschluesselung, Tests T00-T42 mit GUI V3.51, 03.12.2
   Delay 1408 + 2*Slot (16 Bit, High zuerst, ms = Wert/192), Level 1280 + Slot ((24 - Wert)*0,5 dB),
   Phase = Bitfeld ab 1392 (Byte 1392 + Slot//8, Bit Slot%8, gesetzt = 180 Grad),
   Hoch-/Tiefpass-Block 2304 + 10*Slot: Byte 0 Typ HP (0xA0 + 4*Steilheit/6 + Charakteristik 0 Linkwitz,
-  1 Bessel, 2 Butterworth), Bytes 1-2 Hz, Byte 5 Typ TP, Bytes 6-7 Hz. Bytes 3/4 und 8/9 bleiben.
+  1 Bessel, 2 Butterworth, 3 Tschebyscheff; Steilheit 0 = aus, 6, 12, 18, 24 dB/Okt.), Bytes 1-2 Hz,
+  Byte 5 Typ TP, Bytes 6-7 Hz. Bytes 3/4 und 8/9 bleiben. 6/18 dB und Tschebyscheff per GUI belegt (T49);
+  Typ-Bytes, die nicht einzeln per GUI/Datei gesehen wurden, werden gemeldet (auch bei "aus").
 - Es werden NUR die Parameterbytes beschrieben; die Koeffizienten der Vorlage bleiben unveraendert.
   Die GUI rechnet sie beim Laden+Speichern neu (belegt durch T10, T40, T41).
 
@@ -214,6 +216,8 @@ def _encode_filter(spec: Any, where: str, notes: list[str]) -> tuple[int, int | 
     if typ not in FILTER_CHAR:
         raise Sd4Error(f"{where}: type muss einer von {tuple(FILTER_CHAR)} sein (linkwitz, bessel, butterworth, chebyshev).")
     byte = 0xA0 + 4 * (slope // 6) + FILTER_CHAR[typ]
+    if byte not in PROVEN_FILTER_TYPES:
+        notes.append(f"{where}: Typ-Byte {byte} folgt der Formel, ist aber nicht einzeln per GUI belegt.")
     if slope == 0:
         return byte, None
     fc = spec.get("fc_hz")
@@ -223,8 +227,6 @@ def _encode_filter(spec: Any, where: str, notes: list[str]) -> tuple[int, int | 
     f = _half_up(fc)
     if abs(f - fc) > 0.05:
         notes.append(f"{where}: fc {fc:g} Hz wird als {f} Hz gespeichert.")
-    if byte not in PROVEN_FILTER_TYPES:
-        notes.append(f"{where}: Typ-Byte {byte} folgt der Formel, ist aber nicht einzeln per GUI belegt.")
     return byte, f
 
 

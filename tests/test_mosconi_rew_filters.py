@@ -22,7 +22,19 @@ def test_passband_drops_outside_with_half_octave_margin_and_reports():
 
 def test_exact_duplicates_dropped_once():
     bands, dropped = peq_from_rew_filters([_f(1, 19897, -12, 1.0), _f(2, 19897, -12, 1.0)])
-    assert len(bands) == 1 and "Doppelter" in dropped[0]
+    assert len(bands) == 1 and "Doppelter von Filter 1" in dropped[0] and "REW wendet beide an" in dropped[0]
+
+
+@pytest.mark.parametrize("a,b", [
+    ((100.0, -3.0, 2.0), (100.04, -3.0, 2.0)),    # fc 0,04 Hz verschieden (frueher auf 0,1 Hz gerundet)
+    ((100.0, -3.0, 2.0), (100.0, -3.004, 2.0)),   # Gain 0,004 dB verschieden (frueher 0,01 dB)
+    ((100.0, -3.0, 2.0), (100.0, -3.0, 2.004)),   # Q 0,004 verschieden (frueher 0,01)
+])
+def test_near_but_different_filters_are_both_kept(a, b):
+    """Regression: gerundeter Doppelten-Schluessel verwarf verschiedene Filter."""
+    bands, dropped = peq_from_rew_filters([_f(1, *a), _f(2, *b)])
+    assert dropped == [] and len(bands) == 2
+    assert {(x["fc_hz"], x["gain_db"], x["q"]) for x in bands} == {a, b}
 
 
 def test_disabled_and_non_peaking_are_reported_not_used():

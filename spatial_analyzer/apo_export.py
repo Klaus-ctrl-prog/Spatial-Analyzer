@@ -20,17 +20,19 @@ Festlegungen (Issue #60, offene Punkte):
   verifiziert (KEFplayer vermerkt dasselbe). Die Pipeline erzeugt heute ohnehin keine Shelves.
 - Nur KEF-Satellitenziel; Subwoofer-/Auto-Ziele werden nie als APO exportiert.
 - Standard fail-closed: nur `approval.status == RELEASED` (SAFE) wird geschrieben.
-  Mit `allow_unreleased=True` entsteht eine Datei mit `#`-Kopfzeilen
-  "NICHT FREIGEGEBEN" (nur fuer Sichtung, nie fuer den Einsatz).
+  Mit `allow_unreleased=True` entsteht eine Datei nur fuer die Sichtung, nie fuer den Einsatz:
+  `#`-Kopfzeilen "NICHT FREIGEGEBEN", danach eine Sperrzeile `NICHT_FREIGEGEBEN: ...` ohne `#`
+  (KEFplayer `parse_apo` lehnt unbekannte Zeilen ab, die Datei ist dort nicht ladbar) und alle
+  Filterzeilen als `OFF` (Equalizer APO und KEFplayer ueberspringen OFF-Filter; APO ignoriert
+  unbekannte Zeilen, die Filter wirken dort also auch dann nicht). Werte bleiben lesbar.
 - Ein gemeinsamer Preamp vor den Kanaelen, so dass der hoechste Betragsgang
   beider Kanaele <= 0 dB ist. Er wird aus den bereits GERUNDETEN Filtern
   berechnet, damit die Rundung kein Clipping erzeugt.
 - Rundung: Fc und Gain auf 2, Q auf 3 Nachkommastellen (wie der REW-Export).
 - Delay wird nicht exportiert (nicht Teil des filter_export-Vertrags).
-- Freigegebene Dateien enthalten keine Kommentarzeilen (Parser-Toleranz fuer
-  `#` ist bei KEFplayer nicht belegt). Hinweis: KEFplayer liest `#`-Kopfzeilen ohne Fehler (geprueft
-  gegen `parse_apo`), eine nicht freigegebene Datei ist dort also ladbar. Deshalb traegt ihr Dateiname
-  immer `_NICHT_FREIGEGEBEN`.
+- Freigegebene Dateien enthalten keine Kommentarzeilen. KEFplayer liest `#`-Zeilen als Kommentar
+  (geprueft gegen `parse_apo`, 03.12.2026); ein Kopfkommentar allein wuerde eine nicht freigegebene
+  Datei also nicht sperren. Deshalb Sperrzeile + `OFF` (oben) und `_NICHT_FREIGEGEBEN` im Dateinamen.
 - Ein freigegebener, absichtlich flacher Export (keine Filter) ist kein APO-Export (Fehler).
 """
 
@@ -62,8 +64,11 @@ def _rounded_filters(items: list[dict[str, Any]]) -> list[PeakingFilter]:
     return out
 
 
-def _filter_line(index: int, f: PeakingFilter) -> str:
-    return f"Filter {index}: ON {_APO_TYPE_CODE[f.type]} Fc {f.fc:.2f} Hz Gain {f.gain_db:.2f} dB Q {f.q:.3f}"
+UNRELEASED_GUARD_LINE = "NICHT_FREIGEGEBEN: Sperrzeile - diese Datei nicht laden (nur Sichtung)"
+
+
+def _filter_line(index: int, f: PeakingFilter, state: str = "ON") -> str:
+    return f"Filter {index}: {state} {_APO_TYPE_CODE[f.type]} Fc {f.fc:.2f} Hz Gain {f.gain_db:.2f} dB Q {f.q:.3f}"
 
 
 def build_apo_text(doc: Any, *, allow_unreleased: bool = False) -> str:
@@ -93,18 +98,25 @@ def build_apo_text(doc: Any, *, allow_unreleased: bool = False) -> str:
         lines += [
             "# NICHT FREIGEGEBEN - nur zur Sichtung, nicht fuer den Einsatz.",
             f"# approval={doc['approval']['status']} do_no_harm={doc['approval']['do_no_harm']}",
+            "# Alle Filter stehen auf OFF; die naechste Zeile sperrt das Laden im KEFplayer.",
+            UNRELEASED_GUARD_LINE,
         ]
+    state = "ON" if released else "OFF"
     lines.append(f"Preamp: {preamp:.2f} dB")
     for name, filters in channels.items():
         if not filters:
             continue
         lines.append(f"Channel: {name}")
-        lines += [_filter_line(i, f) for i, f in enumerate(filters, start=1)]
+        lines += [_filter_line(i, f, state) for i, f in enumerate(filters, start=1)]
     return "\n".join(lines) + "\n"
 
 
-def export_apo_txt(path: str | Path, doc: Any, *, allow_unreleased: bool = False, overwrite: bool = False) -> str:
-    """Schreibt den APO-Text (UTF-8, LF). Ueberschreibt nur mit `overwrite=True`."""
+def export_apo_txt(path: str | Path, doc: Any, *, allow_unreleased: bool = False, overwrite: bool = False) -> Path:
+    """Schreibt den APO-Text (UTF-8, LF) und gibt den TATSAECHLICH geschriebenen Pfad zurueck.
+
+    Nicht freigegebene Exporte landen unter `<stem>_NICHT_FREIGEGEBEN<suffix>`. Ueberschreibt nur mit
+    `overwrite=True`.
+    """
     text = build_apo_text(doc, allow_unreleased=allow_unreleased)
     p = Path(path)
     if not is_device_released(doc) and "NICHT_FREIGEGEBEN" not in p.stem:
@@ -114,4 +126,4 @@ def export_apo_txt(path: str | Path, doc: Any, *, allow_unreleased: bool = False
             fh.write(text)
     except FileExistsError as exc:
         raise ApoExportError(f"{p} existiert bereits (overwrite=False).") from exc
-    return text
+    return p
