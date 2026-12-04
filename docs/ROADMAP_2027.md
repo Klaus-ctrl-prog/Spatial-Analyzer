@@ -333,6 +333,8 @@ Der Stufe-B-Nachweis weist Ebene 3 und Ebene 4 getrennt aus. Nur so ist erkennba
 
 **Rahmen.** Eigene Kampagne, Portzustand fest (siehe Reihenfolge), alle Einstellungen von KEF und Saxx fest und im Notes-Feld jeder Messung vermerkt, UMIK-1 90 Grad, gleiche Sweep-Einstellungen, gleiche Lautstaerke. Die Archivmessungen (Jan-Feb 2026) sind nicht verwendbar: Portzustand, Zeitreferenz und KEF-Lautstaerke fehlen.
 
+> **Abgrenzung (04.12.2026):** MIMO2703 ist eine **eigene, spätere Kampagne** mit eigener Punktliste (11 Positionen). Sie ersetzt nicht den Messplan der Heimmessung (raum_akustik.md Rev. 27/28: P01–P07, dazu P08/P09 nur Modalfit). Die Nummern `P01`–`P11` hier sind **nicht** automatisch dieselben Orte wie dort; vor der Kampagne die Zuordnung festlegen und dokumentieren.
+
 **33 Einzel-Impulsantworten.**
 - `MIMO_KL_P01` bis `MIMO_KL_P11` (KEF links allein), `MIMO_KR_P01` bis `MIMO_KR_P11` (KEF rechts allein), `MIMO_SAXX_P01` bis `MIMO_SAXX_P11` (Saxx allein).
 - 11 Positionen = Sofamitte plus 10 Wedelpunkte, Punktliste und Skizze vorab festlegen. Dieselbe Position traegt fuer alle drei Quellen dieselbe Nummer **[Vorschlag, konsistent zur Wedelserie]**.
