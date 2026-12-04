@@ -67,7 +67,7 @@ Prinzip: Jeder Lautsprecher spielt nur einen Ton. In keinem Lautsprecher können
 
 ## E. Temperatur und Wiederholbarkeit
 
-1. **Raumtemperatur** zu Beginn und am Ende notieren, z. B. in den Notizen der ersten und letzten Messung. Die Modenfrequenzen verschieben sich um etwa 0,09 %/K.
+1. **Raumtemperatur** zu Beginn und am Ende notieren, z. B. in den Notizen der ersten und letzten Messung. Die Modenfrequenzen verschieben sich wie die Schallgeschwindigkeit um etwa 0,18 %/K (c = 331,3 + 0,606·ϑ m/s; korrigiert 04.12.2026, vorher irrtümlich 0,09 %/K), bei 50 Hz also etwa 0,09 Hz je Kelvin.
 2. **Wiederholbarkeit ohne Bewegen** kommt aus vorhandenen Messungen, nicht aus eigenen Sweeps:
    - im Bass aus dem Vorab-Check an `P01` (Phasenkorrektur EIN/AUS, je 3 Wiederholungs-Sweeps; raum_akustik.md 16.3),
    - bei 300–600 Hz aus Teil C (`MK_1m_A` gegen `MK_1m_B`).
