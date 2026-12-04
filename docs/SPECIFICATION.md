@@ -68,8 +68,8 @@
 2. Kalibrierung des Reflexions-Schwellenwerts (`ETC`) anhand realer Wohnzimmer-Messdaten.
 3. Klärung eines optionalen späteren Car-Audio-Exports (`Mosconi-DSP` mit Laufzeit in `ms`/`cm` und Phasentabelle).
 4. Validierung des `.mdat`-Parsers mit einer echten, unveränderten REW-`.mdat`-Datei aus unserem Bestand sowie Abgleich gegen REW-Text-Exporte (spätestens ab März 2027).
-5. Export-Review PR #81 (03.12.2026), ungeprüft: Wie Equalizer APO die Sperrzeile `NICHT_FREIGEGEBEN:` einer Sichtungsdatei behandelt (Annahme: unbekannte Zeile wird ignoriert); die `Preamp`-Zeile bleibt dort aktiv, kann aber nur absenken (Filter `OFF`) und bleibt deshalb vorerst stehen.
-6. REW-Filterübernahme (`rew_filters.py`): exakte Doppelte wendet REW beide an, wir übernehmen bewusst nur einen und melden den anderen; eine Bestätigung durch den Aufrufer ist nicht erzwungen. Vor der Anbindung an Produktivcode entscheiden (verwerfen, addieren oder nur nach Bestätigung).
+5. Export-Review PR #81 (03.12.2026), ungeprüft: Die Sperrzeile ist nur für den KEFplayer belegt (er lehnt sie ab), keine universelle Schutzmaßnahme. Wie Equalizer APO die Sperrzeile `NICHT_FREIGEGEBEN:` einer Sichtungsdatei behandelt (Annahme: unbekannte Zeile wird ignoriert); die `Preamp`-Zeile bleibt dort aktiv, kann aber nur absenken (Filter `OFF`) und bleibt deshalb vorerst stehen.
+6. ~~REW-Filterübernahme: Umgang mit exakten Doppelten.~~ Entschieden 04.12.2026: `rew_filters.py` übernimmt exakte Doppelte standardmäßig beide (REW-Semantik, Wirkung addiert sich) und meldet sie; entfernt wird nur mit ausdrücklicher Bestätigung (`drop_exact_duplicates=True`). Die Anbindung an Produktivcode muss diese Bestätigung als bewusste Nutzerentscheidung führen.
 
 ## 4. Dein konkreter Start-Auftrag für Phase 1
 Bitte richte jetzt das Repository `Klaus-ctrl-prog/Spatial-Analyzer` sauber ein und setze **Phase 1** um:

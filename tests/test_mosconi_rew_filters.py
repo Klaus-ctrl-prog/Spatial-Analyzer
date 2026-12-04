@@ -20,9 +20,32 @@ def test_passband_drops_outside_with_half_octave_margin_and_reports():
     assert len(dropped) == 3 and "21 Hz" in dropped[0]
 
 
-def test_exact_duplicates_dropped_once():
-    bands, dropped = peq_from_rew_filters([_f(1, 19897, -12, 1.0), _f(2, 19897, -12, 1.0)])
-    assert len(bands) == 1 and "Doppelter von Filter 1" in dropped[0] and "REW wendet beide an" in dropped[0]
+def test_exact_duplicates_kept_by_default_and_reported():
+    """Entscheidung 04.12.2026: REW-Semantik (beide wirken) bleibt erhalten, nur Hinweis."""
+    bands, notes = peq_from_rew_filters([_f(1, 19897, -12, 1.0), _f(2, 19897, -12, 1.0)])
+    assert len(bands) == 2 and len(notes) == 1
+    assert "Doppelter von Filter 1" in notes[0] and "beide uebernommen" in notes[0]
+
+
+def test_exact_duplicates_dropped_only_on_confirmation():
+    flt = [_f(1, 19897, -12, 1.0), _f(2, 19897, -12, 1.0), _f(3, 19897, -12, 1.0)]
+    bands, notes = peq_from_rew_filters(flt, drop_exact_duplicates=True)
+    assert len(bands) == 1 and len(notes) == 2
+    assert all("Doppelter von Filter 1" in n and "auf Bestaetigung weggelassen" in n for n in notes)
+
+
+def test_kept_duplicates_count_towards_band_limit():
+    flt = [_f(i, 100 + 50 * i) for i in range(1, 11)] + [_f(11, 150)]  # Filter 11 = Doppelter von Filter 1
+    with pytest.raises(RewFilterError, match="11 Baender"):
+        peq_from_rew_filters(flt)
+    bands, _ = peq_from_rew_filters(flt, drop_exact_duplicates=True)
+    assert len(bands) == 10
+
+
+@pytest.mark.parametrize("value", [1, "ja", None])
+def test_drop_flag_must_be_bool(value):
+    with pytest.raises(RewFilterError, match="drop_exact_duplicates"):
+        peq_from_rew_filters([], drop_exact_duplicates=value)
 
 
 @pytest.mark.parametrize("a,b", [

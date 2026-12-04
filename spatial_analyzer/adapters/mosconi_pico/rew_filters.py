@@ -1,18 +1,16 @@
 """REW-Filterliste (GET /measurements/<id>/filters) -> PEQ-Bandliste fuer den SD4-Schreiber.
 
 Reine Umformung, keine Filterberechnung. Nimmt nur aktive Peaking-Filter (REW-Typ "PK") und laesst
-Baender weg, die ausserhalb des Durchlassbereichs des Wegs liegen (dort wirkt die Weiche ohnehin),
-sowie exakte Doppelte. Alles Weggelassene wird zurueckgegeben, damit der Aufrufer es sieht.
+Baender weg, die ausserhalb des Durchlassbereichs des Wegs liegen (dort wirkt die Weiche ohnehin).
+Alles Weggelassene oder Auffaellige wird als Meldung zurueckgegeben, damit der Aufrufer es sieht.
 
-Doppelte: nur bei exakt gleichen Werten (fc, gain, q wie von REW geliefert). Nahe, aber verschiedene
-Filter (z. B. 100,04 Hz gegen 100,0 Hz) sind verschiedene Filter und bleiben beide erhalten. Sie koennen im
-SD4 gleich quantisiert werden (ganze Hz, Q/Gain in 1/1024); `patch_peq` meldet solche nach der Quantisierung
-identischen Baender in `adjustments` (die Rundungsmeldung allein greift erst ab 0,05 Hz Abweichung).
-
-Bewusste Abweichung, offene Designfrage: REW wendet auch exakte Doppelte beide an (Wirkung addiert sich);
-hier wird nur einer uebernommen und der andere in der Weggelassen-Liste gemeldet. Eine Bestaetigung durch den
-Aufrufer wird NICHT erzwungen; Produktivcode ruft diese Funktion noch nicht auf. Vor einer Anbindung klaeren,
-ob Doppelte verworfen, addiert oder nur nach Bestaetigung verworfen werden.
+Doppelte (entschieden 04.12.2026): REW wendet exakt gleiche Filter beide an (Wirkung addiert sich). Standard
+ist deshalb "erhalten": beide werden uebernommen und als Hinweis gemeldet. Entfernt wird ein exakter Doppelter
+nur, wenn der Aufrufer es mit `drop_exact_duplicates=True` ausdruecklich bestaetigt (dann Meldung
+"weggelassen"). Doppelt heisst exakt gleiche Werte (fc, gain, q wie von REW geliefert). Nahe, aber verschiedene
+Filter (z. B. 100,04 Hz gegen 100,0 Hz) sind keine Doppelten. Sie koennen im SD4 gleich quantisiert werden
+(ganze Hz, Q/Gain in 1/1024); `patch_peq` meldet solche nach der Quantisierung identischen Baender in
+`adjustments` (die Rundungsmeldung allein greift erst ab 0,05 Hz Abweichung).
 
 Grenzen (fail-closed, RewFilterError): nicht endliche Werte, bool statt Zahl, und mehr als
 `BANDS_PER_SLOT` (10, SD4-Dateikapazitaet je Kanal) uebrig bleibende Baender - nichts wird still abgeschnitten.
@@ -33,8 +31,12 @@ class RewFilterError(ValueError):
 
 
 def peq_from_rew_filters(filters: list[dict[str, Any]], *, passband_hz: tuple[float, float] | None = None,
-                         margin: float = HALF_OCTAVE) -> tuple[list[dict[str, float]], list[str]]:
-    """Gibt (Bandliste fuer `export_sd4(peq=...)`, Liste der weggelassenen Filter mit Grund) zurueck.
+                         margin: float = HALF_OCTAVE, drop_exact_duplicates: bool = False,
+                         ) -> tuple[list[dict[str, float]], list[str]]:
+    """Gibt (Bandliste fuer `export_sd4(peq=...)`, Meldungen zu weggelassenen oder auffaelligen Filtern) zurueck.
+
+    Exakte Doppelte bleiben standardmaessig beide erhalten (wie in REW) und zaehlen zur Bandgrenze; nur mit
+    `drop_exact_duplicates=True` (ausdrueckliche Bestaetigung des Aufrufers) wird der zweite weggelassen.
 
     Ohne `passband_hz` wird nichts wegen der Lage weggelassen. Mit Durchlassbereich (lo, hi) bleiben Filter
     mit lo/margin <= fc <= hi*margin (Standard: eine halbe Oktave Spielraum).
@@ -47,6 +49,8 @@ def peq_from_rew_filters(filters: list[dict[str, Any]], *, passband_hz: tuple[fl
             raise RewFilterError("passband_hz muss (unten, oben) mit 0 < unten < oben sein.")
         if not isinstance(margin, (int, float)) or margin < 1:
             raise RewFilterError("margin muss >= 1 sein.")
+    if not isinstance(drop_exact_duplicates, bool):
+        raise RewFilterError("drop_exact_duplicates muss True oder False sein.")
     bands: list[dict[str, float]] = []
     dropped: list[str] = []
     seen: dict[tuple[float, float, float], Any] = {}
@@ -76,10 +80,13 @@ def peq_from_rew_filters(filters: list[dict[str, Any]], *, passband_hz: tuple[fl
             continue
         key = (fc, gain, q)  # exakt, nicht gerundet: nahe, verschiedene Filter sind keine Doppelten
         if key in seen:
-            dropped.append(f"Filter {idx}: exakter Doppelter von Filter {seen[key]} ({fc:g} Hz, {gain:g} dB, Q {q:g}); "
-                           "REW wendet beide an, hier nur einmal uebernommen - pruefen")
-            continue
-        seen[key] = idx
+            what = f"Filter {idx}: exakter Doppelter von Filter {seen[key]} ({fc:g} Hz, {gain:g} dB, Q {q:g}); "
+            if drop_exact_duplicates:
+                dropped.append(what + "auf Bestaetigung weggelassen (REW wendet beide an)")
+                continue
+            dropped.append(what + "beide uebernommen wie in REW (Wirkung addiert sich) - pruefen")
+        else:
+            seen[key] = idx
         bands.append({"fc_hz": fc, "gain_db": gain, "q": q})
     if len(bands) > BANDS_PER_SLOT:
         raise RewFilterError(f"{len(bands)} Baender uebrig, die SD4-Datei fasst {BANDS_PER_SLOT} je Kanal; "
