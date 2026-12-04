@@ -37,7 +37,7 @@ Prinzip: Bleibt die Ansteuerung gleich, bleibt auch der relative Klirr des Lauts
 5. Entscheidungsregel. Benötigt werden:
    - ΔL: Zunahme des Schalldrucks am Mikrofon von 1 m auf 0,5 m (gemessen, etwa 6 dB)
    - ΔHn: Änderung der Harmonischen n relativ zur Grundwelle in dB
-   - R: Wiederholbarkeit aus `MK_1m_A` gegen `MK_1m_B` (größte Abweichung von Hn relativ im Band; ersatzweise ±1 dB)
+   - R: Wiederholbarkeit aus `MK_1m_A` gegen `MK_1m_B`: `python -m rew_distortion.compare --reference-uuid <UUID MK_1m_A> --uuid <UUID MK_1m_B> --out <Ordner>`, größter Wert „ΔHn Max (dB)“ in den Bändern zwischen 300 Hz und 2 kHz. Diesen Wert an `chain_check` als `--repeatability-db` übergeben (ohne Angabe gilt der Ersatzwert 1 dB). Ob R und die Schwellen taugen, wird erst an diesen echten Messungen beurteilt (rew-distortion-analyzer Spezifikation §13)
 
    Bewertung:
    - |ΔHn| ≤ R: Der Klirr stammt vom **Lautsprecher**.
