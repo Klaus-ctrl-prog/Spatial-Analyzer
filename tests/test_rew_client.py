@@ -249,7 +249,6 @@ class TestReadOnlyRewClientWithMockedTransport:
             )
 
     def test_non_200_status_raises_rew_api_error(self, monkeypatch):
-        import requests
 
         client = ReadOnlyRewClient()
 

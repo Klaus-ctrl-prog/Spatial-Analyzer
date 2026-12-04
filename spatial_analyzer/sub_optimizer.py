@@ -45,7 +45,7 @@ reales Fahrzeug- oder Wohnzimmerverhalten, und kein Beleg dafuer, dass
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 import numpy as np
 
