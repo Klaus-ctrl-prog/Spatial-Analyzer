@@ -40,7 +40,7 @@
 
 ### D. Gesamtspektrum-Analyse (`20 Hz – 20 kHz`) & 4 Profi-Erweiterungen
 1. **Bassresonanz- & Abklinganalyse (`20–200 Hz`):**
-   - Kombination aus Peak-Prominenz, Q-Faktor, räumlicher Häufigkeit über alle 11 Positionen, echtem Ausschwingverhalten (`Waterfall` / `CSD` aus der Impulsantwort, Bewertung angelehnt an perzeptive Hörschwellen nach *Fazenda, Stephenson & Goldberg 2015, JASA*) und Abgleich mit den Raummaßen (`5,72 × 3,72 × 2,40 m`).
+   - Kombination aus Peak-Prominenz, Q-Faktor, räumlicher Häufigkeit über alle gemessenen Positionen (Messplan P01–P07, Auswertung ab 3), echtem Ausschwingverhalten (`Waterfall` / `CSD` aus der Impulsantwort, Bewertung angelehnt an perzeptive Hörschwellen nach *Fazenda, Stephenson & Goldberg 2015, JASA*) und Abgleich mit den Raummaßen (`5,72 × 3,72 × 2,40 m`).
 2. **Dritte Prüfebene (`L + R` Summenmessung an Sofamitte):**
    - Primär reale akustische `L + R`-Summenmessung plus komplexe `L + R`-Addition aus den Einzelmessungen als Konsistenz-Check für Interferenzen im Bereich `20–80 Hz`.
 3. **Frequenzabhängige Fensterung (`FDW`):**
@@ -54,7 +54,7 @@
 - Aus zeitlich konsistenten Einzelmessungen (`L`, `R`, `Saxx` mit Timing-Referenz) berechnet eine vektorisierte `numpy`-Suche im Übergangsbereich (`50–120 Hz`) die komplexe Addition:
   `H_Gesamt(f, g, τ, p) = H_LR(f) + p * 10^(g/20) * H_Sub(f) * exp(-j * 2 * pi * f * τ)`
 - **3D-Suchraum:** Pegel `g ∈ [-6, +6] dB`, Delay `τ ∈ [0, 20] ms`, Polarität `p ∈ {0°, 180°}`.
-- **Zielfunktion (als bewusst gewählte Modell-Gewichtung gekennzeichnet):** `70 %` RMSE zur Zielkurve + `30 %` räumliche Streuung über alle 11 Positionen; bekannte Modenbänder (`60–62 Hz`) werden getrennt markiert, damit Interferenzen nicht als behobene Raummoden fehlinterpretiert werden.
+- **Zielfunktion (als bewusst gewählte Modell-Gewichtung gekennzeichnet):** `70 %` RMSE zur Zielkurve + `30 %` räumliche Streuung über alle gemessenen Positionen; bekannte Modenbänder (`60–62 Hz`) werden getrennt markiert, damit Interferenzen nicht als behobene Raummoden fehlinterpretiert werden.
 
 ### F. Zielkurve, Export-Module & Berichte
 - **Zielkurve & Sicherheitsregeln:** Konfigurierbare psychoakustische Raum-Zielkurve (sanfter Bassanstieg unter 150 Hz, leichter Höhenabfall ab 2 kHz; als Modell gekennzeichnet), *Cut-only*-Regel im Modenbereich (`20–200 Hz`, keine schmalen Boosts in Auslöschungen) und begrenzte Filtergüte `Q` im Mittel-/Hochton.
