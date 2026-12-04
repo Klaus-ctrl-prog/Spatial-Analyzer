@@ -1,6 +1,6 @@
 # Zusatzmessungen zu Hause (Messkette und Wiederholbarkeit)
 
-Stand: 30.11.2026 (verschlankt). Diese Messungen kommen zusätzlich zur Messung mit mehreren Positionen.
+Stand: 04.12.2026 (live_check je Sweep in C ergänzt; verschlankt 30.11.2026). Diese Messungen kommen zusätzlich zur Messung mit mehreren Positionen.
 
 **Pflicht: nur C (3 Sweeps) und E (1 Sweep plus Temperatur), etwa 10 Minuten.** D, F und G sind optional bzw. nur bei Bedarf (siehe jeweiliger Abschnitt). Sie dienen als Grundlage für:
 - die Gegenprüfung der Klirrdaten im rew-distortion-analyzer (Issue #2),
@@ -24,6 +24,12 @@ Prinzip: Bleibt die Ansteuerung gleich, bleibt auch der relative Klirr des Lauts
    Ein zweiter Pegeldurchgang ist nicht nötig: Der Abstand erzeugt den Pegelsprung am Mikrofon bereits, und das Auswertetool (rew-distortion-analyzer `chain_check`) braucht genau ein Paar nah/fern.
 
    Bei diesen Pegeln ist der Eigenklirr des UMIK-1 wahrscheinlich klein. Das erwartete Ergebnis ist deshalb „Lautsprecher“. Genau das soll der Test belegen: Bei unseren Hörpegeln verfälscht die Messkette nichts.
+   **Direkt nach jedem der drei Sweeps** (vor dem nächsten Sweep, keine REW-Einstellung dazwischen ändern):
+   1. Die gerade gemessene Messung in REW **anklicken (auswählen)**. Sonst kann REW über die API einen veralteten dBFS-THD-Wert liefern (rew-distortion-analyzer PR #8).
+   2. `python -m rew_distortion.live_check --uuid <UUID> --settings --out <Messdaten-Ordner>/live_<Titel>` ausführen. Die UUID steht unter `http://127.0.0.1:4735/measurements`.
+
+   Warum sofort: `--settings` hält die **aktuellen** REW-Einstellungen fest (Eingangs-/Ausgangs-Polynom, Full Scale, Kalibrierung). REW speichert sie nicht je Messung; nachträglich lassen sie sich nicht rekonstruieren. Die RTA-Distortion-Compensation ist nicht in der API, ihren Zustand von Hand notieren.
+
 4. Auswertung nur dort, wo **ein** Treiber Grundwelle und Harmonische abstrahlt.
    - Die Grundwelle liegt bei 300–600 Hz, wenn die Trennfrequenz der KEF laut Datenblatt ≥ 2 kHz ist. Dann liegt auch H3 noch darunter.
    - Den Bass nicht verwenden, dort dominiert der Raum.
