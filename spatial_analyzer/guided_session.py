@@ -485,7 +485,7 @@ START_CHECKLIST: tuple[str, ...] = (
     "REW: Acoustic Timing Reference auf linken Hochtoener + 'Adjust clock with acoustic ref'.",
     "REW: kein FDW/MTW im IR-Fenster.",
     "Stabilitaetstest vorher gemacht? (Option --stabilitaetstest, Starter Option 8)",
-    "Zeitbasis-Test (optional, direkt nach Block 1, entfaellt bei Zeitnot): 10 Sweeps P01-P08-P01 direkt "
+    "Zeitbasis-Test (PFLICHT seit raum_akustik Rev. 36, direkt nach Block 1): 10 Sweeps P01-P08-P01 direkt "
     "in REW, als 'Zeitbasis-Test.mdat' gespeichert; Ablauf: Startanleitung, Kontrollinstanz "
     "ZEITBASIS_TEST_SPEZIFIKATION.md",
     "Koordinaten (cm) aller Positionen und der Mitte beider Hochtoener sowie Raumtemperatur notiert "
