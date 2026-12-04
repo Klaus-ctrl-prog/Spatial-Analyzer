@@ -54,19 +54,14 @@ import numpy as np
 
 from spatial_analyzer.averaging import average_variant_b, energetic_mean_db, spread_metrics
 from spatial_analyzer.bass_resonance import (
-    compare_to_room_model,
     evaluate_decay_against_threshold,
     find_peak_candidates,
     validated_decay_time,
-    spatial_consistency,
 )
-from spatial_analyzer.biquad_preview import PeakingFilter
 from spatial_analyzer.complex_response import to_complex
 from spatial_analyzer.etc import classify_bass_dip
 from spatial_analyzer.eq_solver import (
-    EqProposal,
     ModeConfirmation,
-    NoHarmResult,
     NoHarmStatus,
     inconclusive_result,
     propose_broadband_correction,

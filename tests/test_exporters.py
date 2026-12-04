@@ -1,6 +1,5 @@
 import json
 
-import numpy as np
 import pytest
 
 from spatial_analyzer.biquad_preview import PeakingFilter

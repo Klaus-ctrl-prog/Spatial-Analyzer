@@ -9,7 +9,6 @@ from spatial_analyzer.guided_session import (
     BLOCKS,
     MANIFEST_VERSION,
     PROFILES,
-    IdDetectionResult,
     ManifestReadError,
     OperatingState,
     OperatingStateError,
@@ -2396,7 +2395,7 @@ class TestStabilityReviewFixes:
 # REW-Version im Manifest (01.12.2026)
 # ---------------------------------------------------------------------------
 
-from spatial_analyzer.guided_session import SessionManifest, record_rew_version  # noqa: E402
+from spatial_analyzer.guided_session import record_rew_version  # noqa: E402
 
 
 class _VersionClient(_FakeClient):

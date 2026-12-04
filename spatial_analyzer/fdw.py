@@ -113,7 +113,6 @@ def apply_fdw(
         if segment.size == 0:
             result[i] = 0.0
             continue
-        taper = np.hanning(2 * max(segment.size, 2))[: segment.size] if segment.size > 1 else np.array([1.0])
         # Hanning-Fenster ist symmetrisch; fuer eine einseitige (kausale)
         # Ausblendung wird nur die abfallende zweite Haelfte genutzt, der
         # Anfang (Direktschall-Peak) bleibt ungedaempft.

@@ -62,7 +62,8 @@ def test_data_digest_is_deterministic_and_sensitive():
     base = d(f, ["a", "b", "c"], l, l, np.zeros(5))
     assert base == d(f.copy(), ["a", "b", "c"], l.copy(), l.copy(), -np.zeros(5))  # -0.0 == 0.0
     assert base != d(f, ["a", "c", "b"], l, l, np.zeros(5))  # Positionsreihenfolge
-    l2 = l.copy(); l2[1, 2] += 1e-9
+    l2 = l.copy()
+    l2[1, 2] += 1e-9
     assert base != d(f, ["a", "b", "c"], l2, l, np.zeros(5))  # Messwert
     assert base != d(f, ["a", "b", "c"], l, l, np.full(5, 0.1))  # Zielkurve
     assert base != d(f, ["a", "b", "c"], l, l, None)
