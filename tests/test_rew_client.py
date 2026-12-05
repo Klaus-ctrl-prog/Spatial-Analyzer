@@ -359,3 +359,35 @@ class TestGetDistortionSettings:
             "input_polynomial": None,
             "output_polynomial": None,
         }
+
+
+class TestFindRewBaseUrl:
+    def test_skips_busy_ports_and_returns_first_rew(self, monkeypatch):
+        import requests as _requests
+
+        from spatial_analyzer import rew_client
+
+        class _R:
+            def __init__(self, code, text):
+                self.status_code, self.text = code, text
+
+        def fake_get(url, timeout):
+            if ":4735/" in url:
+                raise _requests.ConnectionError("belegt")
+            if ":4736/" in url:
+                return _R(404, "fremder Dienst")
+            return _R(200, '{"message": "5.40 Beta 154 API 0.9.9"}')
+
+        monkeypatch.setattr(rew_client.requests, "get", fake_get)
+        assert rew_client.find_rew_base_url() == "http://localhost:4737"
+
+    def test_none_when_nothing_answers(self, monkeypatch):
+        import requests as _requests
+
+        from spatial_analyzer import rew_client
+
+        def fake_get(url, timeout):
+            raise _requests.ConnectionError("aus")
+
+        monkeypatch.setattr(rew_client.requests, "get", fake_get)
+        assert rew_client.find_rew_base_url() is None
