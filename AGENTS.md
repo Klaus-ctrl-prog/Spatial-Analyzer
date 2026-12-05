@@ -64,7 +64,7 @@
 
 ## 3. Git- & Sicherheitsregeln (verbindlich)
 1. **Branch-Schutz:** Entwicklung ausschließlich auf Arbeits-Branches. Kein direkter Push in `main`; Merge in `main` ausschließlich durch den Projektleiter.
-2. **Strikt `GET-only`:** `ReadOnlyRewClient` führt ausschließlich `GET`-Anfragen aus. Keine Schreib-, Sweep- oder Konfigurationsänderungen in REW auslösen.
+2. **Strikt `GET-only`:** `ReadOnlyRewClient` führt ausschließlich `GET`-Anfragen aus. Keine Schreib-, Sweep- oder Konfigurationsänderungen in REW auslösen **Einzige Ausnahme (05.12.2026, Nutzerentscheidung):** `rew_notes_writer.RewNotesWriter` setzt in der geführten Session Name und Notes der gerade erkannten Messung (`PUT /measurements/<uuid>`, nur `title`/`notes`, mit Rücklese-Prüfung). Grund: alle Mess- und Geräteeinstellungen (KEF, Saxx) müssen an der Messung in der `.mdat` stehen. Weitere Schreibzugriffe nur mit neuer Entscheidung.
 3. **Do-No-Harm-Gate:** Die Prüflogik (`SAFE`, `UNSAFE`, `INCONCLUSIVE`) in `eq_solver.py` und `pipeline.py` bleibt unverändert; nicht freigegebene Zustände müssen Exporte blockieren.
 4. **Datenschutz & `.gitignore`:** Niemals Original-Executables (`.exe`), Firmware-Dumps oder echte Subwoofer-Backups (`.datdsp`, `.datgrp`) committen oder in öffentliche Repositories laden. Tests nutzen ausschließlich synthetische Testvektoren.
 

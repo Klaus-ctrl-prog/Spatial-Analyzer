@@ -1,0 +1,178 @@
+"""Tests fuer den eng begrenzten REW-Schreibzugriff (nur title/notes)."""
+
+from __future__ import annotations
+
+import pytest
+
+from spatial_analyzer.guided_session import PROFILES, load_manifest, run_guided_session
+from spatial_analyzer.rew_client import RewApiError
+from spatial_analyzer.rew_notes_writer import RewNotesWriter
+from tests.test_guided_session import _scripted_client
+
+
+class _Resp:
+    def __init__(self, status_code=200, text=""):
+        self.status_code = status_code
+        self.text = text
+
+
+class _Session:
+    def __init__(self, status_code=200):
+        self.calls = []
+        self._status = status_code
+
+    def request(self, **kwargs):
+        self.calls.append(kwargs)
+        return _Resp(self._status, "boom")
+
+
+class _Reader:
+    def __init__(self, meta=None, error=None):
+        self._meta = meta or {}
+        self._error = error
+
+    def get_measurement_meta(self, uuid):
+        if self._error:
+            raise self._error
+        return self._meta
+
+
+class TestRewNotesWriter:
+    def test_put_only_title_and_notes_by_uuid_and_verify(self):
+        session = _Session()
+        writer = RewNotesWriter(reader=_Reader({"title": "BD-01", "notes": "a\r\nb"}), session=session)
+        result = writer.write_title_and_notes("uuid-1", "BD-01", "a\nb")
+        assert result.ok and result.status_text() == "ok"
+        assert len(session.calls) == 1
+        call = session.calls[0]
+        assert call["method"] == "PUT"
+        assert call["url"] == "http://localhost:4735/measurements/uuid-1"
+        assert call["json"] == {"title": "BD-01", "notes": "a\nb"}
+
+    def test_readback_mismatch_is_failure(self):
+        writer = RewNotesWriter(reader=_Reader({"title": "BD-01", "notes": "anders"}), session=_Session())
+        result = writer.write_title_and_notes("u", "BD-01", "text")
+        assert not result.ok and "weichen" in result.message
+
+    def test_http_error_is_failure(self):
+        writer = RewNotesWriter(reader=_Reader({"title": "x", "notes": "y"}), session=_Session(status_code=500))
+        result = writer.write_title_and_notes("u", "x", "y")
+        assert not result.ok and "HTTP 500" in result.message
+
+    def test_readback_error_is_failure(self):
+        writer = RewNotesWriter(reader=_Reader(error=RewApiError("weg")), session=_Session())
+        assert not writer.write_title_and_notes("u", "x", "y").ok
+
+    def test_empty_uuid_never_sends(self):
+        session = _Session()
+        writer = RewNotesWriter(reader=_Reader(), session=session)
+        assert not writer.write_title_and_notes("", "x", "y").ok
+        assert session.calls == []
+
+    def test_other_fields_rejected(self):
+        writer = RewNotesWriter(reader=_Reader(), session=_Session())
+        with pytest.raises(ValueError):
+            writer._put("u", {"title": "x", "micCalPath": "c"})
+
+
+class _RecordingWriter:
+    def __init__(self, ok=True):
+        self.calls = []
+        self._ok = ok
+
+    def write_title_and_notes(self, uuid, title, notes):
+        from spatial_analyzer.rew_notes_writer import RewWriteResult
+
+        self.calls.append((uuid, title, notes))
+        return RewWriteResult(self._ok, "" if self._ok else "kaputt")
+
+
+def _bd_session(tmp_path, writer, inputs, responses, **kwargs):
+    """`inputs`: Antworten auf Aktions- und Messnotiz-Fragen; die
+    Uebernehmen/Verwerfen-Frage (fehlende Fake-Metadaten) wird mit Enter beantwortet."""
+    it = iter(inputs)
+
+    def answer(prompt):
+        if "verwerfen" in prompt:
+            return ""
+        return next(it)
+
+    return run_guided_session(
+        PROFILES["bassdiagnose"],
+        use_aba=False,
+        client=_scripted_client(responses, uuids=("u0", "u1", "u2", "u3", "u4", "u5", "u6", "u7", "u8")),
+        manifest_path=tmp_path / "manifest.json",
+        notes_dir=tmp_path / "notes",
+        kef_host=None,
+        dry_run=False,
+        input_fn=answer,
+        print_fn=lambda _: None,
+        rew_writer=writer,
+        **kwargs,
+    )
+
+
+class TestSessionWritesToRew:
+    def test_each_measurement_gets_name_and_full_notes_in_rew(self, tmp_path):
+        writer = _RecordingWriter()
+        # Start: u0 vorhanden; je Schritt kommt eine neue UUID dazu.
+        responses = [["u0"]] + [["u0"] + [f"u{i}" for i in range(1, n + 1)] for n in range(1, 9)]
+        # BD-01..BD-05: Enter; BD-06..BD-08: Enter + Messnotiz.
+        inputs = [""] * 5 + ["", "-18 dBFS", "", "KEF LP 80 Hz", "", "Saxx LP 85 Hz"]
+        manifest = _bd_session(tmp_path, writer, inputs, responses)
+
+        assert [c[1] for c in writer.calls] == [f"BD-0{i}" for i in range(1, 9)]
+        assert [c[0] for c in writer.calls] == [f"u{i}" for i in range(1, 9)]
+        notes_bd07 = writer.calls[6][2]
+        assert "Messung: BD-07" in notes_bd07
+        assert "Beschreibung: Saxx Nahfeld wie BD-06" in notes_bd07
+        assert "Messnotiz: KEF LP 80 Hz" in notes_bd07
+        assert "Zeit: " in notes_bd07 and "QC: " in notes_bd07
+        assert all(e.rew_write == "ok" for e in manifest.entries)
+        assert load_manifest(tmp_path / "manifest.json").entries[0].rew_write == "ok"
+
+    def test_failure_is_recorded_and_sidecar_remains(self, tmp_path):
+        writer = _RecordingWriter(ok=False)
+        manifest = _bd_session(tmp_path, writer, ["", "q"], [["u0"], ["u0", "u1"]])
+        assert manifest.entries[0].rew_write == "fehler: kaputt"
+        assert (tmp_path / "notes" / "BD-01.txt").read_text(encoding="utf-8").startswith("Messung: BD-01")
+
+    def test_no_detection_means_no_write(self, tmp_path):
+        writer = _RecordingWriter()
+        manifest = _bd_session(tmp_path, writer, ["", "q"], [["u0"]])
+        assert writer.calls == []
+        assert manifest.entries[0].rew_write.startswith("fehler")
+
+
+class TestDeviceSettings:
+    def test_kef_and_saxx_settings_land_in_every_rew_note_and_manifest(self, tmp_path):
+        writer = _RecordingWriter()
+        fields = PROFILES["bassdiagnose"].settings_fields
+        values = [f"wert{i}" for i in range(len(fields))]
+        values[fields.index("Saxx EQ2")] = ""  # leer -> sichtbar "nicht angegeben"
+        manifest = _bd_session(
+            tmp_path, writer, values + ["", "q"], [["u0"], ["u0", "u1"]], ask_device_settings=True
+        )
+        notes = writer.calls[0][2]
+        assert "Geraete-Einstellungen (Sessionbeginn):" in notes
+        assert "  KEF Sub-Out Lowpass: wert2" in notes
+        assert "  Saxx Phase (woertlich vom Display): wert10" in notes
+        assert "  Saxx EQ2: nicht angegeben" in notes
+        loaded = load_manifest(tmp_path / "manifest.json")
+        assert loaded.device_settings == manifest.device_settings
+        assert loaded.device_settings["KEF Highpass"] == "wert1"
+
+    def test_resume_does_not_ask_again(self, tmp_path):
+        writer = _RecordingWriter()
+        fields = PROFILES["bassdiagnose"].settings_fields
+        _bd_session(tmp_path, writer, ["x"] * len(fields) + ["", "q"], [["u0"], ["u0", "u1"]],
+                    ask_device_settings=True)
+        resume = load_manifest(tmp_path / "manifest.json")
+        it = iter(["q"])
+        run_guided_session(
+            PROFILES["bassdiagnose"], use_aba=False,
+            client=_scripted_client([["u0", "u1"]], uuids=("u0", "u1")),
+            manifest_path=tmp_path / "manifest.json", notes_dir=tmp_path / "notes", kef_host=None,
+            dry_run=False, input_fn=lambda _: next(it), print_fn=lambda _: None,
+            resume_manifest=resume, rew_writer=writer, ask_device_settings=True,
+        )

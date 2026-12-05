@@ -14,7 +14,7 @@
 - **Zulässige Bibliotheken & Referenzen:**
   - `pyfar` (MIT) & `python-acoustics` (BSD-3-Clause) als optionale Signalverarbeitungs-Bausteine (die FDW-Fensterlogik selbst bleibt eigene Implementierung).
   - Unsere eigenen, gegen `np.longdouble` auf `-215 dBFS` verifizierten RBJ-Biquad-Filterformeln und das Export-Schema aus `Klaus-ctrl-prog/KEFplayer` (`kefplayer/dsp.py`).
-- **REW-API-Sicherheit:** Ausschließlich schreibgeschützte `GET`-Aufrufe verwenden. Keine `POST`-, `PUT`- oder `DELETE`-Aufrufe und keine REW-Prozesskommandos ausführen. Messungen immer über stabile `UUID` identifizieren, niemals über veränderliche numerische Indizes.
+- **REW-API-Sicherheit:** Ausschließlich schreibgeschützte `GET`-Aufrufe verwenden. Keine `POST`-, `PUT`- oder `DELETE`-Aufrufe und keine REW-Prozesskommandos ausführen. Messungen immer über stabile `UUID` identifizieren, niemals über veränderliche numerische Indizes. Einzige Ausnahme: Name und Notes einer Messung per `PUT /measurements/<uuid>` (`rew_notes_writer.py`, geführte Session, AGENTS.md Regel 2).
 - **Physikalische Ehrlichkeit:** Rechenmodelle (theoretische Raummoden, 70/30-Gewichtung, Zielkurven) immer ausdrücklich als Modell kennzeichnen, niemals als Messwert darstellen.
 
 ## 3. Fachliche Spezifikation (vollständig zu berücksichtigen)

@@ -18,17 +18,16 @@ Benennung (`P01..P07` bzw. `ABA_A1/B/A2_P01..P07` für das Wohnzimmer-Profil (Re
 `C01..C09` für das Smart-453-Profil), Sofort-QC (Clipping, Rauschboden,
 A1/A2-Drift) und ein lokales Session-Manifest.
 
-**GET-only-Architektur strikt eingehalten (docs/SPECIFICATION.md Abschnitt 2):**
-Dieses Modul schreibt zu KEINEM Zeitpunkt in REW zurück. `ReadOnlyRewClient`
-bietet bewusst keine Schreibmethode (siehe `rew_client.py`-Docstring und
-`tests/test_rew_client.py::TestReadOnlyRewClientGetOnly`), und das bleibt
-hier unverändert so. Das in der Projekt-Doku skizzierte "automatische
-Notes-Logging über die REW-API" wurde deshalb NICHT umgesetzt. Stattdessen:
-- Alles wird in ein lokales `session_manifest.json` protokolliert.
-- Für jede Messung wird zusätzlich ein Text-Entwurf im Stil von
-  `docs/REW_NOTES_TEMPLATE.md` als `.txt`-Datei abgelegt, den man wie bisher
-  **von Hand** ins REW-Notes-Feld einfügt (REW kann DSP-Einstellungen
-  externer Geräte laut Vorlage ohnehin nicht automatisch auslesen).
+**REW-Zugriff (docs/SPECIFICATION.md Abschnitt 2):** Gelesen wird nur mit
+`ReadOnlyRewClient` (GET-only). Einzige Ausnahme seit 05.12.2026 (Nutzerwunsch:
+alle Daten muessen an der Messung in REW stehen): `rew_notes_writer.RewNotesWriter`
+setzt nach jeder bestaetigten, eindeutig erkannten Messung deren Namen und
+Notes (`PUT /measurements/<uuid>`, nur `title`/`notes`) und liest beides
+zurueck. Ergebnis steht im Manifest-Feld `rew_write`. Keine Sweeps, kein
+Speichern, kein Loeschen. Abschaltbar mit `--no-rew-write`.
+- Alles wird zusaetzlich in ein lokales `session_manifest.json` protokolliert.
+- Der Notes-Text liegt ausserdem als `.txt`-Datei vor (Rueckfall, falls das
+  Schreiben in REW scheitert: dann von Hand einfuegen).
 
 Der Sweep selbst wird nicht ausgelöst (kein Pro nötig, kein Risiko falscher
 Kanalumschaltung über `rew_api_measurement_session`, siehe
@@ -93,6 +92,7 @@ from uuid import uuid4
 import numpy as np
 
 from spatial_analyzer.rew_client import DEFAULT_BASE_URL, ReadOnlyRewClient, RewApiError, RewMeasurementMeta
+from spatial_analyzer.rew_notes_writer import RewNotesWriter
 
 # ---------------------------------------------------------------------------
 # Profile
@@ -119,9 +119,18 @@ class SessionProfile:
     step_hints: tuple[tuple[str, str], ...] = ()
     # Optional: eigene Start-Checkliste statt START_CHECKLIST (Kampagne).
     start_checklist: tuple[str, ...] = ()
+    # Optional: Frage je Position nach einer Messnotiz (z. B. geaenderte
+    # Einstellung), die in die REW-Notes dieser Messung kommt.
+    step_note_prompts: tuple[tuple[str, str], ...] = ()
+    # Optional: Geraete-Einstellungen (KEF, Saxx), die einmal zu Sessionbeginn
+    # abgefragt werden und in den REW-Notes JEDER Messung stehen.
+    settings_fields: tuple[str, ...] = ()
 
     def hint_for(self, position_id: str) -> str | None:
         return dict(self.step_hints).get(position_id)
+
+    def note_prompt_for(self, position_id: str) -> str | None:
+        return dict(self.step_note_prompts).get(position_id)
 
 
 def _wohnzimmer_profile() -> SessionProfile:
@@ -172,13 +181,13 @@ def _bassdiagnose_profile() -> SessionProfile:
         ),
         (
             "BD-07",
-            "Saxx Nahfeld wie BD-06, KEF Sub-Out-Lowpass auf 80 Hz. Aenderung im REW-Notes-Feld ergaenzen "
-            "(Notizentwurf zeigt nur den Startzustand).",
+            "Saxx Nahfeld wie BD-06, KEF Sub-Out-Lowpass auf 80 Hz. Der eingestellte Wert wird nach dem "
+            "Sweep abgefragt und automatisch in die REW-Notes geschrieben.",
         ),
         (
             "BD-08",
-            "Saxx Nahfeld wie BD-07, zusaetzlich Saxx-Lowpass 80-90 Hz. Wert im REW-Notes-Feld ergaenzen "
-            "(Notizentwurf zeigt nur den Startzustand). Danach ALLES zurueckstellen.",
+            "Saxx Nahfeld wie BD-07, zusaetzlich Saxx-Lowpass 80-90 Hz. Der Wert wird nach dem Sweep "
+            "abgefragt und automatisch in die REW-Notes geschrieben. Danach ALLES zurueckstellen.",
         ),
     )
     checklist = (
@@ -200,6 +209,34 @@ def _bassdiagnose_profile() -> SessionProfile:
         supports_aba=False,
         step_hints=hints,
         start_checklist=checklist,
+        settings_fields=(
+            "KEF Lautstaerke",
+            "KEF Highpass",
+            "KEF Sub-Out Lowpass",
+            "KEF Bass Extension",
+            "KEF Phasenkorrektur",
+            "KEF Wall EQ",
+            "KEF Desk EQ",
+            "KEF Hoehen",
+            "KEF Bassreflexrohr (offen/zu)",
+            "Saxx Pegel",
+            "Saxx Phase (woertlich vom Display)",
+            "Saxx Lowpass (Hz, Typ)",
+            "Saxx Highpass",
+            "Saxx EQ1 (Hz, dB, Q oder Bypass)",
+            "Saxx EQ2",
+            "Saxx EQ3",
+            "Saxx EQ4",
+            "Saxx EQ5",
+            "Saxx EQ6",
+            "REW Sweep-Pegel (dBFS)",
+            "Kalibrierdatei",
+        ),
+        step_note_prompts=(
+            ("BD-06", "Sweep-Pegel fuer BD-06..BD-08 (Wert aus REW, z. B. -18 dBFS)"),
+            ("BD-07", "Einstellungen bei BD-07 (z. B. KEF Sub-Out-LP 80 Hz, Rest wie BD-06)"),
+            ("BD-08", "Einstellungen bei BD-08 (z. B. KEF Sub-Out-LP 80 Hz + Saxx-LP 85 Hz)"),
+        ),
     )
 
 
@@ -944,6 +981,19 @@ def prompt_smart453_preset(input_fn: Callable[[str], str] = input) -> str:
     return input_fn("Aktueller Mosconi-Preset-Name (manuell, kein automatisches Auslesen) > ").strip()
 
 
+def prompt_device_settings(
+    fields: tuple[str, ...],
+    input_fn: Callable[[str], str] = input,
+    print_fn: Callable[[str], None] = print,
+) -> dict[str, str]:
+    """Fragt die Geraete-Einstellungen (Messplan Schritt 0) einzeln ab.
+    KEF und Saxx sind nicht verlaesslich auslesbar (aiokef unverifiziert, Saxx
+    ohne Ausleseschnittstelle), daher Eingabe. Leere Eingabe = 'nicht angegeben'
+    (bleibt sichtbar, wird nicht still weggelassen)."""
+    print_fn("Geraete-Einstellungen (Ist-Zustand, kommt in die REW-Notes jeder Messung):")
+    return {name: (input_fn(f"  {name}: ").strip() or "nicht angegeben") for name in fields}
+
+
 def prompt_setup_notes(input_fn: Callable[[str], str] = input) -> str | None:
     """Fragt einmal beim Start nach einer freien Setup-Notiz (KEF-Phasenkorrektur,
     KEF-HP, Saxx-LP, Saxx-Phase, Saxx-Pegelregler). Leere Eingabe = keine Notiz."""
@@ -954,7 +1004,7 @@ def prompt_setup_notes(input_fn: Callable[[str], str] = input) -> str | None:
 
 
 # ---------------------------------------------------------------------------
-# Notes-Text (nur lokale Datei, kein REW-API-Write) & Manifest
+# Notes-Text (in REW geschrieben + lokale Datei) & Manifest
 # ---------------------------------------------------------------------------
 
 
@@ -969,12 +1019,25 @@ def build_notes_text(
     block: int | None = None,
     setup_notes: str | None = None,
     operating_state: OperatingState | None = None,
+    *,
+    header: list[str] | None = None,
+    step_hint: str | None = None,
+    step_note: str | None = None,
+    qc_findings: list[Any] | None = None,
+    device_settings: dict[str, str] | None = None,
 ) -> str:
-    """Text-Entwurf im Stil von `docs/REW_NOTES_TEMPLATE.md` zum manuellen
-    Einfuegen ins REW-Notes-Feld. Dieses Modul schreibt NICHT automatisch in
-    REW (GET-only, siehe Modul-Docstring) - das Einfuegen bleibt wie bisher
-    ein manueller Schritt."""
-    lines = [f"Position: {position_id}"]
+    """Notes-Text im Stil von `docs/REW_NOTES_TEMPLATE.md`. Wird in REW
+    geschrieben (siehe Modul-Docstring) und als `.txt` abgelegt.
+
+    `header`: Kopfzeilen (Profil, Messname, Zeit); `step_hint`: was diese
+    Messung ist; `step_note`: Notiz nur zu dieser Messung; `qc_findings`:
+    Sofort-QC-Ergebnis."""
+    lines = list(header or [])
+    lines.append(f"Position: {position_id}")
+    if step_hint:
+        lines.append(f"Beschreibung: {step_hint}")
+    if step_note:
+        lines.append(f"Messnotiz: {step_note}")
     if block is not None:
         lines.append(f"Block: {block}")
     if channel:
@@ -994,8 +1057,16 @@ def build_notes_text(
         lines.append(f"Mosconi-Preset: {smart453_preset}")
     if setup_notes:
         lines.append(f"Setup-Notiz: {setup_notes}")
+    if device_settings:
+        lines.append("Geraete-Einstellungen (Sessionbeginn):")
+        lines.extend(f"  {k}: {v}" for k, v in device_settings.items())
     if operating_state is not None:
         lines.extend(operating_state.notes_lines())
+    if qc_findings is not None:
+        if qc_findings:
+            lines.extend(f"QC: {f}" for f in qc_findings)
+        else:
+            lines.append("QC: keine Befunde")
     return "\n".join(lines)
 
 
@@ -1272,6 +1343,9 @@ class SessionManifestEntry:
     # Befunde der REW-Metadaten-Pruefung (sampleRate, micCalPath). Nur Meldung,
     # beeinflusst weder Status noch Timing-QC.
     metadata_findings: list[dict[str, str]] = field(default_factory=list)
+    # Ergebnis des Schreibens von Name/Notes in REW: "ok", "fehler: ...",
+    # "aus" (--no-rew-write/--dry-run) oder None (aeltere Manifeste, Skip).
+    rew_write: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -1309,6 +1383,9 @@ class SessionManifest:
     # Verzerrungsrelevante REW-Einstellungen (Figures, Ein-/Ausgangspolynom) je
     # Sitzungsstart, neuer Eintrag nur bei Aenderung. Optional in Version 2.
     rew_settings: list[dict[str, Any]] = field(default_factory=list)
+    # KEF-/Saxx-Einstellungen zu Sessionbeginn (Profil.settings_fields).
+    # Optional in Version 2.
+    device_settings: dict[str, str] | None = None
 
     @property
     def is_legacy(self) -> bool:
@@ -1335,6 +1412,7 @@ class SessionManifest:
             "nachtraege": self.nachtraege,
             "rew_versions": self.rew_versions,
             "rew_settings": self.rew_settings,
+            "device_settings": self.device_settings,
             "entries": [e.to_dict() for e in self.entries],
         }
 
@@ -1455,7 +1533,8 @@ def _validate_manifest_schema(data: dict[str, Any], raw_entries: list[dict[str, 
         # Legacy: V2-only-Felder duerfen nicht vorhanden sein - auch nicht als null oder leer.
         # Das gilt insbesondere fuer `operating_state`: Legacy-Manifeste lehnen den Schluessel
         # ab, auch wenn sein Wert null ist (Befund I).
-        for key in ("run_id", "operating_state", "timing_qc", "predecessor", "nachtraege", "rew_versions", "rew_settings"):
+        for key in ("run_id", "operating_state", "timing_qc", "predecessor", "nachtraege", "rew_versions", "rew_settings",
+                    "device_settings"):
             if key in data:
                 bad(key, "nur in Version 2 zulaessig")
 
@@ -1516,6 +1595,12 @@ def _validate_manifest_schema(data: dict[str, Any], raw_entries: list[dict[str, 
         text("rew_versions.version", item["version"], nonempty=True)
         text("rew_versions.seen_at", item["seen_at"], nonempty=True)
 
+    device_settings = data.get("device_settings")
+    if device_settings is not None and (
+        not isinstance(device_settings, dict)
+        or any(not isinstance(k, str) or not isinstance(v, str) for k, v in device_settings.items())
+    ):
+        bad("device_settings", "muss Objekt mit Textwerten oder null sein")
     rew_settings = data.get("rew_settings", [])
     list_of_dicts("rew_settings", rew_settings)
     for item in rew_settings:
@@ -1565,6 +1650,10 @@ def _validate_manifest_schema(data: dict[str, Any], raw_entries: list[dict[str, 
             text(item_where + "message", item["message"], nonempty=True)
         if required("kef_snapshot", entry):
             dict_or_none(where + "kef_snapshot", entry["kef_snapshot"])
+        # Spaeter ergaenzt (05.12.2026): auch in Version 2 optional, damit
+        # vorher geschriebene Manifeste lesbar bleiben.
+        if "rew_write" in entry:
+            text(where + "rew_write", entry["rew_write"], nullable=True)
 
 
 def load_manifest(path: str | Path) -> SessionManifest:
@@ -1602,6 +1691,7 @@ def load_manifest(path: str | Path) -> SessionManifest:
             timestamp=e.get("timestamp", ""),
             status=e.get("status", "completed"),
             metadata_findings=e.get("metadata_findings", []),
+            rew_write=e.get("rew_write"),
         )
         for e in data.get("entries", [])
     ]
@@ -1625,6 +1715,7 @@ def load_manifest(path: str | Path) -> SessionManifest:
         nachtraege=data.get("nachtraege", []),
         rew_versions=data.get("rew_versions", []),
         rew_settings=data.get("rew_settings", []),
+        device_settings=data.get("device_settings"),
     )
 
 
@@ -1833,6 +1924,8 @@ def run_guided_session(
     operating_state: OperatingState | None = None,
     predecessor: dict[str, Any] | None = None,
     run_id: str | None = None,
+    rew_writer: Any = None,
+    ask_device_settings: bool = False,
 ) -> SessionManifest:
     """Führt eine komplette geführte Session über alle Positionen des
     Profils aus (oder bis `[q]` gedrückt wird) und schreibt dabei laufend
@@ -1857,7 +1950,9 @@ def run_guided_session(
     `setup_notes`: freie Notiz fuer Manifest und Notes-Entwuerfe; bei einem
     Resume ersetzt ein uebergebener Wert die gespeicherte Notiz.
     `ask_setup_notes`: fragt (nur wenn `setup_notes` fehlt und kein Resume
-    vorliegt) einmal per `input_fn` nach einer Notiz."""
+    vorliegt) einmal per `input_fn` nach einer Notiz.
+    `rew_writer` (z. B. `RewNotesWriter`): setzt Name und Notes jeder
+    eindeutig erkannten Messung in REW; None = nicht schreiben."""
     qc_thresholds = qc_thresholds or QcThresholds()
     block_spec: BlockSpec | None = None
     if block is not None:
@@ -1931,6 +2026,10 @@ def run_guided_session(
         if manifest.setup_notes is None and ask_setup_notes:
             manifest.setup_notes = prompt_setup_notes(input_fn)
         completed_keys = set()
+    # Auch bei --resume nachfragen, falls (noch) nicht erfasst.
+    if profile.settings_fields and manifest.device_settings is None and ask_device_settings:
+        manifest.device_settings = prompt_device_settings(profile.settings_fields, input_fn, print_fn)
+        manifest.write(manifest_path)
 
     # Betriebszustand: ein uebergebener Wert gilt fuer diese Session; sonst der gespeicherte.
     if operating_state is not None:
@@ -2084,6 +2183,12 @@ def run_guided_session(
             if profile.name == "smart453" and not dry_run:
                 smart453_preset = prompt_smart453_preset(input_fn)
 
+            step_note = None
+            note_prompt = profile.note_prompt_for(step.position_id)
+            if note_prompt and not dry_run:
+                step_note = input_fn(f"{note_prompt}: ").strip() or None
+
+            timestamp = _now_iso()
             notes_text = build_notes_text(
                 step.position_id,
                 step.channel,
@@ -2095,10 +2200,33 @@ def run_guided_session(
                 block,
                 manifest.setup_notes,
                 operating_state=op_state,
+                header=[
+                    f"Messung: {name}",
+                    f"Session: {profile.name}, Manifest {Path(manifest_path).name}",
+                    f"Zeit: {timestamp}",
+                ],
+                step_hint=hint,
+                step_note=step_note,
+                qc_findings=[str(f) for f in qc_findings],
+                device_settings=manifest.device_settings,
             )
             write_notes_sidecar(notes_dir, name, notes_text)
 
             uuid = id_result.new_measurements[0].uuid if id_result.status == "ok" else None
+            rew_write: str | None = "aus"
+            if rew_writer is not None and not dry_run:
+                if uuid is None:
+                    rew_write = "fehler: Messung nicht eindeutig erkannt"
+                else:
+                    result = rew_writer.write_title_and_notes(uuid, name, notes_text)
+                    rew_write = result.status_text()
+                if rew_write == "ok":
+                    print_fn(f"REW: Name '{name}' und Notes eingetragen (zurueckgelesen).")
+                else:
+                    print_fn(
+                        f"WARNUNG: REW-Notes NICHT eingetragen ({rew_write}). Text von Hand einfuegen aus: "
+                        f"{Path(notes_dir) / (name + '.txt')}"
+                    )
             manifest.add(
                 SessionManifestEntry(
                     measurement_name=name,
@@ -2111,11 +2239,12 @@ def run_guided_session(
                     kef_snapshot=kef_snapshot,
                     smart453_preset=smart453_preset,
                     notes_text=notes_text,
-                    timestamp=_now_iso(),
+                    timestamp=timestamp,
                     status="completed",
                     metadata_findings=[
                         {"field": f.field, "problem": f.problem, "message": f.message} for f in metadata_findings
                     ],
+                    rew_write=rew_write,
                 )
             )
             manifest.write(manifest_path)
@@ -2224,9 +2353,14 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument(
+        "--no-rew-write",
+        action="store_true",
+        help="Name und Notes NICHT automatisch in REW eintragen (Standard: eintragen, nur title/notes per PUT)",
+    )
+    parser.add_argument(
         "--notes-dir",
         default="session_notes",
-        help="Verzeichnis fuer die erzeugten Notes-Textbloecke (.txt, manuell in REW einzufuegen)",
+        help="Verzeichnis fuer die Notes-Textbloecke (.txt; Kopie der in REW eingetragenen Notes)",
     )
     return parser
 
@@ -2363,6 +2497,8 @@ def main(argv: list[str] | None = None) -> int:
         operating_state=operating_state,
         predecessor=predecessor,
         run_id=run_id,
+        rew_writer=None if args.no_rew_write else RewNotesWriter(base_url=args.base_url),
+        ask_device_settings=not args.dry_run,
     )
     print(f"Manifest geschrieben nach: {manifest_path} ({len(manifest.entries)} Eintraege)")
     return 0
