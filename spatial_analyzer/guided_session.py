@@ -170,10 +170,15 @@ def _bassdiagnose_profile() -> SessionProfile:
             "Saxx Nahfeld: Mikro 1-2 cm vor Membranmitte. NUR JETZT Sweep-Pegel senken bis max. 85 dB, "
             "Wert notieren, fuer BD-06 bis BD-08 nicht mehr aendern. Ist-Einstellungen.",
         ),
-        ("BD-07", "Saxx Nahfeld wie BD-06, KEF Sub-Out-Lowpass auf 80 Hz."),
+        (
+            "BD-07",
+            "Saxx Nahfeld wie BD-06, KEF Sub-Out-Lowpass auf 80 Hz. Aenderung im REW-Notes-Feld ergaenzen "
+            "(Notizentwurf zeigt nur den Startzustand).",
+        ),
         (
             "BD-08",
-            "Saxx Nahfeld wie BD-07, zusaetzlich Saxx-Lowpass 80-90 Hz (Wert notieren). Danach ALLES zurueckstellen.",
+            "Saxx Nahfeld wie BD-07, zusaetzlich Saxx-Lowpass 80-90 Hz. Wert im REW-Notes-Feld ergaenzen "
+            "(Notizentwurf zeigt nur den Startzustand). Danach ALLES zurueckstellen.",
         ),
     )
     checklist = (
