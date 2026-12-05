@@ -381,7 +381,7 @@ _ACTION_KEYS: dict[str, UserAction] = {
     "q": UserAction.QUIT,
 }
 
-PROMPT_TEXT = "[Enter]=bestaetigen  [r]=wiederholen  [s]=ueberspringen  [q]=speichern&beenden > "
+PROMPT_TEXT = "[Enter]=bestaetigen  [r]=wiederholen  [s]=ueberspringen  [q]=Pause (speichern & beenden) > "
 
 
 def parse_user_action(raw: str) -> UserAction | None:
@@ -992,7 +992,7 @@ def prompt_device_settings(
     KEF und Saxx sind nicht verlaesslich auslesbar (aiokef unverifiziert, Saxx
     ohne Ausleseschnittstelle), daher Eingabe. Leere Eingabe = 'nicht angegeben'
     (bleibt sichtbar, wird nicht still weggelassen)."""
-    print_fn("Geraete-Einstellungen (Ist-Zustand, kommt in die REW-Notes jeder Messung):")
+    print_fn("Geraete-Einstellungen (Ist-Zustand, kommt in die REW-Notes jeder Messung; q = Pause):")
     return {name: (input_fn(f"  {name}: ").strip() or "nicht angegeben") for name in fields}
 
 
@@ -1900,6 +1900,31 @@ def discard_reasons(
     return reasons
 
 
+class SessionInterrupted(Exception):
+    """Nutzer hat an einer beliebigen Eingabe 'q' gewaehlt (Pause/Abbruch)."""
+
+
+def quit_aware(input_fn: Callable[[str], str]) -> Callable[[str], str]:
+    """Jede Eingabe 'q' beendet die Session sauber (Manifest gespeichert,
+    Fortsetzung jederzeit moeglich). Die Aktionsfrage behandelt 'q' selbst."""
+
+    def ask(prompt: str) -> str:
+        answer = input_fn(prompt)
+        if answer.strip().lower() == "q" and prompt != PROMPT_TEXT:
+            raise SessionInterrupted
+        return answer
+
+    return ask
+
+
+def print_resume_hint(manifest_path: str | Path, print_fn: Callable[[str], None] = print) -> None:
+    print_fn("")
+    print_fn("Pause: alles Bisherige ist gespeichert (Manifest, REW-Notes). Jederzeit fortsetzen, auch an einem")
+    print_fn("anderen Tag: 'Gefuehrte Mess-Session starten.bat' -> Option 7 -> nur Enter (letzte Session),")
+    print_fn(f"oder: python -m spatial_analyzer.guided_session --resume {str(manifest_path)!r}")
+    print_fn("Geraete-Einstellungen werden beim Fortsetzen neu eingelesen bzw. bestaetigt.")
+
+
 def prompt_keep_or_discard(
     reasons: list[str], input_fn: Callable[[str], str] = input, print_fn: Callable[[str], None] = print
 ) -> str:
@@ -2045,262 +2070,281 @@ def run_guided_session(
         if manifest.setup_notes is None and ask_setup_notes:
             manifest.setup_notes = prompt_setup_notes(input_fn)
         completed_keys = set()
-    # Auch bei --resume nachfragen, falls (noch) nicht erfasst.
-    if profile.settings_fields and manifest.device_settings is None and ask_device_settings:
-        manifest.device_settings = prompt_device_settings(profile.settings_fields, input_fn, print_fn)
-        manifest.write(manifest_path)
-
-    def capture(kind: str, reason: str) -> None:
-        if device_dir is None or dry_run:
-            return
-        result = capture_device_settings(kind, device_dir, reason, input_fn, print_fn)
-        if result is not None:
-            manifest.device_captures.append(result)
+    input_fn = quit_aware(input_fn)
+    try:
+        # Erstabfrage; bei einer Fortsetzung nur bestaetigen lassen (Geraete
+        # koennen seit der Unterbrechung verstellt worden sein).
+        if profile.settings_fields and ask_device_settings:
+            if manifest.device_settings is None:
+                manifest.device_settings = prompt_device_settings(profile.settings_fields, input_fn, print_fn)
+            else:
+                print_fn("Gespeicherte KEF-/Geraete-Einstellungen:")
+                for key, value in manifest.device_settings.items():
+                    print_fn(f"  {key}: {value}")
+                if input_fn("Noch genau so? [Enter]=ja  [n]=neu eingeben > ").strip().lower() == "n":
+                    manifest.device_settings = prompt_device_settings(profile.settings_fields, input_fn, print_fn)
             manifest.write(manifest_path)
 
-    # Bei --resume nur Geraete einlesen, die noch nie eingelesen wurden.
-    for kind in profile.device_files:
-        if not any(c.get("device") == kind for c in manifest.device_captures):
-            capture(kind, "Sessionbeginn")
-
-    # Betriebszustand: ein uebergebener Wert gilt fuer diese Session; sonst der gespeicherte.
-    if operating_state is not None:
-        manifest.operating_state = operating_state.to_dict()
-    op_state = _operating_from_dict(manifest.operating_state)
-    if op_state is not None and op_state.dynamic_eq == "high active":
-        print_fn(
-            "WARNUNG: Dynamic EQ ist aktiv (high active) - alle Messnotizen dieser Session "
-            "tragen diesen Betriebszustand."
-        )
-    # Timing-QC wird immer neu bestimmt, auch bei einer Fortsetzung: fehlt der Wert,
-    # ist er ungueltig oder steht dort OK, gilt ohne belastbaren Nachweis INCONCLUSIVE.
-    # Ein gespeichertes OK wird nie unveraendert uebernommen.
-    # `stored_timing is not None` ist bewusst: bei einer neuen Session ist der Wert noch
-    # nicht gesetzt (keine Meldung). Bei einer Fortsetzung ist er in V2 immer gesetzt
-    # (Schema-Pflicht); die Meldung erscheint dann z. B. beim Herabstufen eines OK.
-    stored_timing = manifest.timing_qc
-    manifest.timing_qc = determine_timing_qc(legacy=manifest.predecessor is not None).to_dict()
-    if stored_timing != manifest.timing_qc and stored_timing is not None:
-        print_fn("Timing-QC gegenueber gespeichertem Stand neu bestimmt (kein Nachweis vorhanden).")
-    gate_hint = (
-        "Phasenabhaengige Auswertungen sind gesperrt."
-        if manifest.timing_qc["status"] != TimingQcStatus.OK.value
-        else "Phasenabhaengige Auswertung freigegeben."
-    )
-    print_fn(f"Timing-QC: {manifest.timing_qc['status']} - {manifest.timing_qc['reason']}. {gate_hint}")
-    if not dry_run:
-        record_rew_version(manifest, client, print_fn)
-        record_rew_settings(manifest, client, print_fn)
-
-    if block_spec is not None:
-        print_fn(f"Block {block_spec.number}: {block_spec.description}")
-        print_fn(f"REW-Sweep-Hinweis: {block_spec.sweep_hint} (nur Hinweis, wird nicht geprueft)")
-        print_fn(f"Portzustand: {block_spec.port_state}")
-    if manifest.setup_notes:
-        print_fn(f"Setup-Notiz: {manifest.setup_notes}")
-    print_start_checklist(print_fn, profile.start_checklist or None)
-
-    # Bereits aus dem Manifest bekannte UUIDs zusaetzlich zur frischen
-    # REW-Abfrage beruecksichtigen (robust, falls eine fruehere Messung aus
-    # der REW-Liste verschwunden sein sollte - sie bleibt dann trotzdem als
-    # "bekannt" markiert und wird nicht faelschlich erneut als "neu" erkannt).
-    known_uuids: set[str] = {e.uuid for e in manifest.entries if e.uuid}
-    if not dry_run:
-        try:
-            known_uuids |= {m.uuid for m in client.list_measurements()}
-        except RewApiError as exc:
-            print_fn(f"WARNUNG: REW-API nicht erreichbar ({exc}) - IDs werden nicht automatisch erkannt.")
-
-    # Zwischenspeicher fuer die A1/A2-Drift-Pruefung je Position. Nach einem
-    # --resume mitten in einer A-B-A-Dreiergruppe ist dieser Cache leer (die
-    # SPL-Rohdaten eines vor dem Abbruch bestaetigten A1 liegen nicht im
-    # Manifest, nur sein Protokoll) - eine A2-Drift-Pruefung wird dann bewusst
-    # ausgelassen statt eine Pruefung ohne Datengrundlage vorzutaeuschen.
-    aba_a1_cache: dict[str, dict[str, np.ndarray]] = {}
-
-    for step in plan:
-        key = (step.position_id, step.channel, step.aba_state)
-        if key in completed_keys:
-            continue
-
-        name = build_measurement_name(profile, step.position_id, step.channel, step.aba_state)
-        print_fn(f"\n=== {name} ===")
-        hint = profile.hint_for(step.position_id)
-        if hint:
-            print_fn(hint)
-
-        action = UserAction.REPEAT
-        while action == UserAction.REPEAT:
-            action = UserAction.CONFIRM if dry_run else prompt_user_action(input_fn, print_fn)
-            if dry_run:
-                print_fn("(--dry-run: Bestaetigung wird simuliert)")
-
-            if action == UserAction.QUIT:
+        def capture(kind: str, reason: str) -> None:
+            if device_dir is None or dry_run:
+                return
+            result = capture_device_settings(kind, device_dir, reason, input_fn, print_fn)
+            if result is not None:
+                manifest.device_captures.append(result)
                 manifest.write(manifest_path)
-                print_fn(f"Session abgebrochen, Manifest gespeichert nach: {manifest_path}")
-                return manifest
 
-            if action == UserAction.SKIP:
-                # Auch ein uebersprungener Schritt wird sofort protokolliert
-                # (Crash-/Abbruchsicherheit, siehe Modul-Docstring); er gilt
-                # bei --resume nicht als abgeschlossen und wird erneut angeboten.
+        # Zu Beginn und bei jeder Fortsetzung neu einlesen (Stand kann sich geaendert haben).
+        for kind in profile.device_files:
+            capture(kind, "Fortsetzung" if resume_manifest is not None else "Sessionbeginn")
+
+        # Betriebszustand: ein uebergebener Wert gilt fuer diese Session; sonst der gespeicherte.
+        if operating_state is not None:
+            manifest.operating_state = operating_state.to_dict()
+        op_state = _operating_from_dict(manifest.operating_state)
+        if op_state is not None and op_state.dynamic_eq == "high active":
+            print_fn(
+                "WARNUNG: Dynamic EQ ist aktiv (high active) - alle Messnotizen dieser Session "
+                "tragen diesen Betriebszustand."
+            )
+        # Timing-QC wird immer neu bestimmt, auch bei einer Fortsetzung: fehlt der Wert,
+        # ist er ungueltig oder steht dort OK, gilt ohne belastbaren Nachweis INCONCLUSIVE.
+        # Ein gespeichertes OK wird nie unveraendert uebernommen.
+        # `stored_timing is not None` ist bewusst: bei einer neuen Session ist der Wert noch
+        # nicht gesetzt (keine Meldung). Bei einer Fortsetzung ist er in V2 immer gesetzt
+        # (Schema-Pflicht); die Meldung erscheint dann z. B. beim Herabstufen eines OK.
+        stored_timing = manifest.timing_qc
+        manifest.timing_qc = determine_timing_qc(legacy=manifest.predecessor is not None).to_dict()
+        if stored_timing != manifest.timing_qc and stored_timing is not None:
+            print_fn("Timing-QC gegenueber gespeichertem Stand neu bestimmt (kein Nachweis vorhanden).")
+        gate_hint = (
+            "Phasenabhaengige Auswertungen sind gesperrt."
+            if manifest.timing_qc["status"] != TimingQcStatus.OK.value
+            else "Phasenabhaengige Auswertung freigegeben."
+        )
+        print_fn(f"Timing-QC: {manifest.timing_qc['status']} - {manifest.timing_qc['reason']}. {gate_hint}")
+        if not dry_run:
+            record_rew_version(manifest, client, print_fn)
+            record_rew_settings(manifest, client, print_fn)
+
+        if block_spec is not None:
+            print_fn(f"Block {block_spec.number}: {block_spec.description}")
+            print_fn(f"REW-Sweep-Hinweis: {block_spec.sweep_hint} (nur Hinweis, wird nicht geprueft)")
+            print_fn(f"Portzustand: {block_spec.port_state}")
+        if manifest.setup_notes:
+            print_fn(f"Setup-Notiz: {manifest.setup_notes}")
+        print_start_checklist(print_fn, profile.start_checklist or None)
+
+        # Bereits aus dem Manifest bekannte UUIDs zusaetzlich zur frischen
+        # REW-Abfrage beruecksichtigen (robust, falls eine fruehere Messung aus
+        # der REW-Liste verschwunden sein sollte - sie bleibt dann trotzdem als
+        # "bekannt" markiert und wird nicht faelschlich erneut als "neu" erkannt).
+        known_uuids: set[str] = {e.uuid for e in manifest.entries if e.uuid}
+        if not dry_run:
+            try:
+                known_uuids |= {m.uuid for m in client.list_measurements()}
+            except RewApiError as exc:
+                print_fn(f"WARNUNG: REW-API nicht erreichbar ({exc}) - IDs werden nicht automatisch erkannt.")
+
+        # Zwischenspeicher fuer die A1/A2-Drift-Pruefung je Position. Nach einem
+        # --resume mitten in einer A-B-A-Dreiergruppe ist dieser Cache leer (die
+        # SPL-Rohdaten eines vor dem Abbruch bestaetigten A1 liegen nicht im
+        # Manifest, nur sein Protokoll) - eine A2-Drift-Pruefung wird dann bewusst
+        # ausgelassen statt eine Pruefung ohne Datengrundlage vorzutaeuschen.
+        aba_a1_cache: dict[str, dict[str, np.ndarray]] = {}
+
+        for step in plan:
+            key = (step.position_id, step.channel, step.aba_state)
+            if key in completed_keys:
+                continue
+
+            name = build_measurement_name(profile, step.position_id, step.channel, step.aba_state)
+            print_fn(f"\n=== {name} ===")
+            hint = profile.hint_for(step.position_id)
+            if hint:
+                print_fn(hint)
+
+            action = UserAction.REPEAT
+            while action == UserAction.REPEAT:
+                action = UserAction.CONFIRM if dry_run else prompt_user_action(input_fn, print_fn)
+                if dry_run:
+                    print_fn("(--dry-run: Bestaetigung wird simuliert)")
+
+                if action == UserAction.QUIT:
+                    manifest.write(manifest_path)
+                    print_fn(f"Session abgebrochen, Manifest gespeichert nach: {manifest_path}")
+                    print_resume_hint(manifest_path, print_fn)
+                    return manifest
+
+                if action == UserAction.SKIP:
+                    # Auch ein uebersprungener Schritt wird sofort protokolliert
+                    # (Crash-/Abbruchsicherheit, siehe Modul-Docstring); er gilt
+                    # bei --resume nicht als abgeschlossen und wird erneut angeboten.
+                    manifest.add(
+                        SessionManifestEntry(
+                            measurement_name=name,
+                            position_id=step.position_id,
+                            channel=step.channel,
+                            aba_state=step.aba_state,
+                            uuid=None,
+                            detection_status=None,
+                            qc_findings=[],
+                            kef_snapshot=None,
+                            smart453_preset=None,
+                            notes_text="",
+                            timestamp=_now_iso(),
+                            status="skipped",
+                        )
+                    )
+                    manifest.write(manifest_path)
+                    break
+
+                if action == UserAction.REPEAT:
+                    if not dry_run:
+                        try:
+                            known_uuids = {m.uuid for m in client.list_measurements()}
+                        except RewApiError as exc:
+                            print_fn(f"WARNUNG: REW-Messungsliste nach Wiederholung nicht abrufbar ({exc}); UUID-Ausgangsstand bleibt unveraendert.")
+                    continue
+
+                # action == CONFIRM
+                id_result, qc_findings, qc_data, known_uuids = _detect_and_qc(
+                    client=client,
+                    known_uuids=known_uuids,
+                    qc_thresholds=qc_thresholds,
+                    dry_run=dry_run,
+                    print_fn=print_fn,
+                )
+
+                if step.aba_state == "A1" and "spl_db" in qc_data:
+                    aba_a1_cache[step.position_id] = qc_data
+                elif step.aba_state == "A2" and step.position_id in aba_a1_cache and "spl_db" in qc_data:
+                    a1_data = aba_a1_cache[step.position_id]
+                    drift_finding = check_aba_drift(
+                        a1_data["spl_db"], qc_data["spl_db"], qc_data["freq_hz"], qc_thresholds
+                    )
+                    print_fn(str(drift_finding))
+                    qc_findings.append(drift_finding)
+
+                metadata_findings: list[MetadataFinding] = []
+                if "rew_meta_raw" in qc_data:
+                    metadata_findings = check_rew_metadata(qc_data["rew_meta_raw"])
+                    for finding in metadata_findings:
+                        print_fn(f"METADATEN {finding.problem.upper()}: {finding.message}")
+
+                if not dry_run:
+                    reasons = discard_reasons(id_result, qc_findings, metadata_findings, qc_data)
+                    if reasons and prompt_keep_or_discard(reasons, input_fn, print_fn) == "discard":
+                        print_fn(
+                            "Messung verworfen (nicht im Manifest). Bitte in REW loeschen, Ursache beheben und "
+                            "den Sweep neu ausloesen."
+                        )
+                        if step.aba_state == "A1":
+                            aba_a1_cache.pop(step.position_id, None)
+                        action = UserAction.REPEAT
+                        continue
+
+                kef_snapshot = None
+                smart453_preset = None
+                if profile.name == "wohnzimmer" and kef_host and not dry_run:
+                    kef_snapshot = read_kef_snapshot(kef_host, kef_client_factory, print_fn)
+                if profile.name == "smart453" and not dry_run:
+                    smart453_preset = prompt_smart453_preset(input_fn)
+
+                step_note = None
+                note_prompt = profile.note_prompt_for(step.position_id)
+                if note_prompt and not dry_run:
+                    step_note = input_fn(f"{note_prompt} (q = Pause): ").strip() or None
+
+                for pos, kind in profile.device_recapture:
+                    if pos == step.position_id:
+                        capture(kind, f"vor {name}, nach Einstellungsaenderung")
+                file_lines: list[str] = []
+                for kind in profile.device_files:
+                    last = next((c for c in reversed(manifest.device_captures) if c.get("device") == kind), None)
+                    if last is not None:
+                        file_lines.append(f"({DEVICES[kind].label}-Stand: {last['reason']}, eingelesen {last['read_at']})")
+                        file_lines.extend(last["lines"])
+                    elif device_dir is not None and not dry_run:
+                        file_lines.append(f"{DEVICES[kind].label}: Einstellungen NICHT eingelesen (uebersprungen)")
+
+                timestamp = _now_iso()
+                notes_text = build_notes_text(
+                    step.position_id,
+                    step.channel,
+                    step.aba_state,
+                    kef_snapshot,
+                    smart453_preset,
+                    port_state,
+                    signal_path,
+                    block,
+                    manifest.setup_notes,
+                    operating_state=op_state,
+                    header=[
+                        f"Messung: {name}",
+                        f"Session: {profile.name}, Manifest {Path(manifest_path).name}",
+                        f"Zeit: {timestamp}",
+                    ],
+                    step_hint=hint,
+                    step_note=step_note,
+                    qc_findings=[str(f) for f in qc_findings],
+                    device_settings=manifest.device_settings,
+                    device_file_lines=file_lines,
+                )
+                write_notes_sidecar(notes_dir, name, notes_text)
+
+                uuid = id_result.new_measurements[0].uuid if id_result.status == "ok" else None
+                rew_write: str | None = "aus"
+                if rew_writer is not None and not dry_run:
+                    if uuid is None:
+                        rew_write = "fehler: Messung nicht eindeutig erkannt"
+                    else:
+                        result = rew_writer.write_title_and_notes(uuid, name, notes_text)
+                        rew_write = result.status_text()
+                    if rew_write == "ok":
+                        print_fn(f"REW: Name '{name}' und Notes eingetragen (zurueckgelesen).")
+                    else:
+                        print_fn(
+                            f"WARNUNG: REW-Notes NICHT eingetragen ({rew_write}). Text von Hand einfuegen aus: "
+                            f"{Path(notes_dir) / (name + '.txt')}"
+                        )
                 manifest.add(
                     SessionManifestEntry(
                         measurement_name=name,
                         position_id=step.position_id,
                         channel=step.channel,
                         aba_state=step.aba_state,
-                        uuid=None,
-                        detection_status=None,
-                        qc_findings=[],
-                        kef_snapshot=None,
-                        smart453_preset=None,
-                        notes_text="",
-                        timestamp=_now_iso(),
-                        status="skipped",
+                        uuid=uuid,
+                        detection_status=id_result.status,
+                        qc_findings=[{"severity": f.severity, "check": f.check, "message": f.message} for f in qc_findings],
+                        kef_snapshot=kef_snapshot,
+                        smart453_preset=smart453_preset,
+                        notes_text=notes_text,
+                        timestamp=timestamp,
+                        status="completed",
+                        metadata_findings=[
+                            {"field": f.field, "problem": f.problem, "message": f.message} for f in metadata_findings
+                        ],
+                        rew_write=rew_write,
                     )
                 )
                 manifest.write(manifest_path)
-                break
 
-            if action == UserAction.REPEAT:
-                if not dry_run:
-                    try:
-                        known_uuids = {m.uuid for m in client.list_measurements()}
-                    except RewApiError as exc:
-                        print_fn(f"WARNUNG: REW-Messungsliste nach Wiederholung nicht abrufbar ({exc}); UUID-Ausgangsstand bleibt unveraendert.")
-                continue
-
-            # action == CONFIRM
-            id_result, qc_findings, qc_data, known_uuids = _detect_and_qc(
-                client=client,
-                known_uuids=known_uuids,
-                qc_thresholds=qc_thresholds,
-                dry_run=dry_run,
-                print_fn=print_fn,
-            )
-
-            if step.aba_state == "A1" and "spl_db" in qc_data:
-                aba_a1_cache[step.position_id] = qc_data
-            elif step.aba_state == "A2" and step.position_id in aba_a1_cache and "spl_db" in qc_data:
-                a1_data = aba_a1_cache[step.position_id]
-                drift_finding = check_aba_drift(
-                    a1_data["spl_db"], qc_data["spl_db"], qc_data["freq_hz"], qc_thresholds
-                )
-                print_fn(str(drift_finding))
-                qc_findings.append(drift_finding)
-
-            metadata_findings: list[MetadataFinding] = []
-            if "rew_meta_raw" in qc_data:
-                metadata_findings = check_rew_metadata(qc_data["rew_meta_raw"])
-                for finding in metadata_findings:
-                    print_fn(f"METADATEN {finding.problem.upper()}: {finding.message}")
-
-            if not dry_run:
-                reasons = discard_reasons(id_result, qc_findings, metadata_findings, qc_data)
-                if reasons and prompt_keep_or_discard(reasons, input_fn, print_fn) == "discard":
-                    print_fn(
-                        "Messung verworfen (nicht im Manifest). Bitte in REW loeschen, Ursache beheben und "
-                        "den Sweep neu ausloesen."
-                    )
-                    if step.aba_state == "A1":
-                        aba_a1_cache.pop(step.position_id, None)
-                    action = UserAction.REPEAT
-                    continue
-
-            kef_snapshot = None
-            smart453_preset = None
-            if profile.name == "wohnzimmer" and kef_host and not dry_run:
-                kef_snapshot = read_kef_snapshot(kef_host, kef_client_factory, print_fn)
-            if profile.name == "smart453" and not dry_run:
-                smart453_preset = prompt_smart453_preset(input_fn)
-
-            step_note = None
-            note_prompt = profile.note_prompt_for(step.position_id)
-            if note_prompt and not dry_run:
-                step_note = input_fn(f"{note_prompt}: ").strip() or None
-
-            for pos, kind in profile.device_recapture:
-                if pos == step.position_id:
-                    capture(kind, f"vor {name}, nach Einstellungsaenderung")
-            file_lines: list[str] = []
-            for kind in profile.device_files:
-                last = next((c for c in reversed(manifest.device_captures) if c.get("device") == kind), None)
-                if last is not None:
-                    file_lines.append(f"({DEVICES[kind].label}-Stand: {last['reason']}, eingelesen {last['read_at']})")
-                    file_lines.extend(last["lines"])
-                elif device_dir is not None and not dry_run:
-                    file_lines.append(f"{DEVICES[kind].label}: Einstellungen NICHT eingelesen (uebersprungen)")
-
-            timestamp = _now_iso()
-            notes_text = build_notes_text(
-                step.position_id,
-                step.channel,
-                step.aba_state,
-                kef_snapshot,
-                smart453_preset,
-                port_state,
-                signal_path,
-                block,
-                manifest.setup_notes,
-                operating_state=op_state,
-                header=[
-                    f"Messung: {name}",
-                    f"Session: {profile.name}, Manifest {Path(manifest_path).name}",
-                    f"Zeit: {timestamp}",
-                ],
-                step_hint=hint,
-                step_note=step_note,
-                qc_findings=[str(f) for f in qc_findings],
-                device_settings=manifest.device_settings,
-                device_file_lines=file_lines,
-            )
-            write_notes_sidecar(notes_dir, name, notes_text)
-
-            uuid = id_result.new_measurements[0].uuid if id_result.status == "ok" else None
-            rew_write: str | None = "aus"
-            if rew_writer is not None and not dry_run:
-                if uuid is None:
-                    rew_write = "fehler: Messung nicht eindeutig erkannt"
-                else:
-                    result = rew_writer.write_title_and_notes(uuid, name, notes_text)
-                    rew_write = result.status_text()
-                if rew_write == "ok":
-                    print_fn(f"REW: Name '{name}' und Notes eingetragen (zurueckgelesen).")
-                else:
-                    print_fn(
-                        f"WARNUNG: REW-Notes NICHT eingetragen ({rew_write}). Text von Hand einfuegen aus: "
-                        f"{Path(notes_dir) / (name + '.txt')}"
-                    )
-            manifest.add(
-                SessionManifestEntry(
-                    measurement_name=name,
-                    position_id=step.position_id,
-                    channel=step.channel,
-                    aba_state=step.aba_state,
-                    uuid=uuid,
-                    detection_status=id_result.status,
-                    qc_findings=[{"severity": f.severity, "check": f.check, "message": f.message} for f in qc_findings],
-                    kef_snapshot=kef_snapshot,
-                    smart453_preset=smart453_preset,
-                    notes_text=notes_text,
-                    timestamp=timestamp,
-                    status="completed",
-                    metadata_findings=[
-                        {"field": f.field, "problem": f.problem, "message": f.message} for f in metadata_findings
-                    ],
-                    rew_write=rew_write,
-                )
-            )
-            manifest.write(manifest_path)
-
-    manifest.write(manifest_path)
-    return manifest
+        manifest.write(manifest_path)
+        return manifest
+    except SessionInterrupted:
+        manifest.write(manifest_path)
+        print_resume_hint(manifest_path, print_fn)
+        return manifest
 
 
 # ---------------------------------------------------------------------------
 # CLI
 # ---------------------------------------------------------------------------
+
+
+def latest_manifest(root: str | Path) -> Path | None:
+    candidates = [p for p in Path(root).rglob("*_manifest.json") if p.is_file()]
+    return max(candidates, key=lambda p: p.stat().st_mtime, default=None)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -2398,6 +2442,12 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument(
+        "--resume-latest",
+        default=None,
+        metavar="ORDNER",
+        help="Wie --resume, nimmt aber die zuletzt geaenderte *_manifest.json unter ORDNER (rekursiv)",
+    )
+    parser.add_argument(
         "--device-dir",
         default=None,
         help="Ordner fuer die Saxx-/Mosconi-Dateien (Standard: Unterordner 'Geraete' neben dem Manifest)",
@@ -2439,6 +2489,14 @@ def main(argv: list[str] | None = None) -> int:
         result = run_stability_test(ReadOnlyRewClient(base_url=args.base_url))
         return {"ok": 0, "warning": 1}.get(result.status, 2)
 
+    if args.resume_latest:
+        if args.resume:
+            parser.error("--resume und --resume-latest schliessen sich aus")
+        found = latest_manifest(args.resume_latest)
+        if found is None:
+            parser.error(f"--resume-latest: keine *_manifest.json unter {args.resume_latest}")
+        print(f"Fortsetzung der letzten Session: {found}")
+        args.resume = str(found)
     resume_manifest: SessionManifest | None = None
     predecessor: dict[str, Any] | None = None
     run_id: str | None = None
@@ -2478,6 +2536,10 @@ def main(argv: list[str] | None = None) -> int:
             )
         else:
             manifest_path = args.resume
+        if not any(t == "--notes-dir" or t.startswith("--notes-dir=") for t in tokens):
+            # Notes neben das Manifest (wie beim Start), nicht ins Arbeitsverzeichnis.
+            stem = Path(manifest_path).stem.replace("_manifest", "")
+            args.notes_dir = str(Path(manifest_path).parent / f"notes_{stem}")
     else:
         profile_name = args.profile
         use_aba = args.aba
