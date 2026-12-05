@@ -115,6 +115,11 @@ class SessionProfile:
     channels: tuple[str, ...]
     supports_aba: bool
     aba_prefix: str = "ABA_"
+    # Optional: Anweisung je Position, wird vor dem Schritt angezeigt.
+    step_hints: tuple[tuple[str, str], ...] = ()
+
+    def hint_for(self, position_id: str) -> str | None:
+        return dict(self.step_hints).get(position_id)
 
 
 def _wohnzimmer_profile() -> SessionProfile:
@@ -147,9 +152,41 @@ def _smart453_profile() -> SessionProfile:
     )
 
 
+def _bassdiagnose_profile() -> SessionProfile:
+    # Bassdiagnose Wohnzimmer, Sitzung 1 (Messplan_Sitzung_1.md, 05.12.2026):
+    # eigener kurzer Abend VOR der Kampagne (Bloecke 1-4), ersetzt keinen Block.
+    # Gemessen wird immer die Summe (KEF + Saxx, wie eingestellt), daher kein
+    # Kanal-Suffix: der Name in REW ist genau die Positions-ID.
+    hints = (
+        ("BD-01", "Referenz Hoerplatz: Kopfhoehe ca. 1,0 m, Mikro nach oben, 0,30 m vor der Wand. Ist-Einstellungen."),
+        ("BD-02", "Couch 1,6 m vom Raumende Flurseite (gleiche Hoehe/Wandabstand wie BD-01). Nichts verstellen."),
+        ("BD-03", "Couch 2,8 m vom Raumende Flurseite (Raummitte). Nichts verstellen."),
+        ("BD-04", "Couch 3,3 m vom Raumende Flurseite (ca. heutiger Platz). Nichts verstellen."),
+        ("BD-05", "Couch 4,1 m vom Raumende Flurseite. Nichts verstellen."),
+        (
+            "BD-06",
+            "Saxx Nahfeld: Mikro 1-2 cm vor Membranmitte. NUR JETZT Sweep-Pegel senken bis max. 85 dB, "
+            "Wert notieren, fuer BD-06 bis BD-08 nicht mehr aendern. Ist-Einstellungen.",
+        ),
+        ("BD-07", "Saxx Nahfeld wie BD-06, KEF Sub-Out-Lowpass auf 80 Hz."),
+        (
+            "BD-08",
+            "Saxx Nahfeld wie BD-07, zusaetzlich Saxx-Lowpass 80-90 Hz (Wert notieren). Danach ALLES zurueckstellen.",
+        ),
+    )
+    return SessionProfile(
+        name="bassdiagnose",
+        position_ids=tuple(pid for pid, _ in hints),
+        channels=(),
+        supports_aba=False,
+        step_hints=hints,
+    )
+
+
 PROFILES: dict[str, SessionProfile] = {
     "wohnzimmer": _wohnzimmer_profile(),
     "smart453": _smart453_profile(),
+    "bassdiagnose": _bassdiagnose_profile(),
 }
 
 
@@ -254,7 +291,10 @@ def build_plan(profile: SessionProfile, use_aba: bool) -> list[SessionStep]:
 
     steps: list[SessionStep] = []
     for position_id in profile.position_ids:
-        if use_aba:
+        if not use_aba and not profile.channels:
+            # Profil ohne Kanalliste: genau eine Messung je Position (Summe).
+            steps.append(SessionStep(position_id, None, None))
+        elif use_aba:
             for state in ("A1", "B", "A2"):
                 steps.append(SessionStep(position_id, None, state))
         else:
@@ -1929,6 +1969,9 @@ def run_guided_session(
 
         name = build_measurement_name(profile, step.position_id, step.channel, step.aba_state)
         print_fn(f"\n=== {name} ===")
+        hint = profile.hint_for(step.position_id)
+        if hint:
+            print_fn(hint)
 
         action = UserAction.REPEAT
         while action == UserAction.REPEAT:
