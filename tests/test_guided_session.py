@@ -2875,7 +2875,7 @@ class TestBassdiagnoseProfile:
             print_fn=printed.append,
         )
         text = "\n".join(printed)
-        assert "Tuer zum Flur" in text
+        assert "Flurtuer angelehnt" in text
         assert "PFLICHT seit raum_akustik" not in text
 
     def test_campaign_checklist_unchanged_without_items(self):
