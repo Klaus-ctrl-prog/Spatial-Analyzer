@@ -29,9 +29,11 @@ class DeviceKind:
     key: str
     label: str
     suffix: str
-    instruction: str
+    instruction: tuple[str, ...]
     reader: Callable[[Path], list[str]]
     errors: tuple[type[Exception], ...]
+    # Dateiendungen der FALSCHEN Speicheroption -> Hinweis, was stattdessen.
+    wrong_suffixes: tuple[tuple[str, str], ...] = ()
 
 
 DEVICES: dict[str, DeviceKind] = {
@@ -39,17 +41,27 @@ DEVICES: dict[str, DeviceKind] = {
         "saxx",
         "Saxx DS120",
         ".datdsp",
-        "Saxx-Software: aktuellen Zustand als Datei (.datdsp) speichern",
+        (
+            # Menuepunkte aus dem Programmtext der Saxx-Software V1.0.8 (05.12.2026).
+            'Saxx-Software (Saxx am PC angeschlossen): Menuepunkt "Save file from device" waehlen,',
+            "Dateityp .datdsp, Name egal, in den Ordner unten speichern.",
+            'NICHT "Save preset" (schreibt ins Geraet) und NICHT "Save all presets to PC" (.datgrp, alle 20 Presets).',
+        ),
         datdsp_decoder.settings_lines,
         (datdsp_decoder.DecodeError, OSError),
+        ((".datgrp", 'Das war "Save all presets to PC" (.datgrp). Bitte "Save file from device" (.datdsp) nehmen.'),),
     ),
     "mosconi": DeviceKind(
         "mosconi",
         "Mosconi PICO",
         ".sd4",
-        "Mosconi-GUI: aktuelles Setup als Datei (.SD4) speichern",
+        (
+            "Mosconi-GUI (Geraet verbunden): das komplette SETUP speichern, Dateityp .SD4,",
+            "Name egal, in den Ordner unten. NICHT nur ein einzelnes Preset speichern (.PR4).",
+        ),
         sd4_reader.settings_lines,
         (Sd4Error, OSError),
+        ((".pr4", "Das war ein einzelnes Preset (.PR4). Bitte das ganze Setup als .SD4 speichern."),),
     ),
 }
 
@@ -80,16 +92,21 @@ def capture_device_settings(
     target.mkdir(parents=True, exist_ok=True)
     # 2 s Toleranz fuer Dateisystem-Zeitaufloesung.
     since = clock() - 2.0
-    print_fn(f"\n>>> {dev.label} ({reason}): {dev.instruction}")
+    print_fn(f"\n>>> {dev.label} ({reason}):")
+    for line in dev.instruction:
+        print_fn(f"    {line}")
     print_fn(f"    Ordner: {target}")
     while True:
-        answer = input_fn("    Gespeichert? [Enter]=einlesen  [s]=ohne Datei weiter > ").strip().lower()
+        answer = input_fn("    Gespeichert? [Enter]=einlesen  [s]=ohne Datei weiter  [q]=Pause > ").strip().lower()
         if answer == "s":
             print_fn(f"    WARNUNG: {dev.label}-Einstellungen fehlen in den Notes.")
             return None
         found = newest_file_since(target, dev.suffix, since)
         if found is None:
             print_fn(f"    Keine neue {dev.suffix}-Datei in {target} gefunden (nur Dateien nach der Anweisung zaehlen).")
+            for suffix, hint in dev.wrong_suffixes:
+                if newest_file_since(target, suffix, since) is not None:
+                    print_fn(f"    {hint}")
             continue
         try:
             lines = dev.reader(found)

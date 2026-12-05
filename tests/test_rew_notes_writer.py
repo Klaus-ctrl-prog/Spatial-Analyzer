@@ -161,17 +161,24 @@ class TestDeviceSettings:
         assert loaded.device_settings == manifest.device_settings
         assert loaded.device_settings["KEF Highpass"] == "wert1"
 
-    def test_resume_does_not_ask_again(self, tmp_path):
+    def test_resume_only_confirms_settings(self, tmp_path):
         writer = _RecordingWriter()
         fields = PROFILES["bassdiagnose"].settings_fields
         _bd_session(tmp_path, writer, ["x"] * len(fields) + ["", "q"], [["u0"], ["u0", "u1"]],
                     ask_device_settings=True)
         resume = load_manifest(tmp_path / "manifest.json")
-        it = iter(["q"])
+        prompts = []
+        it = iter(["", "q"])
+
+        def answer(prompt):
+            prompts.append(prompt)
+            return next(it)
         run_guided_session(
             PROFILES["bassdiagnose"], use_aba=False,
             client=_scripted_client([["u0", "u1"]], uuids=("u0", "u1")),
             manifest_path=tmp_path / "manifest.json", notes_dir=tmp_path / "notes", kef_host=None,
-            dry_run=False, input_fn=lambda _: next(it), print_fn=lambda _: None,
+            dry_run=False, input_fn=answer, print_fn=lambda _: None,
             resume_manifest=resume, rew_writer=writer, ask_device_settings=True,
         )
+        assert prompts[0].startswith("Noch genau so?")
+        assert not any(p.strip().startswith("KEF Highpass") for p in prompts)

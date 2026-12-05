@@ -144,3 +144,71 @@ class TestSessionWithDeviceFiles:
         assert "Saxx Lowpass: 83.4 Hz 24db-Bessel (aktiv)" in last and "vor BD-08" in last
         assert "Saxx Lowpass: 81.1 Hz 24db-Bessel (Bypass)" in writer.calls[6][2]
         assert len(load_manifest(tmp_path / "m.json").device_captures) == 2
+
+
+class TestPauseAndResume:
+    def test_q_at_device_prompt_saves_and_shows_resume_hint(self, tmp_path):
+        msgs = []
+        manifest = run_guided_session(
+            PROFILES["bassdiagnose"], use_aba=False, client=_scripted_client([["u0"]], uuids=("u0",)),
+            manifest_path=tmp_path / "m.json", notes_dir=tmp_path / "notes", kef_host=None, dry_run=False,
+            input_fn=lambda _: "q", print_fn=msgs.append, device_dir=tmp_path / "Geraete",
+        )
+        assert manifest.entries == []
+        assert (tmp_path / "m.json").exists()
+        assert any("Option 7" in m for m in msgs)
+
+    def test_q_at_step_note_keeps_earlier_steps(self, tmp_path):
+        responses = [["u0"]] + [["u0"] + [f"u{i}" for i in range(1, n + 1)] for n in range(1, 9)]
+
+        def answer(prompt):
+            if prompt.startswith("Sweep-Pegel"):
+                return "q"
+            return ""
+        run_guided_session(
+            PROFILES["bassdiagnose"], use_aba=False,
+            client=_scripted_client(responses, uuids=tuple(f"u{i}" for i in range(9))),
+            manifest_path=tmp_path / "m.json", notes_dir=tmp_path / "notes", kef_host=None, dry_run=False,
+            input_fn=answer, print_fn=lambda _: None,
+        )
+        loaded = load_manifest(tmp_path / "m.json")
+        assert [e.position_id for e in loaded.entries] == ["BD-01", "BD-02", "BD-03", "BD-04", "BD-05"]
+
+    def test_resume_recaptures_device_file(self, tmp_path):
+        dev = tmp_path / "Geraete"
+
+        def answer(prompt):
+            if "Gespeichert?" in prompt:
+                dev.mkdir(exist_ok=True)
+                (dev / f"s{len(list(dev.iterdir()))}.datdsp").write_bytes(_saxx_bytes())
+                return ""
+            return "q"
+        kwargs = dict(use_aba=False, manifest_path=tmp_path / "m.json", notes_dir=tmp_path / "n", kef_host=None,
+                      dry_run=False, input_fn=answer, print_fn=lambda _: None, device_dir=dev)
+        run_guided_session(PROFILES["bassdiagnose"], client=_scripted_client([["u0"]], uuids=("u0",)), **kwargs)
+        resume = load_manifest(tmp_path / "m.json")
+        run_guided_session(PROFILES["bassdiagnose"], client=_scripted_client([["u0"]], uuids=("u0",)),
+                           resume_manifest=resume, **kwargs)
+        reasons = [c["reason"] for c in load_manifest(tmp_path / "m.json").device_captures]
+        assert reasons == ["Sessionbeginn", "Fortsetzung"]
+
+    def test_latest_manifest(self, tmp_path):
+        from spatial_analyzer.guided_session import latest_manifest
+
+        a = tmp_path / "2026-12-05" / "BD_manifest.json"
+        b = tmp_path / "2026-12-06" / "B1_manifest.json"
+        for f, t in ((a, 1000), (b, 2000)):
+            f.parent.mkdir()
+            f.write_text("{}", encoding="utf-8")
+            os.utime(f, (t, t))
+        assert latest_manifest(tmp_path) == b
+
+    def test_wrong_save_option_is_named(self, tmp_path):
+        def answer(_):
+            if not (tmp_path / "alle.datgrp").exists():
+                (tmp_path / "alle.datgrp").write_bytes(b"x")
+                return ""
+            return "s"
+        msgs = []
+        capture_device_settings("saxx", tmp_path, "T", answer, msgs.append)
+        assert any("Save all presets to PC" in m and "Save file from device" in m for m in msgs)

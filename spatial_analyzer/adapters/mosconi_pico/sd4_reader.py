@@ -4,6 +4,10 @@ Nur lesend. Adressen und Kodierung wie im Schreiber `sd4.py` (Tests T00-T49, GUI
 Delay, Level, Phase, Hoch-/Tiefpass und PEQ (10 Baender) fuer Ausgang 1-10.
 Nicht entschluesselt (wird in der Ausgabe genannt): Q-Faktor-Modus, Steilheit von
 Highpass-/Allpass-Baendern, Input-Delay, Mixer, Eingaenge, Presets P2-P4.
+
+Wird die SD4-Entschluesselung erweitert (Gladen Mosconi/SD4_MAPPING.md), neue belegte
+Felder HIER ergaenzen und NOT_DECODED kuerzen. Die Session speichert die Dateien im Ordner
+`Geraete`, sie lassen sich danach mit dem erweiterten Leser erneut auswerten.
 """
 
 from __future__ import annotations
