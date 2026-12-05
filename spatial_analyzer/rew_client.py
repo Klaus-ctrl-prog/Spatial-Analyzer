@@ -30,6 +30,25 @@ class RewApiError(RuntimeError):
     """Fehler bei der Kommunikation mit der REW-API."""
 
 
+# REW weicht auf einen hoeheren Port aus, wenn 4735 belegt ist (beobachtet
+# 05.12.2026: "API server laeuft auf Port 4737").
+CANDIDATE_PORTS = tuple(range(4735, 4746))
+
+
+def find_rew_base_url(host: str = "localhost", ports: tuple[int, ...] = CANDIDATE_PORTS,
+                      timeout_s: float = 1.0) -> str | None:
+    """Sucht die laufende REW-API (nur GET /version). None, wenn keine antwortet."""
+    for port in ports:
+        base = f"http://{host}:{port}"
+        try:
+            response = requests.get(f"{base}/version", timeout=timeout_s)
+        except requests.RequestException:
+            continue
+        if response.status_code == 200 and "API" in response.text:
+            return base
+    return None
+
+
 @dataclass(frozen=True)
 class RewMeasurementMeta:
     uuid: str

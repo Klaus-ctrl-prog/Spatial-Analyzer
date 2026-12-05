@@ -91,7 +91,13 @@ from uuid import uuid4
 
 import numpy as np
 
-from spatial_analyzer.rew_client import DEFAULT_BASE_URL, ReadOnlyRewClient, RewApiError, RewMeasurementMeta
+from spatial_analyzer.rew_client import (
+    DEFAULT_BASE_URL,
+    ReadOnlyRewClient,
+    RewApiError,
+    RewMeasurementMeta,
+    find_rew_base_url,
+)
 from spatial_analyzer.device_files import DEVICES, capture_device_settings
 from spatial_analyzer.rew_notes_writer import RewNotesWriter
 
@@ -2387,7 +2393,11 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Simuliert den Ablauf ohne echte REW-/KEF-Abfragen (fuer Tests/Vorfuehrung)",
     )
-    parser.add_argument("--base-url", default=DEFAULT_BASE_URL, help="REW-API-Basis-URL")
+    parser.add_argument(
+        "--base-url",
+        default=None,
+        help=f"REW-API-Basis-URL (Standard: automatisch suchen, Ports 4735-4745; sonst {DEFAULT_BASE_URL})",
+    )
     parser.add_argument(
         "--kef-host", default=None, help="Hostname/IP der KEF LS50 Wireless fuer den optionalen DSP-Snapshot"
     )
@@ -2473,6 +2483,14 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+    if args.base_url is None:
+        found_url = None if args.dry_run else find_rew_base_url()
+        args.base_url = found_url or DEFAULT_BASE_URL
+        if found_url:
+            print(f"REW-API gefunden: {found_url}")
+        elif not args.dry_run:
+            print(f"WARNUNG: keine REW-API auf Port 4735-4745 gefunden (REW offen? Einstellungen -> API -> Start server). "
+                  f"Versuche {DEFAULT_BASE_URL}.")
     if args.stabilitaetstest:
         conflicting = [
             flag
