@@ -149,15 +149,14 @@ class TestDeviceSettings:
         writer = _RecordingWriter()
         fields = PROFILES["bassdiagnose"].settings_fields
         values = [f"wert{i}" for i in range(len(fields))]
-        values[fields.index("Saxx EQ2")] = ""  # leer -> sichtbar "nicht angegeben"
+        values[fields.index("KEF Desk EQ")] = ""  # leer -> sichtbar "nicht angegeben"
         manifest = _bd_session(
             tmp_path, writer, values + ["", "q"], [["u0"], ["u0", "u1"]], ask_device_settings=True
         )
         notes = writer.calls[0][2]
         assert "Geraete-Einstellungen (Sessionbeginn):" in notes
         assert "  KEF Sub-Out Lowpass: wert2" in notes
-        assert "  Saxx Phase (woertlich vom Display): wert10" in notes
-        assert "  Saxx EQ2: nicht angegeben" in notes
+        assert "  KEF Desk EQ: nicht angegeben" in notes
         loaded = load_manifest(tmp_path / "manifest.json")
         assert loaded.device_settings == manifest.device_settings
         assert loaded.device_settings["KEF Highpass"] == "wert1"

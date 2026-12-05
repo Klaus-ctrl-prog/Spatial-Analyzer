@@ -92,6 +92,7 @@ from uuid import uuid4
 import numpy as np
 
 from spatial_analyzer.rew_client import DEFAULT_BASE_URL, ReadOnlyRewClient, RewApiError, RewMeasurementMeta
+from spatial_analyzer.device_files import DEVICES, capture_device_settings
 from spatial_analyzer.rew_notes_writer import RewNotesWriter
 
 # ---------------------------------------------------------------------------
@@ -125,6 +126,11 @@ class SessionProfile:
     # Optional: Geraete-Einstellungen (KEF, Saxx), die einmal zu Sessionbeginn
     # abgefragt werden und in den REW-Notes JEDER Messung stehen.
     settings_fields: tuple[str, ...] = ()
+    # Optional: Geraete, deren Einstellungen per Anweisung als Datei gespeichert
+    # und automatisch eingelesen werden ("saxx", "mosconi", siehe device_files.py),
+    # und Positionen, vor deren Notiz ein Geraet erneut eingelesen wird.
+    device_files: tuple[str, ...] = ()
+    device_recapture: tuple[tuple[str, str], ...] = ()
 
     def hint_for(self, position_id: str) -> str | None:
         return dict(self.step_hints).get(position_id)
@@ -144,6 +150,7 @@ def _wohnzimmer_profile() -> SessionProfile:
         position_ids=position_ids,
         channels=("L", "R"),
         supports_aba=True,
+        device_files=("saxx",),
     )
 
 
@@ -160,6 +167,7 @@ def _smart453_profile() -> SessionProfile:
         position_ids=position_ids,
         channels=("MIC",),
         supports_aba=False,
+        device_files=("mosconi",),
     )
 
 
@@ -219,19 +227,13 @@ def _bassdiagnose_profile() -> SessionProfile:
             "KEF Desk EQ",
             "KEF Hoehen",
             "KEF Bassreflexrohr (offen/zu)",
-            "Saxx Pegel",
-            "Saxx Phase (woertlich vom Display)",
-            "Saxx Lowpass (Hz, Typ)",
-            "Saxx Highpass",
-            "Saxx EQ1 (Hz, dB, Q oder Bypass)",
-            "Saxx EQ2",
-            "Saxx EQ3",
-            "Saxx EQ4",
-            "Saxx EQ5",
-            "Saxx EQ6",
             "REW Sweep-Pegel (dBFS)",
             "Kalibrierdatei",
         ),
+        # Saxx-Einstellungen kommen aus der .datdsp-Datei (Anweisung zu Beginn
+        # und vor der BD-08-Notiz, weil dort der Saxx-Lowpass geaendert wird).
+        device_files=("saxx",),
+        device_recapture=(("BD-08", "saxx"),),
         step_note_prompts=(
             ("BD-06", "Sweep-Pegel fuer BD-06..BD-08 (Wert aus REW, z. B. -18 dBFS)"),
             ("BD-07", "Einstellungen bei BD-07 (z. B. KEF Sub-Out-LP 80 Hz, Rest wie BD-06)"),
@@ -1025,6 +1027,7 @@ def build_notes_text(
     step_note: str | None = None,
     qc_findings: list[Any] | None = None,
     device_settings: dict[str, str] | None = None,
+    device_file_lines: list[str] | None = None,
 ) -> str:
     """Notes-Text im Stil von `docs/REW_NOTES_TEMPLATE.md`. Wird in REW
     geschrieben (siehe Modul-Docstring) und als `.txt` abgelegt.
@@ -1060,6 +1063,8 @@ def build_notes_text(
     if device_settings:
         lines.append("Geraete-Einstellungen (Sessionbeginn):")
         lines.extend(f"  {k}: {v}" for k, v in device_settings.items())
+    if device_file_lines:
+        lines.extend(device_file_lines)
     if operating_state is not None:
         lines.extend(operating_state.notes_lines())
     if qc_findings is not None:
@@ -1386,6 +1391,9 @@ class SessionManifest:
     # KEF-/Saxx-Einstellungen zu Sessionbeginn (Profil.settings_fields).
     # Optional in Version 2.
     device_settings: dict[str, str] | None = None
+    # Eingelesene Geraete-Dateien (device_files.capture_device_settings),
+    # chronologisch; je Geraet gilt der letzte Eintrag. Optional in Version 2.
+    device_captures: list[dict[str, Any]] = field(default_factory=list)
 
     @property
     def is_legacy(self) -> bool:
@@ -1413,6 +1421,7 @@ class SessionManifest:
             "rew_versions": self.rew_versions,
             "rew_settings": self.rew_settings,
             "device_settings": self.device_settings,
+            "device_captures": self.device_captures,
             "entries": [e.to_dict() for e in self.entries],
         }
 
@@ -1534,7 +1543,7 @@ def _validate_manifest_schema(data: dict[str, Any], raw_entries: list[dict[str, 
         # Das gilt insbesondere fuer `operating_state`: Legacy-Manifeste lehnen den Schluessel
         # ab, auch wenn sein Wert null ist (Befund I).
         for key in ("run_id", "operating_state", "timing_qc", "predecessor", "nachtraege", "rew_versions", "rew_settings",
-                    "device_settings"):
+                    "device_settings", "device_captures"):
             if key in data:
                 bad(key, "nur in Version 2 zulaessig")
 
@@ -1595,6 +1604,14 @@ def _validate_manifest_schema(data: dict[str, Any], raw_entries: list[dict[str, 
         text("rew_versions.version", item["version"], nonempty=True)
         text("rew_versions.seen_at", item["seen_at"], nonempty=True)
 
+    captures = data.get("device_captures", [])
+    list_of_dicts("device_captures", captures)
+    for item in captures:
+        if set(item) != {"device", "file", "lines", "read_at", "reason"}:
+            bad("device_captures", "Schluessel unvollstaendig oder unzulaessig")
+        text("device_captures.device", item["device"], allowed=("saxx", "mosconi"))
+        if not isinstance(item["lines"], list) or any(not isinstance(x, str) for x in item["lines"]):
+            bad("device_captures.lines", "muss Liste von Texten sein")
     device_settings = data.get("device_settings")
     if device_settings is not None and (
         not isinstance(device_settings, dict)
@@ -1716,6 +1733,7 @@ def load_manifest(path: str | Path) -> SessionManifest:
         rew_versions=data.get("rew_versions", []),
         rew_settings=data.get("rew_settings", []),
         device_settings=data.get("device_settings"),
+        device_captures=data.get("device_captures", []),
     )
 
 
@@ -1926,6 +1944,7 @@ def run_guided_session(
     run_id: str | None = None,
     rew_writer: Any = None,
     ask_device_settings: bool = False,
+    device_dir: str | Path | None = None,
 ) -> SessionManifest:
     """Führt eine komplette geführte Session über alle Positionen des
     Profils aus (oder bis `[q]` gedrückt wird) und schreibt dabei laufend
@@ -2030,6 +2049,19 @@ def run_guided_session(
     if profile.settings_fields and manifest.device_settings is None and ask_device_settings:
         manifest.device_settings = prompt_device_settings(profile.settings_fields, input_fn, print_fn)
         manifest.write(manifest_path)
+
+    def capture(kind: str, reason: str) -> None:
+        if device_dir is None or dry_run:
+            return
+        result = capture_device_settings(kind, device_dir, reason, input_fn, print_fn)
+        if result is not None:
+            manifest.device_captures.append(result)
+            manifest.write(manifest_path)
+
+    # Bei --resume nur Geraete einlesen, die noch nie eingelesen wurden.
+    for kind in profile.device_files:
+        if not any(c.get("device") == kind for c in manifest.device_captures):
+            capture(kind, "Sessionbeginn")
 
     # Betriebszustand: ein uebergebener Wert gilt fuer diese Session; sonst der gespeicherte.
     if operating_state is not None:
@@ -2188,6 +2220,18 @@ def run_guided_session(
             if note_prompt and not dry_run:
                 step_note = input_fn(f"{note_prompt}: ").strip() or None
 
+            for pos, kind in profile.device_recapture:
+                if pos == step.position_id:
+                    capture(kind, f"vor {name}, nach Einstellungsaenderung")
+            file_lines: list[str] = []
+            for kind in profile.device_files:
+                last = next((c for c in reversed(manifest.device_captures) if c.get("device") == kind), None)
+                if last is not None:
+                    file_lines.append(f"({DEVICES[kind].label}-Stand: {last['reason']}, eingelesen {last['read_at']})")
+                    file_lines.extend(last["lines"])
+                elif device_dir is not None and not dry_run:
+                    file_lines.append(f"{DEVICES[kind].label}: Einstellungen NICHT eingelesen (uebersprungen)")
+
             timestamp = _now_iso()
             notes_text = build_notes_text(
                 step.position_id,
@@ -2209,6 +2253,7 @@ def run_guided_session(
                 step_note=step_note,
                 qc_findings=[str(f) for f in qc_findings],
                 device_settings=manifest.device_settings,
+                device_file_lines=file_lines,
             )
             write_notes_sidecar(notes_dir, name, notes_text)
 
@@ -2351,6 +2396,16 @@ def build_parser() -> argparse.ArgumentParser:
             "weiter in dieselbe Datei. Ein Legacy-Manifest (ohne manifest_version) wird nur gelesen: die "
             "Fortsetzung entsteht in einem neuen Manifest mit neuer run_id (--manifest bzw. Standardname)"
         ),
+    )
+    parser.add_argument(
+        "--device-dir",
+        default=None,
+        help="Ordner fuer die Saxx-/Mosconi-Dateien (Standard: Unterordner 'Geraete' neben dem Manifest)",
+    )
+    parser.add_argument(
+        "--no-device-files",
+        action="store_true",
+        help="Saxx-/Mosconi-Einstellungen NICHT per Datei einlesen",
     )
     parser.add_argument(
         "--no-rew-write",
@@ -2499,6 +2554,7 @@ def main(argv: list[str] | None = None) -> int:
         run_id=run_id,
         rew_writer=None if args.no_rew_write else RewNotesWriter(base_url=args.base_url),
         ask_device_settings=not args.dry_run,
+        device_dir=None if args.no_device_files else (args.device_dir or Path(manifest_path).parent / "Geraete"),
     )
     print(f"Manifest geschrieben nach: {manifest_path} ({len(manifest.entries)} Eintraege)")
     return 0
