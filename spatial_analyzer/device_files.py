@@ -56,12 +56,13 @@ DEVICES: dict[str, DeviceKind] = {
         "Mosconi PICO",
         ".sd4",
         (
-            "Mosconi-GUI (Geraet verbunden): das komplette SETUP speichern, Dateityp .SD4,",
-            "Name egal, in den Ordner unten. NICHT nur ein einzelnes Preset speichern (.PR4).",
+            # Menuename vom Nutzer bestaetigt (05.12.2026): "Save full setup" -> .SD4.
+            'Mosconi-GUI (Geraet verbunden): "Save full setup" waehlen (Datei .SD4),',
+            'Name egal, in den Ordner unten. NICHT "Save preset" (nur ein Preset, vermutlich .PR4).',
         ),
         sd4_reader.settings_lines,
         (Sd4Error, OSError),
-        ((".pr4", "Das war ein einzelnes Preset (.PR4). Bitte das ganze Setup als .SD4 speichern."),),
+        ((".pr4", "Das war \"Save preset\" (.PR4). Bitte \"Save full setup\" (.SD4) nehmen."),),
     ),
 }
 
