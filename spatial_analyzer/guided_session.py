@@ -117,6 +117,8 @@ class SessionProfile:
     aba_prefix: str = "ABA_"
     # Optional: Anweisung je Position, wird vor dem Schritt angezeigt.
     step_hints: tuple[tuple[str, str], ...] = ()
+    # Optional: eigene Start-Checkliste statt START_CHECKLIST (Kampagne).
+    start_checklist: tuple[str, ...] = ()
 
     def hint_for(self, position_id: str) -> str | None:
         return dict(self.step_hints).get(position_id)
@@ -174,12 +176,24 @@ def _bassdiagnose_profile() -> SessionProfile:
             "Saxx Nahfeld wie BD-07, zusaetzlich Saxx-Lowpass 80-90 Hz (Wert notieren). Danach ALLES zurueckstellen.",
         ),
     )
+    checklist = (
+        "Hoechstens 85 dB SPL am Mikrofon. Sweep-Pegel ab BD-01 fest (einzige Ausnahme: BD-06).",
+        "Tuer zum Flur beigelegt (Spalt < 5 cm).",
+        "Ist-Zustand KEF-App und Saxx notiert (Messplan_Sitzung_1.md Schritt 0), "
+        "Saxx-Phase woertlich vom Display.",
+        "KEF-Bassreflexrohr-Zustand stimmt mit --port-state ueberein.",
+        "Windows: Audioverbesserungen AUS; REW-Ausgang mit 'EXCL:'; UMIK-1-Pegel 100 %, direkt am PC-USB-Port.",
+        "REW: Kalibrierdatei 7029991_90deg.txt, Mikrofon senkrecht nach oben, kein FDW/MTW, keine Glaettung.",
+        "Nach dem ersten Sweep: REW-'Signal to noise' >= 40 dB, sonst Stoerquellen aus.",
+        "Kein Stabilitaets- oder Zeitbasis-Test noetig (keine Phasenauswertung in dieser Sitzung).",
+    )
     return SessionProfile(
         name="bassdiagnose",
         position_ids=tuple(pid for pid, _ in hints),
         channels=(),
         supports_aba=False,
         step_hints=hints,
+        start_checklist=checklist,
     )
 
 
@@ -610,9 +624,14 @@ def record_rew_settings(manifest: Any, client: Any, print_fn: Callable[[str], No
     return settings
 
 
-def print_start_checklist(print_fn: Callable[[str], None] = print) -> None:
-    print_fn("Checkliste vor dem ersten Sweep (Startanleitung Abschnitt 5):")
-    for item in START_CHECKLIST:
+def print_start_checklist(
+    print_fn: Callable[[str], None] = print, items: tuple[str, ...] | None = None
+) -> None:
+    if items:
+        print_fn("Checkliste vor dem ersten Sweep:")
+    else:
+        print_fn("Checkliste vor dem ersten Sweep (Startanleitung Abschnitt 5):")
+    for item in items or START_CHECKLIST:
         print_fn(f"  [ ] {item}")
 
 
@@ -1942,7 +1961,7 @@ def run_guided_session(
         print_fn(f"Portzustand: {block_spec.port_state}")
     if manifest.setup_notes:
         print_fn(f"Setup-Notiz: {manifest.setup_notes}")
-    print_start_checklist(print_fn)
+    print_start_checklist(print_fn, profile.start_checklist or None)
 
     # Bereits aus dem Manifest bekannte UUIDs zusaetzlich zur frischen
     # REW-Abfrage beruecksichtigen (robust, falls eine fruehere Messung aus
