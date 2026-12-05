@@ -2860,3 +2860,26 @@ class TestBassdiagnoseProfile:
 
     def test_other_profiles_have_no_hints(self):
         assert PROFILES["wohnzimmer"].hint_for("P01") is None
+
+    def test_own_start_checklist_replaces_campaign_items(self, tmp_path):
+        printed: list[str] = []
+        run_guided_session(
+            PROFILES["bassdiagnose"],
+            use_aba=False,
+            client=_FakeClient(measurements=[]),
+            manifest_path=tmp_path / "manifest.json",
+            notes_dir=tmp_path / "notes",
+            kef_host=None,
+            dry_run=True,
+            input_fn=lambda _: "",
+            print_fn=printed.append,
+        )
+        text = "\n".join(printed)
+        assert "Tuer zum Flur" in text
+        assert "PFLICHT seit raum_akustik" not in text
+
+    def test_campaign_checklist_unchanged_without_items(self):
+        out: list[str] = []
+        print_start_checklist(out.append)
+        assert "Startanleitung Abschnitt 5" in out[0]
+        assert any("Zeitbasis-Test" in line for line in out)
