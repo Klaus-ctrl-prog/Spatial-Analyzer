@@ -6,6 +6,8 @@ Diese Einstellungen müssen deshalb bei jeder Messung von Hand ins
 REW-`Notes`-Feld eingetragen werden – sonst lässt sich die Messung Monate
 später nicht mehr exakt reproduzieren oder einordnen.
 
+**Geführte Session (seit 05.12.2026):** fragt die Geräte-Einstellungen beim Start einmal ab (Profil `bassdiagnose`) und trägt Name und Notes jeder Messung automatisch in REW ein (`--no-rew-write` schaltet das ab). Von Hand nur noch, wenn die Session eine Warnung zeigt.
+
 Beide Blöcke unten sind zum direkten Kopieren gedacht: Platzhalter ausfüllen,
 nicht benötigte Zeilen weglassen, **Pflichtfelder (⚠) nie leer lassen**.
 
