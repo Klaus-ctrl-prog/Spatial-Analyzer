@@ -183,7 +183,8 @@ def _bassdiagnose_profile() -> SessionProfile:
     )
     checklist = (
         "Hoechstens 85 dB SPL am Mikrofon. Sweep-Pegel ab BD-01 fest (einzige Ausnahme: BD-06).",
-        "Tuer zum Flur beigelegt (Spalt < 5 cm).",
+        "Flurtuer angelehnt, NICHT eingerastet: Spalt an der Griffseite messen, hoechstens 5 cm, "
+        "bei allen 8 Sweeps unveraendert. Als Tuer-Zustand eingeben, z. B. angelehnt_3cm.",
         "Ist-Zustand KEF-App und Saxx notiert (Messplan_Sitzung_1.md Schritt 0), "
         "Saxx-Phase woertlich vom Display.",
         "KEF-Bassreflexrohr-Zustand stimmt mit --port-state ueberein.",
