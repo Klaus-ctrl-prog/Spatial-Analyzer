@@ -234,7 +234,8 @@ class TestReadOnlyRewClientWithMockedTransport:
                 raise ValueError("kein JSON")
 
         class _Session:
-            def request(self, method, url, timeout):
+            def request(self, method, url, timeout, allow_redirects):
+                assert allow_redirects is False
                 return _BadJsonResponse()
 
         monkeypatch.setattr(client, "_session", _Session())
@@ -253,7 +254,8 @@ class TestReadOnlyRewClientWithMockedTransport:
         client = ReadOnlyRewClient()
 
         class _Session:
-            def request(self, method, url, timeout):
+            def request(self, method, url, timeout, allow_redirects):
+                assert allow_redirects is False
                 assert method == "GET"
                 return _FakeResponse(status_code=404)
 
@@ -267,7 +269,8 @@ class TestReadOnlyRewClientWithMockedTransport:
         client = ReadOnlyRewClient()
 
         class _Session:
-            def request(self, method, url, timeout):
+            def request(self, method, url, timeout, allow_redirects):
+                assert allow_redirects is False
                 raise requests.ConnectionError("boom")
 
         monkeypatch.setattr(client, "_session", _Session())
@@ -361,6 +364,21 @@ class TestGetDistortionSettings:
         }
 
 
+def _patch_port_finder_session(monkeypatch, fake_get):
+    """Ersetzt die lokale Session des Portfinders durch eine Attrappe mit fake_get."""
+    from spatial_analyzer import rew_client
+
+    class _Session:
+        def get(self, url, timeout, allow_redirects):
+            assert allow_redirects is False
+            return fake_get(url, timeout)
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(rew_client, "local_http_session", _Session)
+
+
 class TestFindRewBaseUrl:
     def test_skips_busy_ports_and_returns_first_rew(self, monkeypatch):
         import requests as _requests
@@ -378,7 +396,7 @@ class TestFindRewBaseUrl:
                 return _R(404, "fremder Dienst")
             return _R(200, '{"message": "5.40 Beta 154 API 0.9.9"}')
 
-        monkeypatch.setattr(rew_client.requests, "get", fake_get)
+        _patch_port_finder_session(monkeypatch, fake_get)
         assert rew_client.find_rew_base_url() == "http://localhost:4737"
 
     def test_none_when_nothing_answers(self, monkeypatch):
@@ -389,5 +407,108 @@ class TestFindRewBaseUrl:
         def fake_get(url, timeout):
             raise _requests.ConnectionError("aus")
 
-        monkeypatch.setattr(rew_client.requests, "get", fake_get)
+        _patch_port_finder_session(monkeypatch, fake_get)
         assert rew_client.find_rew_base_url() is None
+
+
+class TestLocalOnlyTransport:
+    """REW laeuft lokal: keine fremden Hosts, keine Proxys, keine Weiterleitungen."""
+
+    @pytest.mark.parametrize(
+        "url",
+        ["http://localhost:4735", "http://localhost:4737/", "http://127.0.0.1:4735", "http://[::1]:4735"],
+    )
+    def test_accepts_loopback(self, url):
+        from spatial_analyzer.rew_client import require_local_base_url
+
+        assert require_local_base_url(url) == url.rstrip("/")
+
+    @pytest.mark.parametrize(
+        "url",
+        [
+            "http://example.com:4735",
+            "http://192.168.1.10:4735",
+            "https://localhost:4735",
+            "http://localhost",
+            "http://user:pw@localhost:4735",
+            "http://localhost:4735/api",
+            "http://localhost.example.com:4735",
+            "http://localhost:99999",
+            "localhost:4735",
+        ],
+    )
+    def test_rejects_non_local(self, url):
+        from spatial_analyzer.rew_client import RewApiError, require_local_base_url
+
+        with pytest.raises(RewApiError):
+            require_local_base_url(url)
+
+    def test_client_rejects_remote_base_url(self):
+        from spatial_analyzer.rew_client import RewApiError
+
+        with pytest.raises(RewApiError):
+            ReadOnlyRewClient(base_url="http://example.com:4735")
+
+    def test_client_session_ignores_environment_proxies(self):
+        assert ReadOnlyRewClient()._session.trust_env is False
+
+    def test_request_disables_redirects(self, monkeypatch):
+        calls = []
+
+        class _Session:
+            def request(self, **kwargs):
+                calls.append(kwargs)
+                return _FakeResponse(json_data={"message": "5.40 API 0.9.9"})
+
+        client = ReadOnlyRewClient()
+        monkeypatch.setattr(client, "_session", _Session())
+        client.get_version()
+        assert calls[0]["allow_redirects"] is False
+
+    def test_redirect_response_is_an_error(self, monkeypatch):
+        from spatial_analyzer.rew_client import RewApiError
+
+        class _Session:
+            def request(self, **kwargs):
+                return _FakeResponse(status_code=302)
+
+        client = ReadOnlyRewClient()
+        monkeypatch.setattr(client, "_session", _Session())
+        with pytest.raises(RewApiError):
+            client.get_version()
+
+    def test_port_finder_uses_local_session_without_redirects(self, monkeypatch):
+        from spatial_analyzer import rew_client
+
+        seen = []
+
+        class _Resp:
+            status_code = 200
+            text = "REW 5.40 API 0.9.9"
+
+        class _Session:
+            trust_env = True
+
+            def get(self, url, **kwargs):
+                seen.append((url, kwargs))
+                return _Resp()
+
+            def close(self):
+                pass
+
+        fake = _Session()
+
+        def _factory():
+            fake.trust_env = False
+            return fake
+
+        monkeypatch.setattr(rew_client, "local_http_session", _factory)
+        assert rew_client.find_rew_base_url(ports=(4737,)) == "http://localhost:4737"
+        assert seen == [("http://localhost:4737/version", {"timeout": 1.0, "allow_redirects": False})]
+        assert fake.trust_env is False
+
+    def test_port_finder_rejects_remote_host(self):
+        from spatial_analyzer.rew_client import RewApiError, find_rew_base_url
+
+        with pytest.raises(RewApiError):
+            find_rew_base_url(host="example.com", ports=(4735,))

@@ -182,3 +182,19 @@ class TestDeviceSettings:
         )
         assert prompts[0].startswith("Noch genau so?")
         assert not any(p.strip().startswith("KEF Highpass") for p in prompts)
+
+
+class TestRewNotesWriterLocalOnly:
+    def test_rejects_remote_base_url(self):
+        with pytest.raises(RewApiError):
+            RewNotesWriter(base_url="http://example.com:4735", reader=_Reader(), session=_Session())
+
+    def test_put_disables_redirects(self):
+        session = _Session()
+        writer = RewNotesWriter(reader=_Reader({"title": "T", "notes": "N"}), session=session)
+        writer.write_title_and_notes("u1", "T", "N")
+        assert session.calls[0]["allow_redirects"] is False
+
+    def test_default_session_ignores_environment_proxies(self):
+        writer = RewNotesWriter(reader=_Reader())
+        assert writer._session.trust_env is False

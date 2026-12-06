@@ -24,7 +24,13 @@ from typing import Any
 
 import requests
 
-from spatial_analyzer.rew_client import DEFAULT_BASE_URL, ReadOnlyRewClient, RewApiError
+from spatial_analyzer.rew_client import (
+    DEFAULT_BASE_URL,
+    ReadOnlyRewClient,
+    RewApiError,
+    local_http_session,
+    require_local_base_url,
+)
 
 _WRITE_METHOD = "PUT"
 _ALLOWED_KEYS = frozenset({"title", "notes"})
@@ -49,10 +55,10 @@ class RewNotesWriter:
         reader: ReadOnlyRewClient | None = None,
         session: Any = None,
     ) -> None:
-        self._base_url = base_url.rstrip("/")
+        self._base_url = require_local_base_url(base_url)
         self._timeout_s = timeout_s
         self._reader = reader or ReadOnlyRewClient(base_url, timeout_s)
-        self._session = session or requests.Session()
+        self._session = session or local_http_session()
 
     def _put(self, uuid: str, payload: dict[str, str]) -> None:
         ReadOnlyRewClient._require_uuid(uuid)
@@ -60,7 +66,9 @@ class RewNotesWriter:
             raise ValueError(f"nur {sorted(_ALLOWED_KEYS)} erlaubt, erhalten: {sorted(payload)}")
         url = f"{self._base_url}/measurements/{uuid}"
         try:
-            response = self._session.request(method=_WRITE_METHOD, url=url, json=payload, timeout=self._timeout_s)
+            response = self._session.request(
+                method=_WRITE_METHOD, url=url, json=payload, timeout=self._timeout_s, allow_redirects=False
+            )
         except requests.RequestException as exc:
             raise RewApiError(f"PUT {url} fehlgeschlagen: {exc}") from exc
         if response.status_code >= 400:

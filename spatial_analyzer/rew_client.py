@@ -18,6 +18,7 @@ import binascii
 import math
 from dataclasses import dataclass
 from typing import Any
+from urllib.parse import urlsplit
 
 import numpy as np
 import requests
@@ -35,18 +36,59 @@ class RewApiError(RuntimeError):
 CANDIDATE_PORTS = tuple(range(4735, 4746))
 
 
+# REW laeuft immer auf demselben Rechner. Jede andere Adresse wird abgewiesen,
+# ebenso Proxys aus Umgebungsvariablen (trust_env=False) und HTTP-Weiterleitungen
+# (allow_redirects=False), damit keine Anfrage den Rechner verlaesst.
+_LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+
+
+def require_local_base_url(base_url: str) -> str:
+    """Gibt die Basis-URL ohne Schluss-Slash zurueck, wenn sie lokal ist (http, Loopback).
+
+    Wirft RewApiError fuer jede andere Adresse (anderer Host, https, Pfad, Zugangsdaten).
+    """
+    base = base_url.rstrip("/")
+    try:
+        parts = urlsplit(base)
+        port = parts.port
+    except ValueError as exc:
+        raise RewApiError(f"ungueltige REW-Adresse {base_url!r}") from exc
+    host = (parts.hostname or "").lower()
+    if (parts.scheme != "http" or host not in _LOOPBACK_HOSTS or parts.username or parts.password
+            or parts.path or parts.query or parts.fragment or port is None):
+        raise RewApiError(
+            f"REW-Adresse {base_url!r} abgelehnt: nur http://localhost:<port> "
+            "(oder 127.0.0.1 / [::1]) ist erlaubt"
+        )
+    return base
+
+
+def local_http_session() -> requests.Session:
+    """HTTP-Session fuer die lokale REW-API: ignoriert Proxy-Umgebungsvariablen."""
+    session = requests.Session()
+    session.trust_env = False
+    return session
+
+
 def find_rew_base_url(host: str = "localhost", ports: tuple[int, ...] = CANDIDATE_PORTS,
                       timeout_s: float = 1.0) -> str | None:
-    """Sucht die laufende REW-API (nur GET /version). None, wenn keine antwortet."""
-    for port in ports:
-        base = f"http://{host}:{port}"
-        try:
-            response = requests.get(f"{base}/version", timeout=timeout_s)
-        except requests.RequestException:
-            continue
-        if response.status_code == 200 and "API" in response.text:
-            return base
-    return None
+    """Sucht die laufende REW-API (nur GET /version). None, wenn keine antwortet.
+
+    Nur lokale Adressen, keine Proxys, keine Weiterleitungen.
+    """
+    session = local_http_session()
+    try:
+        for port in ports:
+            base = require_local_base_url(f"http://{host}:{port}")
+            try:
+                response = session.get(f"{base}/version", timeout=timeout_s, allow_redirects=False)
+            except requests.RequestException:
+                continue
+            if response.status_code == 200 and "API" in response.text:
+                return base
+        return None
+    finally:
+        session.close()
 
 
 @dataclass(frozen=True)
@@ -66,15 +108,15 @@ class ReadOnlyRewClient:
     """
 
     def __init__(self, base_url: str = DEFAULT_BASE_URL, timeout_s: float = 5.0) -> None:
-        self._base_url = base_url.rstrip("/")
+        self._base_url = require_local_base_url(base_url)
         self._timeout_s = timeout_s
-        self._session = requests.Session()
+        self._session = local_http_session()
 
     def _request(self, path: str, *, raw: bool = False) -> Any:
         url = f"{self._base_url}{path}"
         try:
             response = self._session.request(
-                method=_ALLOWED_METHOD, url=url, timeout=self._timeout_s
+                method=_ALLOWED_METHOD, url=url, timeout=self._timeout_s, allow_redirects=False
             )
         except requests.RequestException as exc:  # pragma: no cover - Netzwerkfehler
             raise RewApiError(f"GET {url} fehlgeschlagen: {exc}") from exc

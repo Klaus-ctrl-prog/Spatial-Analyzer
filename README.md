@@ -26,8 +26,13 @@ What is on `main`:
 - Measurement-chain checks: `import-rew` blocks measurements without a mic
   calibration or with an invalid/mixed sample rate; the guided session prints a
   pre-measurement checklist, checks the acoustic timing reference per sweep and
-  offers a timing stability test (`--stabilitaetstest`). Not yet tested live
-  against REW.
+  offers a timing stability test (`--stabilitaetstest`). Individual REW
+  functions were tested live (REW 5.40 Beta 154: port search, reading, writing
+  name/notes, timing-reference text); a complete measurement session with real
+  room sweeps has not been run yet.
+- The REW connection is local-only: only `http://localhost:<port>` (or
+  127.0.0.1 / [::1]) is accepted, environment proxies are ignored and HTTP
+  redirects are not followed.
 - Synthetic ground-truth tests (`tests/synthetic_rooms.py`) and CI on every PR.
 
 Experimental (branch `prototype/paket-d-modalfit`, not merged): a joint modal fit
@@ -100,16 +105,19 @@ Drei-Stufen-Status `SAFE`/`UNSAFE`/`INCONCLUSIVE` geschlossen; offen
 Positions-IDs, gemeinsames L/R-Raster, Phasen-Unwrapping) und B (PR #23:
 Do-No-Harm-Statusmodell mit Kennzeichnung nicht freigegebener Exporte,
 optionale reale L+R-Summenmessung `lr`); die Testsuite umfasste damals 377 Tests
-(4 uebersprungen; Stand 2026-12-05: 1500 bestanden, 5 uebersprungen, 12 xfail).
+(4 uebersprungen; Stand 2026-12-06: 1548 bestanden, 5 uebersprungen, 12 xfail).
 
 Bewusst zurueckgestellt bis Fruehjahr 2027 (reale Messdaten
-erforderlich, offene GitHub-Issues #4, #5, #6 und #7): zu Issue #7 ist
+erforderlich). Offene GitHub-Issues (Stand 2026-12-06): #5, #6, #92, #93,
+#103, #104; #4 und #7 sind geschlossen (28.11.2026). Zum geschlossenen
+Issue #7 ist
 `parse_bytes()`/`parse_bytes_all()` seit 2026-11-29 implementiert und gegen
 38 echte REW-`.mdat`-Dateien sowie die REW-API validiert (IR exakt,
 linearer Frequenzgang exakt; offen bleibt die Validierung mit den
 Wohnzimmer-Messungen 2027), ETC-Reflexions-Schwellenwert-
 Kalibrierung anhand realer Wohnzimmer-Messungen (Issue #5),
-FDW-/Window-Kennzeichnung in REW-API-Metadaten (Issue #4), optionaler
+FDW-/Window-Kennzeichnung in REW-API-Metadaten (Issue #4, geschlossen:
+`import-rew` prueft sie seit PR #38 ueber `/ir-windows`), optionaler
 Car-Audio-Export (Issue #6). `mdat.py` ist dabei bewusst noch nicht mit
 `pipeline.py` verdrahtet (die CLI/Pipeline liest weiterhin ihre eigene
 JSON-Zwischenform, siehe Docstring von `pipeline.py`).
