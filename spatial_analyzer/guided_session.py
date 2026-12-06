@@ -201,10 +201,17 @@ def _bassdiagnose_profile() -> SessionProfile:
             "Rohzustand Hoerplatz, Mikro wie BD-01: in der Saxx-Software ALLE EQs (EQ1-EQ9) auf Bypass, "
             "sonst nichts aendern. Nach dem Sweep Saxx-Datei speichern (Beleg), danach EQs zurueck.",
         ),
+        # Empfindlichkeit der 24-27-Hz-Kerbe auf eine definierte Mikrofonverschiebung
+        # (Nutzerfreigabe 07.12.2026, Nachtrag Entscheidungsbericht 28 Hz); Vergleich mit BD-01/BD-01W.
+        (
+            "BD-01V",
+            "Mikro 15 cm entlang der Couch Richtung Flurseite versetzt (Abstand zum Raumende Flurseite "
+            "15 cm kleiner als bei BD-01), gleiche Hoehe, Wandabstand und Ausrichtung. Saxx-EQs wieder wie "
+            "BD-01 (Zustand wird nach dem Sweep per Saxx-Datei belegt). Ab hier EQ-Zustand nicht aendern.",
+        ),
         (
             "BD-02",
-            "Couch 1,6 m vom Raumende Flurseite (gleiche Hoehe/Wandabstand wie BD-01). Saxx-EQs wieder wie "
-            "BD-01 (Zustand wird nach dem Sweep per Saxx-Datei belegt). Ab hier EQ-Zustand nicht aendern.",
+            "Couch 1,6 m vom Raumende Flurseite (gleiche Hoehe/Wandabstand wie BD-01). Nichts verstellen.",
         ),
         ("BD-03", "Couch 2,8 m vom Raumende Flurseite (Raummitte). Nichts verstellen."),
         ("BD-04", "Couch 3,3 m vom Raumende Flurseite (ca. heutiger Platz). Nichts verstellen."),
@@ -236,7 +243,7 @@ def _bassdiagnose_profile() -> SessionProfile:
         "REW: akustische Timing-Referenz bei ALLEN Sweeps an (Referenzausgang KEF links), "
         "Wiederholungen (Repetitions) = 4, Messbereich wie im Messplan.",
         "Flurtuer angelehnt, NICHT eingerastet: Spalt an der Griffseite messen, hoechstens 5 cm, "
-        "bei allen 14 Sweeps unveraendert. Als Tuer-Zustand eingeben, z. B. angelehnt_3cm.",
+        "bei allen 15 Sweeps unveraendert. Als Tuer-Zustand eingeben, z. B. angelehnt_3cm.",
         "Ist-Zustand KEF-App und Saxx notiert (Messplan_Sitzung_1.md Schritt 0), "
         "Saxx-Phase woertlich vom Display.",
         "KEF-Bassreflexrohr-Zustand stimmt mit --port-state ueberein.",
@@ -266,11 +273,11 @@ def _bassdiagnose_profile() -> SessionProfile:
             "Kalibrierdatei",
         ),
         # Saxx-Einstellungen kommen aus der .datdsp-Datei (Anweisung zu Beginn
-        # und nach jeder Saxx-Aenderung: BD-01ROH, BD-02, BD-06B, BD-07, BD-08).
+        # und nach jeder Saxx-Aenderung: BD-01ROH, BD-01V, BD-06B, BD-07, BD-08).
         device_files=("saxx",),
         device_recapture=(
             ("BD-01ROH", "saxx"),
-            ("BD-02", "saxx"),
+            ("BD-01V", "saxx"),
             ("BD-06B", "saxx"),
             ("BD-07", "saxx"),
             ("BD-08", "saxx"),

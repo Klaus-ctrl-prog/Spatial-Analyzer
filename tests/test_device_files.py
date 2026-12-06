@@ -117,7 +117,7 @@ class TestSessionWithDeviceFiles:
     def test_saxx_state_in_notes_and_recaptured_before_bd08(self, tmp_path):
         dev = tmp_path / "Geraete"
         writer = _RecordingWriter()
-        responses = [["u0"]] + [["u0"] + [f"u{i}" for i in range(1, n + 1)] for n in range(1, 15)]
+        responses = [["u0"]] + [["u0"] + [f"u{i}" for i in range(1, n + 1)] for n in range(1, 16)]
         saves = iter([_saxx_bytes(lpf_bypass=1)] * 5 + [_saxx_bytes(lpf_idx=50, lpf_bypass=0)])
 
         def answer(prompt):
@@ -136,16 +136,16 @@ class TestSessionWithDeviceFiles:
 
         manifest = run_guided_session(
             PROFILES["bassdiagnose"], use_aba=False,
-            client=_scripted_client(responses, uuids=tuple(f"u{i}" for i in range(15))),
+            client=_scripted_client(responses, uuids=tuple(f"u{i}" for i in range(16))),
             manifest_path=tmp_path / "m.json", notes_dir=tmp_path / "notes", kef_host=None, dry_run=False,
             input_fn=answer, print_fn=lambda _: None, rew_writer=writer, device_dir=dev,
         )
         assert len(manifest.device_captures) == 6
-        first, last = writer.calls[0][2], writer.calls[13][2]
+        first, last = writer.calls[0][2], writer.calls[14][2]
         assert "Saxx Lowpass: 81.1 Hz 24db-Bessel (Bypass)" in first
         assert "Sessionbeginn" in first
         assert "Saxx Lowpass: 83.4 Hz 24db-Bessel (aktiv)" in last and "vor BD-08" in last
-        assert "Saxx Lowpass: 81.1 Hz 24db-Bessel (Bypass)" in writer.calls[12][2]
+        assert "Saxx Lowpass: 81.1 Hz 24db-Bessel (Bypass)" in writer.calls[13][2]
         assert len(load_manifest(tmp_path / "m.json").device_captures) == 6
 
 
@@ -175,7 +175,7 @@ class TestPauseAndResume:
             input_fn=answer, print_fn=lambda _: None,
         )
         loaded = load_manifest(tmp_path / "m.json")
-        assert [e.position_id for e in loaded.entries] == ["BD-01", "BD-01L", "BD-01R", "BD-01K", "BD-01W", "BD-01ROH", "BD-02", "BD-03", "BD-04", "BD-05"]
+        assert [e.position_id for e in loaded.entries] == ["BD-01", "BD-01L", "BD-01R", "BD-01K", "BD-01W", "BD-01ROH", "BD-01V", "BD-02", "BD-03", "BD-04", "BD-05"]
 
     def test_resume_recaptures_device_file(self, tmp_path):
         dev = tmp_path / "Geraete"
