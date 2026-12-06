@@ -51,7 +51,7 @@ Referenz (siehe `REW_540_HINWEISE.md`, Punkt 5).
 | `decay_linearity` | eigene Rechnung (Schroeder-Krümmung), REW liefert nichts | ja |
 | `decay_noise_floor_margin` | eigene Rechnung je Band; REW hat nur den Breitbandwert | ja; nötig als Gate für „nicht beurteilbar“ |
 | `decay_position_consistency` | mehrere Positionen | **nein**; Messsitzung BD liefert 5 Positionen (BD-01..05, Summe) |
-| Quellenvergleich KEF L / KEF R / Saxx | Einzelmessungen | **nein**; auch BD hat keine Einzelquellen am Hörplatz (BD-06..08 = Saxx-Nahfeld/Filtervarianten) |
+| Quellenvergleich KEF L / KEF R / Saxx | Einzelmessungen | **nein**; ab Messsitzung BD: BD-01L/R/S am Hörplatz (Nutzerentscheidung 07.12.2026) |
 
 ## 5. Folgerungen
 
@@ -62,6 +62,7 @@ Referenz (siehe `REW_540_HINWEISE.md`, Punkt 5).
 3. Jeder neue Abkling-Kennwert braucht den Ausgang „nicht beurteilbar“ (zu wenig Dynamik, überlagerte
    Moden, abgeschnittene IR). Er ist keine Qualitätsnote.
 4. Messplan BD (Profil `bassdiagnose`, `guided_session.py`) deckt den Positionsvergleich ab
-   (BD-01..05), den Quellenvergleich nicht. Offene Entscheidung vor der Sitzung: KEF L, KEF R und
-   Saxx einzeln am Hörplatz (BD-01) als Zusatzschritte aufnehmen (3 Sweeps, ≤ 85 dB SPL).
+   (BD-01..05). Für den Quellenvergleich hat der Nutzer am 07.12.2026 drei Sweeps am Hörplatz
+   ergänzt: BD-01L (nur KEF links, Saxx stumm), BD-01R (nur KEF rechts), BD-01S (nur Saxx über
+   KEF-Highpass-Maximum; gilt nur unten im Band, raum_akustik.md 15.3).
 5. Entscheidung zu #92 bleibt wie dort festgelegt: erst nach der Heimmessung, gegen bekannte Wahrheit.

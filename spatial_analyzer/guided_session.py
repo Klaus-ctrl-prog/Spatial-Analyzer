@@ -184,7 +184,25 @@ def _bassdiagnose_profile() -> SessionProfile:
     # Kanal-Suffix: der Name in REW ist genau die Positions-ID.
     hints = (
         ("BD-01", "Referenz Hoerplatz: Kopfhoehe ca. 1,0 m, Mikro nach oben, 0,30 m vor der Wand. Ist-Einstellungen."),
-        ("BD-02", "Couch 1,6 m vom Raumende Flurseite (gleiche Hoehe/Wandabstand wie BD-01). Nichts verstellen."),
+        # Einzelquellen am Hoerplatz (Nutzerentscheidung 07.12.2026, docs/REW_DECAY_BESTANDSAUFNAHME.md):
+        # Mikro und Sweep-Pegel wie BD-01; Methoden nach raum_akustik.md Arbeitspaket 1 und 15.3.
+        (
+            "BD-01L",
+            "Nur KEF links, Mikro wie BD-01: REW-Ausgang nur linker Kanal, Saxx stumm (Mute, sonst nichts aendern). "
+            "Vorher pruefen: rechter Lautsprecher bleibt still.",
+        ),
+        ("BD-01R", "Nur KEF rechts, Mikro wie BD-01: REW-Ausgang nur rechter Kanal, Saxx weiter stumm."),
+        (
+            "BD-01S",
+            "Nur Saxx, Mikro wie BD-01: REW wieder beide Kanaele, Saxx-Mute aus, KEF-Highpass auf Maximum, "
+            "KEF Sub-Out-Lowpass 250 Hz. Gilt nur unten im Band (KEF-Rest nahe Highpass). Die Werte werden nach "
+            "dem Sweep abgefragt. DANACH KEF zurueck auf Ist-Einstellungen.",
+        ),
+        (
+            "BD-02",
+            "Couch 1,6 m vom Raumende Flurseite (gleiche Hoehe/Wandabstand wie BD-01). Ist-Einstellungen wie BD-01 "
+            "(KEF zurueckgestellt, Saxx nicht stumm, REW beide Kanaele).",
+        ),
         ("BD-03", "Couch 2,8 m vom Raumende Flurseite (Raummitte). Nichts verstellen."),
         ("BD-04", "Couch 3,3 m vom Raumende Flurseite (ca. heutiger Platz). Nichts verstellen."),
         ("BD-05", "Couch 4,1 m vom Raumende Flurseite. Nichts verstellen."),
@@ -205,9 +223,10 @@ def _bassdiagnose_profile() -> SessionProfile:
         ),
     )
     checklist = (
-        "Hoechstens 85 dB SPL am Mikrofon. Sweep-Pegel ab BD-01 fest (einzige Ausnahme: BD-06).",
+        "Hoechstens 85 dB SPL am Mikrofon. Sweep-Pegel ab BD-01 fest (einzige Ausnahme: BD-06). "
+        "Einzelquellen BD-01L/R/S koennen leiser sein, Pegel trotzdem nicht aendern.",
         "Flurtuer angelehnt, NICHT eingerastet: Spalt an der Griffseite messen, hoechstens 5 cm, "
-        "bei allen 8 Sweeps unveraendert. Als Tuer-Zustand eingeben, z. B. angelehnt_3cm.",
+        "bei allen 11 Sweeps unveraendert. Als Tuer-Zustand eingeben, z. B. angelehnt_3cm.",
         "Ist-Zustand KEF-App und Saxx notiert (Messplan_Sitzung_1.md Schritt 0), "
         "Saxx-Phase woertlich vom Display.",
         "KEF-Bassreflexrohr-Zustand stimmt mit --port-state ueberein.",
@@ -241,6 +260,7 @@ def _bassdiagnose_profile() -> SessionProfile:
         device_files=("saxx",),
         device_recapture=(("BD-08", "saxx"),),
         step_note_prompts=(
+            ("BD-01S", "Einstellungen bei BD-01S (z. B. KEF-Highpass 120 Hz, Sub-Out-LP 250 Hz)"),
             ("BD-06", "Sweep-Pegel fuer BD-06..BD-08 (Wert aus REW, z. B. -18 dBFS)"),
             ("BD-07", "Einstellungen bei BD-07 (z. B. KEF Sub-Out-LP 80 Hz, Rest wie BD-06)"),
             ("BD-08", "Einstellungen bei BD-08 (z. B. KEF Sub-Out-LP 80 Hz + Saxx-LP 85 Hz)"),
