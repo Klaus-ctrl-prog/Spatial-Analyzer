@@ -61,8 +61,11 @@ Referenz (siehe `REW_540_HINWEISE.md`, Punkt 5).
    ausgeben. Er ersetzt aber keine Bandprüfung.
 3. Jeder neue Abkling-Kennwert braucht den Ausgang „nicht beurteilbar“ (zu wenig Dynamik, überlagerte
    Moden, abgeschnittene IR). Er ist keine Qualitätsnote.
-4. Messplan BD (Profil `bassdiagnose`, `guided_session.py`) deckt den Positionsvergleich ab
-   (BD-01..05). Für den Quellenvergleich hat der Nutzer am 07.12.2026 drei Sweeps am Hörplatz
-   ergänzt: BD-01L (nur KEF links, Saxx stumm), BD-01R (nur KEF rechts), BD-01S (nur Saxx über
-   KEF-Highpass-Maximum; gilt nur unten im Band, raum_akustik.md 15.3).
+4. Messplan BD (Profil `bassdiagnose`, `guided_session.py`), Stand nach Nutzerfreigabe 07.12.2026:
+   Positionen BD-01..05 bei konstantem EQ; am Hörplatz BD-01L/R (nur KEF links/rechts, Saxx am Saxx
+   stumm), BD-01K (nur KEF), BD-01W (Wiederholung Gesamt) für die komplexe Differenz
+   Saxx = Gesamt − nur KEF (B–A–B), BD-01ROH (alle Saxx-EQs Bypass); Nahfeld BD-06B (nur EQ1
+   Bypass) zur Klärung der 28-Hz-Resonanz (Raum oder Quelle). Timing-Referenz und 4 Wiederholungen
+   bei allen Sweeps. Der frühere Schritt BD-01S (KEF-Highpass auf Maximum) ist entfallen: Er hätte
+   die KEF-Weiche verändert und eine Rekonstruktion unmöglich gemacht.
 5. Entscheidung zu #92 bleibt wie dort festgelegt: erst nach der Heimmessung, gegen bekannte Wahrheit.

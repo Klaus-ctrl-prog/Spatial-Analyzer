@@ -117,13 +117,16 @@ class TestSessionWithDeviceFiles:
     def test_saxx_state_in_notes_and_recaptured_before_bd08(self, tmp_path):
         dev = tmp_path / "Geraete"
         writer = _RecordingWriter()
-        responses = [["u0"]] + [["u0"] + [f"u{i}" for i in range(1, n + 1)] for n in range(1, 12)]
-        saves = iter([_saxx_bytes(lpf_bypass=1), _saxx_bytes(lpf_idx=50, lpf_bypass=0)])
+        responses = [["u0"]] + [["u0"] + [f"u{i}" for i in range(1, n + 1)] for n in range(1, 15)]
+        saves = iter([_saxx_bytes(lpf_bypass=1)] * 5 + [_saxx_bytes(lpf_idx=50, lpf_bypass=0)])
 
         def answer(prompt):
             if "Gespeichert?" in prompt:
                 dev.mkdir(exist_ok=True)
-                (dev / f"stand{len(list(dev.iterdir()))}.datdsp").write_bytes(next(saves))
+                # Eine Datei je Speichern; gleiche mtime mehrerer Dateien waere mehrdeutig -> alte entfernen.
+                for old in dev.iterdir():
+                    old.unlink()
+                (dev / "stand.datdsp").write_bytes(next(saves))
                 return ""
             if "verwerfen" in prompt:
                 return ""
@@ -133,17 +136,17 @@ class TestSessionWithDeviceFiles:
 
         manifest = run_guided_session(
             PROFILES["bassdiagnose"], use_aba=False,
-            client=_scripted_client(responses, uuids=tuple(f"u{i}" for i in range(12))),
+            client=_scripted_client(responses, uuids=tuple(f"u{i}" for i in range(15))),
             manifest_path=tmp_path / "m.json", notes_dir=tmp_path / "notes", kef_host=None, dry_run=False,
             input_fn=answer, print_fn=lambda _: None, rew_writer=writer, device_dir=dev,
         )
-        assert len(manifest.device_captures) == 2
-        first, last = writer.calls[0][2], writer.calls[10][2]
+        assert len(manifest.device_captures) == 6
+        first, last = writer.calls[0][2], writer.calls[13][2]
         assert "Saxx Lowpass: 81.1 Hz 24db-Bessel (Bypass)" in first
         assert "Sessionbeginn" in first
         assert "Saxx Lowpass: 83.4 Hz 24db-Bessel (aktiv)" in last and "vor BD-08" in last
-        assert "Saxx Lowpass: 81.1 Hz 24db-Bessel (Bypass)" in writer.calls[9][2]
-        assert len(load_manifest(tmp_path / "m.json").device_captures) == 2
+        assert "Saxx Lowpass: 81.1 Hz 24db-Bessel (Bypass)" in writer.calls[12][2]
+        assert len(load_manifest(tmp_path / "m.json").device_captures) == 6
 
 
 class TestPauseAndResume:
@@ -159,7 +162,7 @@ class TestPauseAndResume:
         assert any("Option 7" in m for m in msgs)
 
     def test_q_at_step_note_keeps_earlier_steps(self, tmp_path):
-        responses = [["u0"]] + [["u0"] + [f"u{i}" for i in range(1, n + 1)] for n in range(1, 9)]
+        responses = [["u0"]] + [["u0"] + [f"u{i}" for i in range(1, n + 1)] for n in range(1, 12)]
 
         def answer(prompt):
             if prompt.startswith("Sweep-Pegel"):
@@ -167,12 +170,12 @@ class TestPauseAndResume:
             return ""
         run_guided_session(
             PROFILES["bassdiagnose"], use_aba=False,
-            client=_scripted_client(responses, uuids=tuple(f"u{i}" for i in range(9))),
+            client=_scripted_client(responses, uuids=tuple(f"u{i}" for i in range(12))),
             manifest_path=tmp_path / "m.json", notes_dir=tmp_path / "notes", kef_host=None, dry_run=False,
             input_fn=answer, print_fn=lambda _: None,
         )
         loaded = load_manifest(tmp_path / "m.json")
-        assert [e.position_id for e in loaded.entries] == ["BD-01", "BD-01L", "BD-01R", "BD-01S", "BD-02", "BD-03", "BD-04", "BD-05"]
+        assert [e.position_id for e in loaded.entries] == ["BD-01", "BD-01L", "BD-01R", "BD-01K", "BD-01W", "BD-01ROH", "BD-02", "BD-03", "BD-04", "BD-05"]
 
     def test_resume_recaptures_device_file(self, tmp_path):
         dev = tmp_path / "Geraete"

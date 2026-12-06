@@ -2827,10 +2827,10 @@ class TestDriftRuleRev32:
 
 
 class TestBassdiagnoseProfile:
-    def test_plan_has_eleven_steps_named_by_position(self):
+    def test_plan_has_fourteen_steps_named_by_position(self):
         profile = PROFILES["bassdiagnose"]
         plan = build_plan(profile, use_aba=False)
-        assert [s.position_id for s in plan] == ["BD-01", "BD-01L", "BD-01R", "BD-01S", "BD-02", "BD-03", "BD-04", "BD-05", "BD-06", "BD-07", "BD-08"]
+        assert [s.position_id for s in plan] == ["BD-01", "BD-01L", "BD-01R", "BD-01K", "BD-01W", "BD-01ROH", "BD-02", "BD-03", "BD-04", "BD-05", "BD-06", "BD-06B", "BD-07", "BD-08"]
         assert all(s.channel is None and s.aba_state is None for s in plan)
         assert [build_measurement_name(profile, s.position_id) for s in plan][0] == "BD-01"
 
@@ -2839,11 +2839,11 @@ class TestBassdiagnoseProfile:
         assert all(profile.hint_for(pid) for pid in profile.position_ids)
         assert "85 dB" in profile.hint_for("BD-06")
         assert "Saxx stumm" in profile.hint_for("BD-01L")
-        assert "zurueck auf Ist-Einstellungen" in profile.hint_for("BD-01S")
+        assert "ALLE EQs" in profile.hint_for("BD-01ROH") and "EQ1" in profile.hint_for("BD-06B")
         with pytest.raises(ValueError):
             build_plan(profile, use_aba=True)
 
-    def test_dry_run_prints_hints_and_writes_eleven_entries(self, tmp_path):
+    def test_dry_run_prints_hints_and_writes_fourteen_entries(self, tmp_path):
         printed: list[str] = []
         manifest = run_guided_session(
             PROFILES["bassdiagnose"],
@@ -2856,7 +2856,7 @@ class TestBassdiagnoseProfile:
             input_fn=lambda _: "",
             print_fn=printed.append,
         )
-        assert [e.measurement_name for e in manifest.entries] == ["BD-01", "BD-01L", "BD-01R", "BD-01S", "BD-02", "BD-03", "BD-04", "BD-05", "BD-06", "BD-07", "BD-08"]
+        assert [e.measurement_name for e in manifest.entries] == ["BD-01", "BD-01L", "BD-01R", "BD-01K", "BD-01W", "BD-01ROH", "BD-02", "BD-03", "BD-04", "BD-05", "BD-06", "BD-06B", "BD-07", "BD-08"]
         assert any(p.startswith("Couch 2,8 m") for p in printed)
         assert load_manifest(tmp_path / "manifest.json").profile == "bassdiagnose"
 

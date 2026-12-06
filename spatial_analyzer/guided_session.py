@@ -184,24 +184,27 @@ def _bassdiagnose_profile() -> SessionProfile:
     # Kanal-Suffix: der Name in REW ist genau die Positions-ID.
     hints = (
         ("BD-01", "Referenz Hoerplatz: Kopfhoehe ca. 1,0 m, Mikro nach oben, 0,30 m vor der Wand. Ist-Einstellungen."),
-        # Einzelquellen am Hoerplatz (Nutzerentscheidung 07.12.2026, docs/REW_DECAY_BESTANDSAUFNAHME.md):
-        # Mikro und Sweep-Pegel wie BD-01; Methoden nach raum_akustik.md Arbeitspaket 1 und 15.3.
+        # Einzelquellen und Rohzustand am Hoerplatz (Nutzerfreigabe 07.12.2026, Decay-Analyse und
+        # Entscheidungsbericht 28 Hz): Mikro und Sweep-Pegel wie BD-01, nur am Saxx stummschalten
+        # (Mute), nie ueber KEF-Einstellungen. Folge B-A-B (BD-01, BD-01K, BD-01W) fuer die komplexe
+        # Differenz Saxx = Gesamt - nur KEF; braucht die Timing-Referenz bei allen Sweeps.
         (
             "BD-01L",
-            "Nur KEF links, Mikro wie BD-01: REW-Ausgang nur linker Kanal, Saxx stumm (Mute, sonst nichts aendern). "
-            "Vorher pruefen: rechter Lautsprecher bleibt still.",
+            "Nur KEF links, Mikro wie BD-01: REW-Ausgang nur linker Kanal, Saxx stumm (Mute in der "
+            "Saxx-Software, sonst nichts aendern). Vorher pruefen: rechter Lautsprecher bleibt still.",
         ),
         ("BD-01R", "Nur KEF rechts, Mikro wie BD-01: REW-Ausgang nur rechter Kanal, Saxx weiter stumm."),
+        ("BD-01K", "Nur KEF, Mikro wie BD-01: REW wieder beide Kanaele, Saxx weiter stumm."),
+        ("BD-01W", "Wiederholung BD-01: Saxx-Mute aus, sonst alles wie BD-01 (Drift-Kontrolle)."),
         (
-            "BD-01S",
-            "Nur Saxx, Mikro wie BD-01: REW wieder beide Kanaele, Saxx-Mute aus, KEF-Highpass auf Maximum, "
-            "KEF Sub-Out-Lowpass 250 Hz. Gilt nur unten im Band (KEF-Rest nahe Highpass). Die Werte werden nach "
-            "dem Sweep abgefragt. DANACH KEF zurueck auf Ist-Einstellungen.",
+            "BD-01ROH",
+            "Rohzustand Hoerplatz, Mikro wie BD-01: in der Saxx-Software ALLE EQs (EQ1-EQ9) auf Bypass, "
+            "sonst nichts aendern. Nach dem Sweep Saxx-Datei speichern (Beleg), danach EQs zurueck.",
         ),
         (
             "BD-02",
-            "Couch 1,6 m vom Raumende Flurseite (gleiche Hoehe/Wandabstand wie BD-01). Ist-Einstellungen wie BD-01 "
-            "(KEF zurueckgestellt, Saxx nicht stumm, REW beide Kanaele).",
+            "Couch 1,6 m vom Raumende Flurseite (gleiche Hoehe/Wandabstand wie BD-01). Saxx-EQs wieder wie "
+            "BD-01 (Zustand wird nach dem Sweep per Saxx-Datei belegt). Ab hier EQ-Zustand nicht aendern.",
         ),
         ("BD-03", "Couch 2,8 m vom Raumende Flurseite (Raummitte). Nichts verstellen."),
         ("BD-04", "Couch 3,3 m vom Raumende Flurseite (ca. heutiger Platz). Nichts verstellen."),
@@ -212,8 +215,13 @@ def _bassdiagnose_profile() -> SessionProfile:
             "Wert notieren, fuer BD-06 bis BD-08 nicht mehr aendern. Ist-Einstellungen.",
         ),
         (
+            "BD-06B",
+            "Saxx Nahfeld wie BD-06, nur EQ1 (ca. 28 Hz) auf Bypass. Nach dem Sweep Saxx-Datei speichern "
+            "(Beleg), danach EQ1 zurueck.",
+        ),
+        (
             "BD-07",
-            "Saxx Nahfeld wie BD-06, KEF Sub-Out-Lowpass auf 80 Hz. Der eingestellte Wert wird nach dem "
+            "Saxx Nahfeld wie BD-06 (EQ1 wieder aktiv), KEF Sub-Out-Lowpass auf 80 Hz. Der eingestellte Wert wird nach dem "
             "Sweep abgefragt und automatisch in die REW-Notes geschrieben.",
         ),
         (
@@ -224,16 +232,18 @@ def _bassdiagnose_profile() -> SessionProfile:
     )
     checklist = (
         "Hoechstens 85 dB SPL am Mikrofon. Sweep-Pegel ab BD-01 fest (einzige Ausnahme: BD-06). "
-        "Einzelquellen BD-01L/R/S koennen leiser sein, Pegel trotzdem nicht aendern.",
+        "Einzelquellen BD-01L/R/K koennen leiser sein, Pegel trotzdem nicht aendern.",
+        "REW: akustische Timing-Referenz bei ALLEN Sweeps an (Referenzausgang KEF links), "
+        "Wiederholungen (Repetitions) = 4, Messbereich wie im Messplan.",
         "Flurtuer angelehnt, NICHT eingerastet: Spalt an der Griffseite messen, hoechstens 5 cm, "
-        "bei allen 11 Sweeps unveraendert. Als Tuer-Zustand eingeben, z. B. angelehnt_3cm.",
+        "bei allen 14 Sweeps unveraendert. Als Tuer-Zustand eingeben, z. B. angelehnt_3cm.",
         "Ist-Zustand KEF-App und Saxx notiert (Messplan_Sitzung_1.md Schritt 0), "
         "Saxx-Phase woertlich vom Display.",
         "KEF-Bassreflexrohr-Zustand stimmt mit --port-state ueberein.",
         "Windows: Audioverbesserungen AUS; REW-Ausgang mit 'EXCL:'; UMIK-1-Pegel 100 %, direkt am PC-USB-Port.",
         "REW: Kalibrierdatei 7029991_90deg.txt, Mikrofon senkrecht nach oben, kein FDW/MTW, keine Glaettung.",
         "Nach dem ersten Sweep: REW-'Signal to noise' >= 40 dB, sonst Stoerquellen aus.",
-        "Kein Stabilitaets- oder Zeitbasis-Test noetig (keine Phasenauswertung in dieser Sitzung).",
+        "Saxx-Mute vorher einmal ausprobieren (stumm und wieder an), Stand des Subsonic-Filters notieren.",
     )
     return SessionProfile(
         name="bassdiagnose",
@@ -256,11 +266,16 @@ def _bassdiagnose_profile() -> SessionProfile:
             "Kalibrierdatei",
         ),
         # Saxx-Einstellungen kommen aus der .datdsp-Datei (Anweisung zu Beginn
-        # und vor der BD-08-Notiz, weil dort der Saxx-Lowpass geaendert wird).
+        # und nach jeder Saxx-Aenderung: BD-01ROH, BD-02, BD-06B, BD-07, BD-08).
         device_files=("saxx",),
-        device_recapture=(("BD-08", "saxx"),),
+        device_recapture=(
+            ("BD-01ROH", "saxx"),
+            ("BD-02", "saxx"),
+            ("BD-06B", "saxx"),
+            ("BD-07", "saxx"),
+            ("BD-08", "saxx"),
+        ),
         step_note_prompts=(
-            ("BD-01S", "Einstellungen bei BD-01S (z. B. KEF-Highpass 120 Hz, Sub-Out-LP 250 Hz)"),
             ("BD-06", "Sweep-Pegel fuer BD-06..BD-08 (Wert aus REW, z. B. -18 dBFS)"),
             ("BD-07", "Einstellungen bei BD-07 (z. B. KEF Sub-Out-LP 80 Hz, Rest wie BD-06)"),
             ("BD-08", "Einstellungen bei BD-08 (z. B. KEF Sub-Out-LP 80 Hz + Saxx-LP 85 Hz)"),
