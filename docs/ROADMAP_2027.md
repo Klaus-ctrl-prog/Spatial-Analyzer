@@ -149,8 +149,9 @@ selbst (siehe Leitplanke unten).
    bewusst NICHT implementiert. Diese
    Haertungsrunde betrifft ausschliesslich den bereits nutzbaren
    `parse_dict()`-Pfad und ist KEINE Byte-Level-Verifikation gegen eine
-   echte REW-.mdat-Datei. Issue #7 selbst bleibt offen und blockiert bis
-   fruehestens Maerz 2027.
+   echte REW-.mdat-Datei. Issue #7 blieb damals offen; es wurde am
+   28.11.2026 geschlossen, nachdem `parse_bytes()` implementiert und gegen
+   echte Dateien validiert war (PR #39).
 
 ## Prioritaet 5 - Robustheit des Import-/Validierungspfads
 
@@ -230,8 +231,9 @@ Arbeitsplans - keine Code-Aenderung am Rechenkern, keine Aenderung an
    der vollstaendige Stand der Haertungsphase (Prioritaeten 1-6 Teil 1
    abgeschlossen, Prioritaet 6 Teil 2 und Prioritaet 7 bei Erstellung
    dieses Eintrags offen bzw. laufend). Die bis Fruehjahr 2027
-   zurueckgestellten offenen GitHub-Issues (#4, #5, #6, #7) sind jetzt
-   auch im README einzeln benannt, nicht nur in diesem Dokument.
+   zurueckgestellten GitHub-Issues (#4, #5, #6, #7) waren damals auch im
+   README einzeln benannt. Stand 2026-12-06: #4 und #7 geschlossen; offen
+   sind #5, #6, #92, #93, #103, #104.
 2. **Docstring-Abgleich gegen `docs/SPECIFICATION.md`:** ein echter Fund -
    `fdw.py` implementiert Abschnitt 3.D.3 ("Frequenzabhaengige Fensterung
    (FDW)"), hatte aber im Gegensatz zu allen anderen D.x-Modulen
@@ -384,11 +386,13 @@ bewusst offen fuer eine spaetere, eigene Haertungsrunde:
 
 ## Zurueckgestellt bis reale Messdaten vorliegen (ab Fruehjahr 2027)
 
-Betrifft ausschliesslich die folgenden vier offenen GitHub-Issues - alle
-vier sind reale Validierungs-/Kalibrierungsaufgaben, die ohne echte
-Wohnzimmer- bzw. Fahrzeugmessdaten nicht sinnvoll abschliessbar sind:
+Betraf urspruenglich die folgenden vier GitHub-Issues - alle vier reale
+Validierungs-/Kalibrierungsaufgaben. **Stand 2026-12-06:** #4 und #7 sind
+geschlossen (28.11.2026, Inhalte unten zur Nachvollziehbarkeit erhalten);
+offen sind #5 und #6, dazu #92 (Abklingzeit), #93 (Quelleninterferenz),
+#103 und #104 (beide ausdruecklich erst nach der ersten Bassdiagnose):
 
-- **Issue #7** - Jede Validierung gegen eine echte, unveraenderte
+- **Issue #7 (geschlossen)** - Jede Validierung gegen eine echte, unveraenderte
   REW-`.mdat`-Datei (`mdat.py` Abschnitt G.4 der Spezifikation;
   Stand 2026-11-29: `parse_bytes()`/`parse_bytes_all()` implementiert
   (`javaser.py`), gegen 38 echte Fahrzeug-`.mdat`-Dateien (REW 5.20/5.30/
@@ -402,7 +406,7 @@ Wohnzimmer- bzw. Fahrzeugmessdaten nicht sinnvoll abschliessbar sind:
   bzw. die REW-API (siehe `claude/secs_mdat_pruefbericht.md` Abschnitt 8).
 - **Issue #5** - ETC-Reflexions-Schwellenwert-Kalibrierung anhand realer
   Wohnzimmer-Messdaten (`etc.py`, Abschnitt G.2 der Spezifikation).
-- **Issue #4** - Lesende Pruefung der REW-API-Metadaten auf aktive
+- **Issue #4 (geschlossen, `/ir-windows`-Pruefung seit PR #38)** - Lesende Pruefung der REW-API-Metadaten auf aktive
   FDW-/Window-Kennzeichnung (`fdw.py`/`rew_client.py`, Abschnitt G.1).
 - **Issue #6** - Klaerung eines optionalen spaeteren Car-Audio-Exports
   (Mosconi-DSP mit Laufzeit in `ms`/`cm` und Phasentabelle, Abschnitt G.3)
