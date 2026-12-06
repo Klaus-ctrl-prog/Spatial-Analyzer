@@ -64,7 +64,8 @@ Referenz (siehe `REW_540_HINWEISE.md`, Punkt 5).
 4. Messplan BD (Profil `bassdiagnose`, `guided_session.py`), Stand nach Nutzerfreigabe 07.12.2026:
    Positionen BD-01..05 bei konstantem EQ; am Hörplatz BD-01L/R (nur KEF links/rechts, Saxx am Saxx
    stumm), BD-01K (nur KEF), BD-01W (Wiederholung Gesamt) für die komplexe Differenz
-   Saxx = Gesamt − nur KEF (B–A–B), BD-01ROH (alle Saxx-EQs Bypass); Nahfeld BD-06B (nur EQ1
+   Saxx = Gesamt − nur KEF (B–A–B), BD-01ROH (alle Saxx-EQs Bypass), BD-01V (Mikrofon 15 cm
+   Richtung Flurseite: Empfindlichkeit der 24–27-Hz-Kerbe auf die Position); Nahfeld BD-06B (nur EQ1
    Bypass) zur Klärung der 28-Hz-Resonanz (Raum oder Quelle). Timing-Referenz und 4 Wiederholungen
    bei allen Sweeps. Der frühere Schritt BD-01S (KEF-Highpass auf Maximum) ist entfallen: Er hätte
    die KEF-Weiche verändert und eine Rekonstruktion unmöglich gemacht.

@@ -2830,7 +2830,7 @@ class TestBassdiagnoseProfile:
     def test_plan_has_fourteen_steps_named_by_position(self):
         profile = PROFILES["bassdiagnose"]
         plan = build_plan(profile, use_aba=False)
-        assert [s.position_id for s in plan] == ["BD-01", "BD-01L", "BD-01R", "BD-01K", "BD-01W", "BD-01ROH", "BD-02", "BD-03", "BD-04", "BD-05", "BD-06", "BD-06B", "BD-07", "BD-08"]
+        assert [s.position_id for s in plan] == ["BD-01", "BD-01L", "BD-01R", "BD-01K", "BD-01W", "BD-01ROH", "BD-01V", "BD-02", "BD-03", "BD-04", "BD-05", "BD-06", "BD-06B", "BD-07", "BD-08"]
         assert all(s.channel is None and s.aba_state is None for s in plan)
         assert [build_measurement_name(profile, s.position_id) for s in plan][0] == "BD-01"
 
@@ -2856,7 +2856,7 @@ class TestBassdiagnoseProfile:
             input_fn=lambda _: "",
             print_fn=printed.append,
         )
-        assert [e.measurement_name for e in manifest.entries] == ["BD-01", "BD-01L", "BD-01R", "BD-01K", "BD-01W", "BD-01ROH", "BD-02", "BD-03", "BD-04", "BD-05", "BD-06", "BD-06B", "BD-07", "BD-08"]
+        assert [e.measurement_name for e in manifest.entries] == ["BD-01", "BD-01L", "BD-01R", "BD-01K", "BD-01W", "BD-01ROH", "BD-01V", "BD-02", "BD-03", "BD-04", "BD-05", "BD-06", "BD-06B", "BD-07", "BD-08"]
         assert any(p.startswith("Couch 2,8 m") for p in printed)
         assert load_manifest(tmp_path / "manifest.json").profile == "bassdiagnose"
 

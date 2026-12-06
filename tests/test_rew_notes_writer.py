@@ -100,7 +100,7 @@ def _bd_session(tmp_path, writer, inputs, responses, **kwargs):
     return run_guided_session(
         PROFILES["bassdiagnose"],
         use_aba=False,
-        client=_scripted_client(responses, uuids=tuple(f"u{i}" for i in range(15))),
+        client=_scripted_client(responses, uuids=tuple(f"u{i}" for i in range(16))),
         manifest_path=tmp_path / "manifest.json",
         notes_dir=tmp_path / "notes",
         kef_host=None,
@@ -116,17 +116,17 @@ class TestSessionWritesToRew:
     def test_each_measurement_gets_name_and_full_notes_in_rew(self, tmp_path):
         writer = _RecordingWriter()
         # Start: u0 vorhanden; je Schritt kommt eine neue UUID dazu.
-        responses = [["u0"]] + [["u0"] + [f"u{i}" for i in range(1, n + 1)] for n in range(1, 15)]
-        # BD-01 .. BD-05 (10 Schritte): Enter; BD-06: Enter + Pegel; BD-06B: Enter; BD-07/08: Enter + Messnotiz.
-        inputs = [""] * 10 + ["", "-18 dBFS", "", "", "KEF LP 80 Hz", "", "Saxx LP 85 Hz"]
+        responses = [["u0"]] + [["u0"] + [f"u{i}" for i in range(1, n + 1)] for n in range(1, 16)]
+        # BD-01 .. BD-05 (11 Schritte): Enter; BD-06: Enter + Pegel; BD-06B: Enter; BD-07/08: Enter + Messnotiz.
+        inputs = [""] * 11 + ["", "-18 dBFS", "", "", "KEF LP 80 Hz", "", "Saxx LP 85 Hz"]
         manifest = _bd_session(tmp_path, writer, inputs, responses)
 
-        names = ["BD-01", "BD-01L", "BD-01R", "BD-01K", "BD-01W", "BD-01ROH", "BD-02", "BD-03", "BD-04",
+        names = ["BD-01", "BD-01L", "BD-01R", "BD-01K", "BD-01W", "BD-01ROH", "BD-01V", "BD-02", "BD-03", "BD-04",
                  "BD-05", "BD-06", "BD-06B", "BD-07", "BD-08"]
         assert [c[1] for c in writer.calls] == names
-        assert [c[0] for c in writer.calls] == [f"u{i}" for i in range(1, 15)]
+        assert [c[0] for c in writer.calls] == [f"u{i}" for i in range(1, 16)]
         assert "Beschreibung: Rohzustand Hoerplatz" in writer.calls[5][2]
-        notes_bd07 = writer.calls[12][2]
+        notes_bd07 = writer.calls[13][2]
         assert "Messung: BD-07" in notes_bd07
         assert "Beschreibung: Saxx Nahfeld wie BD-06" in notes_bd07
         assert "Messnotiz: KEF LP 80 Hz" in notes_bd07
