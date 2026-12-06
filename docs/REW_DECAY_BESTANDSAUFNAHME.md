@@ -1,0 +1,67 @@
+# Bestandsaufnahme: Abkling-Daten aus REW (Stand 07.12.2026)
+
+Zweck: Bevor neue Abkling-Kennwerte entstehen, wird geklärt, was REW (Dateien und API) liefert
+und was der Spatial-Analyzer davon schon nutzt. **Kein neuer Code.** Geprüft gegen REW 5.40 Beta 154
+(API 0.9.9, `/doc.json`) und die 13 Wohnzimmer-Dateien in `REW Wohnzimmer` (48 Messungen, 46 mit IR).
+
+## 1. Was steht in einer `.mdat`?
+
+| Inhalt | Vorhanden | Vom Spatial-Analyzer genutzt |
+|---|---|---|
+| Impulsantwort (`IRData.ir`, volle Länge, hier 2,73 s; 48 kHz bzw. dezimiert 3/6 kHz) | ja | ja |
+| IR-Fenster (`WindowSettings`: Typ, Vor-/Nachlauf) | ja | nein |
+| REW-Pegelkennwerte `signalToNoisedB`, `signaldBFS`, `noiseAndNHDdBFS` | ja | nein |
+| RT60-Filtereinstellung (`OctaveFilterSettings`: Ordnung 6, nicht nullphasig) | ja | nein |
+| Waterfall, Spektrogramm, RT60-/ISO-3382-Ergebnisse | **nein** | – |
+| Raummaße (`roomLength/Width/Height`) | ja, aber Einstellung der REW-Raumsimulation (hier 5,0 × 4,0 × 2,4 m) | nein, nicht als Messdatum verwenden |
+
+Waterfall und RT60 rechnet REW bei der Anzeige jedes Mal neu aus der IR. In der Datei gibt es dafür
+nichts zu holen. Die IR ist die einzige Rohquelle, und sie ist vollständig vorhanden.
+
+## 2. Was liefert die REW-API?
+
+| Endpunkt | Inhalt | Bewertung |
+|---|---|---|
+| `GET /measurements/{id}/impulse-response` | IR | wird genutzt |
+| `GET /measurements/{id}/rt60?octaveFrac=n` | je Band: EDT, T20, T30, Topt, T60M, C50, C80, Cxx, D50, TS | nicht genutzt; **kein Gültigkeits- oder Dynamikfeld** |
+| `GET /measurements/{id}/rt60-settings` | Filterordnung, nullphasig, zeitumgekehrt | nicht genutzt |
+| `GET /measurements/{id}/ir-windows` | Fensterung | genutzt |
+| Waterfall / Spektrogramm | **kein Datenendpunkt**, nur Auswahllisten (Fenster, Amplitude) | nicht abrufbar |
+
+Beleg für das fehlende Gültigkeitsfeld: Eine Sinus-Messung in der aktuellen REW-Liste liefert bei
+50 Hz (Terz) EDT 63 s, T20 14 s, T30 9,5 s, Topt 27 s, ohne Warnung. REW-RT60 bleibt deshalb keine
+Referenz (siehe `REW_540_HINWEISE.md`, Punkt 5).
+
+## 3. Was eignet sich in den Wohnzimmer-Daten?
+
+- Alle 46 IR-Messungen: UMIK-1 (WASAPI exklusiv), REW 5.40, 48 kHz.
+- REW-Störabstand (breitbandig): min 26,7 dB, Median 32,0 dB, max 40,9 dB. Das reicht für T20 nach
+  ISO 3382 knapp oder gar nicht (Auswertebereich bis −25 dB plus 10 dB Abstand zum Rauschen). Der
+  Abstand je Band ist nicht bekannt und muss aus der IR selbst bestimmt werden.
+- **Quellen:** Alles sind Summenmessungen (L+R mit Saxx, Phasen- und EQ-Varianten). Einzelmessungen
+  von KEF links, KEF rechts und Saxx **fehlen**.
+- **Positionen:** Laut Titeln und Bassdiagnose vom 05.12. wurde nur am Hörplatz gemessen. Ein
+  Positionsvergleich ist mit den Altdaten **nicht möglich**.
+
+## 4. Vorgeschlagene Kennwerte gegen den Datenstand
+
+| Kennwert | Quelle | Mit Altdaten machbar? |
+|---|---|---|
+| `decay_slope_early` / `decay_slope_late` | eigene Rechnung aus IR. REW-EDT/T20/T30 gibt es nur je Terz, nicht je Mode und ohne Gültigkeitsangabe | ja, eine Position. Direkter Bezug zu #92 (Fit ab −5 dB gegen ab −10 dB) |
+| `decay_linearity` | eigene Rechnung (Schroeder-Krümmung), REW liefert nichts | ja |
+| `decay_noise_floor_margin` | eigene Rechnung je Band; REW hat nur den Breitbandwert | ja; nötig als Gate für „nicht beurteilbar“ |
+| `decay_position_consistency` | mehrere Positionen | **nein**; Messsitzung BD liefert 5 Positionen (BD-01..05, Summe) |
+| Quellenvergleich KEF L / KEF R / Saxx | Einzelmessungen | **nein**; auch BD hat keine Einzelquellen am Hörplatz (BD-06..08 = Saxx-Nahfeld/Filtervarianten) |
+
+## 5. Folgerungen
+
+1. Grundlage ist die IR aus `.mdat`/API. Waterfall und RT60 von REW werden nicht übernommen;
+   Zeit-Frequenz-Daten rechnet der Analyzer selbst.
+2. Den REW-Störabstand (`signalToNoisedB`) kann der Import ohne Risiko übernehmen und als Hinweis
+   ausgeben. Er ersetzt aber keine Bandprüfung.
+3. Jeder neue Abkling-Kennwert braucht den Ausgang „nicht beurteilbar“ (zu wenig Dynamik, überlagerte
+   Moden, abgeschnittene IR). Er ist keine Qualitätsnote.
+4. Messplan BD (Profil `bassdiagnose`, `guided_session.py`) deckt den Positionsvergleich ab
+   (BD-01..05), den Quellenvergleich nicht. Offene Entscheidung vor der Sitzung: KEF L, KEF R und
+   Saxx einzeln am Hörplatz (BD-01) als Zusatzschritte aufnehmen (3 Sweeps, ≤ 85 dB SPL).
+5. Entscheidung zu #92 bleibt wie dort festgelegt: erst nach der Heimmessung, gegen bekannte Wahrheit.
