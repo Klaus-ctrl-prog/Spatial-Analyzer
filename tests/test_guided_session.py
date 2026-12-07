@@ -2885,3 +2885,146 @@ class TestBassdiagnoseProfile:
         print_start_checklist(out.append)
         assert "Startanleitung Abschnitt 5" in out[0]
         assert any("Zeitbasis-Test" in line for line in out)
+
+
+# ---------------------------------------------------------------------------
+# Messkette je Messung (Provenienz, 07.12.2026)
+# ---------------------------------------------------------------------------
+
+from spatial_analyzer.guided_session import (  # noqa: E402
+    chain_changes,
+    chain_notes_lines,
+    extract_rew_provenance,
+    read_rew_chain,
+)
+
+# Rohwerte wie am echten REW 5.40 Beta 154 (07.12.2026) gelesen.
+_CHAIN = {
+    "driver": {"driver": "Java"},
+    "sample_rate": {"value": 48000.0, "unit": "Hz"},
+    "java_input_device": {"device": "UMIK-1"},
+    "java_output_device": {"device": "Lautsprecher"},
+    "java_input_channel": {"channel": 2},
+    "java_output_channel": {"channel": "L+R"},
+    "asio_device": None,
+    "asio_input": None,
+    "asio_output": None,
+    "asio_ref_input": None,
+    "input_cal": {"calDataAllInputs": {"calFilePath": "C:\\cal\\7029991_90deg.txt"}},
+    "output_cal": {"calData": {"calFilePath": ""}},
+    "sweep": {"startFrequency": 0, "endFrequency": 20000, "length": "256k", "fillSilenceWithDither": False},
+    "level": {"value": -12.0, "unit": "dBFS"},
+    "timing_reference": "None",
+    "timing_offset": 0.0,
+    "measure_protection": {"splLimitAbort": True, "dBSPLLimit": 90},
+    "generator_protection": {"splLimitAbort": True, "dBSPLLimit": 90},
+}
+
+
+class _ChainClient:
+    def __init__(self, chain=None, error=None):
+        self.chain, self.error = chain, error
+
+    def get_chain_settings(self):
+        if self.error:
+            raise self.error
+        return self.chain
+
+
+class TestRewChain:
+    def test_read_returns_chain(self):
+        assert read_rew_chain(_ChainClient(_CHAIN), lambda _: None) == _CHAIN
+
+    def test_read_without_method_or_on_error_is_none_with_hint(self):
+        out = []
+        assert read_rew_chain(object(), out.append) is None
+        assert read_rew_chain(_ChainClient(error=RewApiError("weg")), out.append) is None
+        assert read_rew_chain(_ChainClient({k: None for k in _CHAIN}), out.append) is None
+        assert sum("Messkette nicht abrufbar" in line for line in out) == 2
+
+    def test_programming_errors_are_not_hidden(self):
+        with pytest.raises(KeyError):
+            read_rew_chain(_ChainClient(error=KeyError("bug")), lambda _: None)
+
+    def test_provenance_picks_documented_fields_only(self):
+        raw = {"micCalPath": "C:\\x\\7029991_90deg.txt", "soundcardCalPath": "No cal file",
+               "timingReference": "Keine Timing-Referenz", "title": "egal", "notes": "lang"}
+        assert extract_rew_provenance(raw) == {
+            "micCalPath": "C:\\x\\7029991_90deg.txt", "soundcardCalPath": "No cal file",
+            "timingReference": "Keine Timing-Referenz",
+        }
+        assert extract_rew_provenance({}) is None
+        assert extract_rew_provenance(None) is None
+
+    def test_changes_ignore_partial_failures_and_protection(self):
+        changed = {**_CHAIN, "level": {"value": -6.0, "unit": "dBFS"}, "java_input_device": None,
+                   "measure_protection": {"splLimitAbort": False, "dBSPLLimit": 100}}
+        assert chain_changes(_CHAIN, changed) == ["level"]
+        assert chain_changes(None, _CHAIN) == []
+        assert chain_changes(_CHAIN, None) == []
+
+    def test_notes_lines_show_chain_and_only_cal_file_names(self):
+        prov = {"micCalPath": "C:\\Users\\X\\7029991_90deg.txt", "soundcardCalPath": "", "timingReference": "Akustische Referenz"}
+        text = "\n".join(chain_notes_lines(_CHAIN, prov))
+        assert "Treiber: Java, Samplerate: 48000 Hz" in text
+        assert "Eingang: UMIK-1 Kanal 2; Ausgang: Lautsprecher Kanal L+R" in text
+        assert "Sweep: 0-20000 Hz, Laenge 256k, Pegel -12 dBFS" in text
+        assert "SPL-Schutz Messung: an, 90 dB" in text
+        assert "Mic-Kal: 7029991_90deg.txt, Soundkarten-Kal: keine" in text
+        assert "C:\\Users" not in text
+        assert "Timing-Referenz (Messung): Akustische Referenz" in text
+
+    def test_notes_lines_asio_and_missing(self):
+        asio = {**_CHAIN, "driver": {"driver": "ASIO"}, "asio_device": {"device": "Focusrite"}}
+        assert any("ASIO: Focusrite" in line for line in chain_notes_lines(asio, None))
+        assert chain_notes_lines(None, None) == ["Messkette: nicht abrufbar - von Hand notieren"]
+
+
+class TestRewChainInSession:
+    def test_chain_stored_per_entry_change_warned_and_in_notes(self, tmp_path):
+        path = tmp_path / "manifest.json"
+        client = _scripted_client([[], ["u1"], ["u1", "u2"]])
+        chains = iter([_CHAIN, {**_CHAIN, "level": {"value": -6.0, "unit": "dBFS"}}])
+        client.get_chain_settings = lambda: next(chains)
+        messages = []
+        _run(PROFILES["wohnzimmer"], client, path, tmp_path, ["", "", "q"], messages=messages)
+
+        loaded = load_manifest(path)
+        first, second = loaded.entries[0], loaded.entries[1]
+        assert first.rew_chain == _CHAIN
+        assert second.rew_chain["level"] == {"value": -6.0, "unit": "dBFS"}
+        assert any("Messkette gegenueber der vorigen Messung geaendert: level" in m for m in messages)
+        assert "Messkette (REW-API):" in first.notes_text
+        assert "GEAENDERT seit voriger Messung: level" in second.notes_text
+        assert "GEAENDERT" not in first.notes_text
+
+    def test_client_without_chain_still_works(self, tmp_path):
+        path = tmp_path / "manifest.json"
+        _run(PROFILES["wohnzimmer"], _scripted_client([[], ["u1"]]), path, tmp_path, ["", "q"])
+        entry = load_manifest(path).entries[0]
+        assert entry.rew_chain is None
+        assert "Messkette: nicht abrufbar" in entry.notes_text
+
+    def test_validator_rejects_non_object_chain(self, tmp_path):
+        path = tmp_path / "manifest.json"
+        _run(PROFILES["wohnzimmer"], _scripted_client([[], ["u1"]]), path, tmp_path, ["", "q"])
+        data = json.loads(path.read_text(encoding="utf-8"))
+        data["entries"][0]["rew_chain"] = "kaputt"
+        path.write_text(json.dumps(data), encoding="utf-8")
+        with pytest.raises(ManifestReadError):
+            load_manifest(path)
+
+
+def test_notes_lines_warn_on_windows_default_device():
+    default = {**_CHAIN, "java_input_device": {"device": "Standardgerät"}}
+    assert any("Windows-Standardgeraet" in line for line in chain_notes_lines(default, None))
+    assert not any("Windows-Standardgeraet" in line for line in chain_notes_lines(_CHAIN, None))
+
+
+def test_notes_lines_unknown_protection_and_sweep_fields_are_not_guessed():
+    odd = {**_CHAIN, "measure_protection": {"renamed": True}, "sweep": {"foo": 1}, "driver": {"driver": "asio"},
+           "asio_device": {"device": "RME"}}
+    text = "\n".join(chain_notes_lines(odd, None))
+    assert "SPL-Schutz Messung: unbekannt, Grenze unbekannt" in text
+    assert "None-None" not in text
+    assert "ASIO: RME" in text

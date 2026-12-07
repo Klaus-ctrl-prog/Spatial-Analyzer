@@ -512,3 +512,40 @@ class TestLocalOnlyTransport:
 
         with pytest.raises(RewApiError):
             find_rew_base_url(host="example.com", ports=(4735,))
+
+
+class TestGetChainSettings:
+    def test_reads_all_chain_endpoints_get_only(self, monkeypatch):
+        from spatial_analyzer.rew_client import CHAIN_SETTINGS_PATHS
+
+        client = ReadOnlyRewClient()
+        calls = []
+
+        def fake(path, raw=False):
+            calls.append(path)
+            return {"path": path}
+
+        monkeypatch.setattr(client, "_request", fake)
+        result = client.get_chain_settings()
+        assert calls == list(CHAIN_SETTINGS_PATHS.values())
+        assert set(result) == set(CHAIN_SETTINGS_PATHS)
+        assert "/measure/protection-options" in calls and "/audio/java/input-channel" in calls
+
+    def test_failed_endpoint_becomes_none_scalars_are_kept(self, monkeypatch):
+        client = ReadOnlyRewClient()
+
+        def fake(path, raw=False):
+            if "/asio/" in path:
+                raise RewApiError("HTTP 400")
+            if path == "/measure/timing/reference":
+                return "None"
+            if path == "/measure/timing/offset":
+                return 0.0
+            return {"ok": 1}
+
+        monkeypatch.setattr(client, "_request", fake)
+        result = client.get_chain_settings()
+        assert result["asio_device"] is None and result["asio_ref_input"] is None
+        assert result["timing_reference"] == "None"
+        assert result["timing_offset"] == 0.0
+        assert result["driver"] == {"ok": 1}

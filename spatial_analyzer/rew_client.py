@@ -35,6 +35,29 @@ class RewApiError(RuntimeError):
 # 05.12.2026: "API server laeuft auf Port 4737").
 CANDIDATE_PORTS = tuple(range(4735, 4746))
 
+# Messkette je Messung (nur GET). Belegt am echten REW 5.40 Beta 154, 07.12.2026.
+# Nicht im MeasurementSummary enthalten: Geraete, Kanaele, Sweep, Pegel, Schutz.
+CHAIN_SETTINGS_PATHS: dict[str, str] = {
+    "driver": "/audio/driver",
+    "sample_rate": "/audio/samplerate",
+    "java_input_device": "/audio/java/input-device",
+    "java_output_device": "/audio/java/output-device",
+    "java_input_channel": "/audio/java/input-channel",
+    "java_output_channel": "/audio/java/output-channel",
+    "asio_device": "/audio/asio/device",
+    "asio_input": "/audio/asio/input",
+    "asio_output": "/audio/asio/output",
+    "asio_ref_input": "/audio/asio/ref-input",
+    "input_cal": "/audio/input-cal",
+    "output_cal": "/audio/output-cal",
+    "sweep": "/measure/sweep/configuration",
+    "level": "/measure/level",
+    "timing_reference": "/measure/timing/reference",
+    "timing_offset": "/measure/timing/offset",
+    "measure_protection": "/measure/protection-options",
+    "generator_protection": "/generator/protection",
+}
+
 
 # REW laeuft immer auf demselben Rechner. Jede andere Adresse wird abgewiesen,
 # ebenso Proxys aus Umgebungsvariablen (trust_env=False) und HTTP-Weiterleitungen
@@ -198,6 +221,25 @@ class ReadOnlyRewClient:
             except RewApiError:
                 data = None
             result[key] = data if isinstance(data, dict) else None
+        return result
+
+    def get_chain_settings(self) -> dict[str, Any]:
+        """Messketten-Einstellungen (nur GET) fuer die Provenienz je Messung.
+
+        Schluessel siehe `CHAIN_SETTINGS_PATHS`. Werte sind die Rohantworten
+        (Objekt, Text oder Zahl, z. B. `/measure/timing/reference` -> "None",
+        `/measure/timing/offset` -> 0.0). Ein nicht abrufbarer Endpunkt ergibt
+        `None` - nie einen Default und nie einen Abbruch (ASIO-Pfade liefern
+        beim Java-Treiber HTTP 400). Diese Werte stehen NICHT im
+        MeasurementSummary und muessen deshalb zum Messzeitpunkt gelesen werden.
+        Am echten REW 5.40 Beta 154 (API 0.9.9) belegt, 07.12.2026.
+        """
+        result: dict[str, Any] = {}
+        for key, path in CHAIN_SETTINGS_PATHS.items():
+            try:
+                result[key] = self._request(path)
+            except RewApiError:
+                result[key] = None
         return result
 
     def get_measurement_meta(self, uuid: str) -> dict[str, Any]:
