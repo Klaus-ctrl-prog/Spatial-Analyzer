@@ -111,11 +111,13 @@ def capture_device_settings(
                     print_fn(f"    {hint}")
             continue
         try:
+            # Pruefsumme vor und nach dem Einlesen: schreibt die Geraete-Software
+            # noch, passen Hash und Klartext sonst nicht zusammen.
             digest = hashlib.sha256(found.read_bytes()).hexdigest()
             lines = dev.reader(found)
-        except OSError as exc:
-            print_fn(f"    Datei {found.name} nicht lesbar: {exc}")
-            continue
+            if hashlib.sha256(found.read_bytes()).hexdigest() != digest:
+                print_fn(f"    Datei {found.name} hat sich beim Einlesen geaendert. Speichern abwarten, dann Enter.")
+                continue
         except dev.errors as exc:
             print_fn(f"    Datei {found.name} nicht lesbar: {exc}")
             continue

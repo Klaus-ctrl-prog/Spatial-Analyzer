@@ -3040,6 +3040,14 @@ class TestProvenienzErgaenzungen:
         entries = load_manifest(path).entries
         assert [e.discarded_attempts for e in entries] == [0, 1]
 
+    def test_multiple_repeats_and_skip(self, tmp_path):
+        path = tmp_path / "manifest.json"
+        _run(PROFILES["wohnzimmer"], _scripted_client([[], ["u1"], ["u1", "u2"], ["u1", "u2", "u3"]]),
+             path, tmp_path, ["r", "r", "", "s", "q"])
+        entries = load_manifest(path).entries
+        assert entries[0].discarded_attempts == 2
+        assert entries[1].status == "skipped" and entries[1].discarded_attempts is None
+
     def test_old_manifest_without_field_loads(self, tmp_path):
         path = tmp_path / "manifest.json"
         _run(PROFILES["wohnzimmer"], _scripted_client([[], ["u1"]]), path, tmp_path, ["", "q"])

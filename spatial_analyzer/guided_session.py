@@ -1531,8 +1531,10 @@ class SessionManifestEntry:
     # Optional (07.12.2026), aeltere Manifeste haben sie nicht.
     rew_chain: dict[str, Any] | None = None
     rew_provenance: dict[str, Any] | None = None
-    # Anzahl der vor dieser Messung mit [r] verworfenen Sweeps (Wiederholungsstatus).
-    # Optional (07.12.2026), None = nicht erfasst (aeltere Manifeste, Skip).
+    # Anzahl der vor dieser Messung verworfenen Sweeps ([r] oder Verwerfen nach QC/
+    # Metadatenpruefung), Wiederholungsstatus. Optional (07.12.2026), None = nicht
+    # erfasst (aeltere Manifeste, Skip). Zaehlt nur innerhalb eines Laufs: Verwerfen
+    # vor einer Pause (q) und spaeterem --resume ist nicht enthalten.
     discarded_attempts: int | None = None
 
     def to_dict(self) -> dict[str, Any]:
