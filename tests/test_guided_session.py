@@ -3019,3 +3019,12 @@ def test_notes_lines_warn_on_windows_default_device():
     default = {**_CHAIN, "java_input_device": {"device": "Standardgerät"}}
     assert any("Windows-Standardgeraet" in line for line in chain_notes_lines(default, None))
     assert not any("Windows-Standardgeraet" in line for line in chain_notes_lines(_CHAIN, None))
+
+
+def test_notes_lines_unknown_protection_and_sweep_fields_are_not_guessed():
+    odd = {**_CHAIN, "measure_protection": {"renamed": True}, "sweep": {"foo": 1}, "driver": {"driver": "asio"},
+           "asio_device": {"device": "RME"}}
+    text = "\n".join(chain_notes_lines(odd, None))
+    assert "SPL-Schutz Messung: unbekannt, Grenze unbekannt" in text
+    assert "None-None" not in text
+    assert "ASIO: RME" in text

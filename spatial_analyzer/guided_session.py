@@ -800,7 +800,7 @@ def chain_notes_lines(chain: dict[str, Any] | None, provenance: dict[str, Any] |
     if chain:
         driver = _short(chain.get("driver"))
         lines.append(f"  Treiber: {driver}, Samplerate: {_short(chain.get('sample_rate'))}")
-        if driver == "ASIO":
+        if driver.strip().upper() == "ASIO":
             lines.append(
                 f"  ASIO: {_short(chain.get('asio_device'))}, Eingang {_short(chain.get('asio_input'))}, "
                 f"Ausgang {_short(chain.get('asio_output'))}, Ref {_short(chain.get('asio_ref_input'))}"
@@ -813,7 +813,7 @@ def chain_notes_lines(chain: dict[str, Any] | None, provenance: dict[str, Any] |
             if any(_short(chain.get(k)) in _DEFAULT_DEVICE_NAMES for k in ("java_input_device", "java_output_device")):
                 lines.append("  HINWEIS: Windows-Standardgeraet gewaehlt - echtes Geraet ist nicht dokumentiert, in REW explizit waehlen")
         sweep = chain.get("sweep")
-        if isinstance(sweep, dict):
+        if isinstance(sweep, dict) and all(k in sweep for k in ("startFrequency", "endFrequency", "length")):
             lines.append(
                 f"  Sweep: {sweep.get('startFrequency')}-{sweep.get('endFrequency')} Hz, Laenge {sweep.get('length')}, "
                 f"Pegel {_short(chain.get('level'))}"
@@ -826,8 +826,11 @@ def chain_notes_lines(chain: dict[str, Any] | None, provenance: dict[str, Any] |
         )
         prot = chain.get("measure_protection")
         if isinstance(prot, dict):
-            state = "an" if prot.get("splLimitAbort") else "AUS"
-            lines.append(f"  SPL-Schutz Messung: {state}, {prot.get('dBSPLLimit')} dB")
+            abort = prot.get("splLimitAbort")
+            state = "unbekannt" if not isinstance(abort, bool) else ("an" if abort else "AUS")
+            limit = prot.get("dBSPLLimit")
+            limit_text = f"{limit} dB" if isinstance(limit, (int, float)) and not isinstance(limit, bool) else "Grenze unbekannt"
+            lines.append(f"  SPL-Schutz Messung: {state}, {limit_text}")
     if provenance:
         lines.append(
             f"  Mic-Kal: {_cal_name(provenance.get('micCalPath'))}, "
