@@ -30,6 +30,9 @@ What is on `main`:
   functions were tested live (REW 5.40 Beta 154: port search, reading, writing
   name/notes, timing-reference text); a complete measurement session with real
   room sweeps has not been run yet.
+- Guided session profile `bassdiagnose` (`--profile bassdiagnose`, 15 steps
+  BD-01..BD-08 incl. single-source and repeat sweeps) for the first bass
+  diagnosis at home; not yet run with real room sweeps.
 - The REW connection is local-only: only `http://localhost:<port>` (or
   127.0.0.1 / [::1]) is accepted, environment proxies are ignored and HTTP
   redirects are not followed.
