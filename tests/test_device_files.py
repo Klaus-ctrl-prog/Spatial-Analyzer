@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import dataclasses
+import hashlib
 import os
 
 from spatial_analyzer.adapters.mosconi_pico import sd4_reader
@@ -99,6 +101,40 @@ class TestCapture:
         assert result is not None and result["device"] == "saxx"
         assert any("Phase 135°" in line for line in result["lines"])
 
+    def test_capture_records_sha256_of_file(self, tmp_path):
+        def answer(_):
+            (tmp_path / "neu.datdsp").write_bytes(_saxx_bytes())
+            return ""
+        result = capture_device_settings("saxx", tmp_path, "Test", answer, lambda _: None)
+        assert result["sha256"] == hashlib.sha256(_saxx_bytes()).hexdigest()
+
+    def test_file_changing_while_read_is_rejected(self, tmp_path, monkeypatch):
+        import spatial_analyzer.device_files as df
+
+        target = tmp_path / "neu.datdsp"
+        real_reader = df.DEVICES["saxx"].reader
+        calls = {"n": 0}
+
+        def reader(path):
+            lines = real_reader(path)
+            calls["n"] += 1
+            if calls["n"] == 1:
+                path.write_bytes(_saxx_bytes(phase_idx=1))  # Software schreibt noch
+            return lines
+
+        monkeypatch.setitem(df.DEVICES, "saxx", dataclasses.replace(df.DEVICES["saxx"], reader=reader))
+        answers = iter(["", ""])
+
+        def answer(_):
+            a = next(answers)
+            if not target.exists():
+                target.write_bytes(_saxx_bytes())
+            return a
+        msgs = []
+        result = capture_device_settings("saxx", tmp_path, "Test", answer, msgs.append)
+        assert any("beim Einlesen geaendert" in m for m in msgs)
+        assert result["sha256"] == hashlib.sha256(_saxx_bytes(phase_idx=1)).hexdigest()
+
     def test_invalid_file_asks_again(self, tmp_path):
         state = {"n": 0}
 
@@ -147,6 +183,7 @@ class TestSessionWithDeviceFiles:
         assert "Saxx Lowpass: 83.4 Hz 24db-Bessel (aktiv)" in last and "vor BD-08" in last
         assert "Saxx Lowpass: 81.1 Hz 24db-Bessel (Bypass)" in writer.calls[13][2]
         assert len(load_manifest(tmp_path / "m.json").device_captures) == 6
+        assert all(len(c["sha256"]) == 64 for c in load_manifest(tmp_path / "m.json").device_captures)
 
 
 class TestPauseAndResume:
