@@ -717,6 +717,127 @@ def record_rew_settings(manifest: Any, client: Any, print_fn: Callable[[str], No
     return settings
 
 
+# Provenienzfelder aus dem REW-MeasurementSummary (Stand nach dem Sweep). Belegt am
+# echten REW 5.40 Beta 154, 07.12.2026. Achtung: die Felder heissen `micCalPath` /
+# `soundcardCalPath`, nicht `micCalFilePath` wie in den Beta-135-Release-Notes.
+# Die Kalibrierpfade stehen seit Beta 132 nicht mehr in der .mdat - nur hier.
+PROVENANCE_SUMMARY_KEYS = (
+    "rewVersion", "sampleRate", "timingReference", "timingOffset", "delay",
+    "micCalPath", "soundcardCalPath", "splOffsetdB", "clockAdjustmentPPM",
+    "signalToNoisedB", "containingFileName", "containingFilePath",
+)
+
+# Bloecke, deren Aenderung zwischen zwei Messungen gemeldet wird (Vergleichbarkeit).
+_CHAIN_COMPARE_KEYS = (
+    "driver", "sample_rate", "java_input_device", "java_output_device", "java_input_channel",
+    "java_output_channel", "asio_device", "asio_input", "asio_output", "asio_ref_input",
+    "input_cal", "output_cal", "sweep", "level", "timing_reference", "timing_offset",
+)
+
+
+# REW meldet beim Java-Treiber nur diesen Namen, wenn das Windows-Standardgeraet genutzt wird.
+_DEFAULT_DEVICE_NAMES = frozenset({"Standardgerät", "Default Device", "Default"})
+
+
+def read_rew_chain(client: Any, print_fn: Callable[[str], None] = print) -> dict[str, Any] | None:
+    """Liest die Messkette (Geraete, Kanaele, Samplerate, Kalibrierung, Sweep,
+    Pegel, Timing, Schutz; nur GET). Nicht abrufbar: Hinweis, kein Abbruch."""
+    getter = getattr(client, "get_chain_settings", None)
+    if not callable(getter):
+        return None
+    try:
+        chain = getter()
+    except (RewApiError, OSError, ValueError) as exc:
+        print_fn(f"Hinweis: REW-Messkette nicht abrufbar ({exc}) - bitte von Hand notieren.")
+        return None
+    if not isinstance(chain, dict) or all(v is None for v in chain.values()):
+        print_fn("Hinweis: REW-Messkette nicht abrufbar - bitte von Hand notieren.")
+        return None
+    return chain
+
+
+def extract_rew_provenance(raw: Any) -> dict[str, Any] | None:
+    """Provenienzfelder aus dem MeasurementSummary; fehlende Felder bleiben weg."""
+    if not isinstance(raw, dict):
+        return None
+    picked = {k: raw[k] for k in PROVENANCE_SUMMARY_KEYS if k in raw}
+    return picked or None
+
+
+def chain_changes(previous: dict[str, Any] | None, current: dict[str, Any] | None) -> list[str]:
+    """Bloecke, die sich gegenueber der vorigen Messung geaendert haben. Nur Bloecke,
+    die beide Male abrufbar waren (ein Teilausfall ist keine Aenderung)."""
+    if not previous or not current:
+        return []
+    return [
+        k for k in _CHAIN_COMPARE_KEYS
+        if previous.get(k) is not None and current.get(k) is not None and previous[k] != current[k]
+    ]
+
+
+def _short(value: Any) -> str:
+    if isinstance(value, dict):
+        if set(value) == {"value", "unit"}:
+            return f"{value['value']:g} {value['unit']}" if isinstance(value["value"], (int, float)) else str(value["value"])
+        if len(value) == 1:
+            return str(next(iter(value.values())))
+        return json.dumps(value, ensure_ascii=False, sort_keys=True)
+    return "nicht abrufbar" if value is None else str(value)
+
+
+def _cal_name(path: Any) -> str:
+    """Nur der Dateiname: die Notes landen in der .mdat, volle Pfade bleiben im Manifest."""
+    if not isinstance(path, str) or not path.strip():
+        return "keine"
+    return re.split(r"[\\/]", path.strip())[-1]
+
+
+def chain_notes_lines(chain: dict[str, Any] | None, provenance: dict[str, Any] | None) -> list[str]:
+    """Kompakte Messketten-Zeilen fuer die REW-Notes (damit sie in der .mdat stehen)."""
+    if not chain and not provenance:
+        return ["Messkette: nicht abrufbar - von Hand notieren"]
+    lines = ["Messkette (REW-API):"]
+    if chain:
+        driver = _short(chain.get("driver"))
+        lines.append(f"  Treiber: {driver}, Samplerate: {_short(chain.get('sample_rate'))}")
+        if driver == "ASIO":
+            lines.append(
+                f"  ASIO: {_short(chain.get('asio_device'))}, Eingang {_short(chain.get('asio_input'))}, "
+                f"Ausgang {_short(chain.get('asio_output'))}, Ref {_short(chain.get('asio_ref_input'))}"
+            )
+        else:
+            lines.append(
+                f"  Eingang: {_short(chain.get('java_input_device'))} Kanal {_short(chain.get('java_input_channel'))}; "
+                f"Ausgang: {_short(chain.get('java_output_device'))} Kanal {_short(chain.get('java_output_channel'))}"
+            )
+            if any(_short(chain.get(k)) in _DEFAULT_DEVICE_NAMES for k in ("java_input_device", "java_output_device")):
+                lines.append("  HINWEIS: Windows-Standardgeraet gewaehlt - echtes Geraet ist nicht dokumentiert, in REW explizit waehlen")
+        sweep = chain.get("sweep")
+        if isinstance(sweep, dict):
+            lines.append(
+                f"  Sweep: {sweep.get('startFrequency')}-{sweep.get('endFrequency')} Hz, Laenge {sweep.get('length')}, "
+                f"Pegel {_short(chain.get('level'))}"
+            )
+        else:
+            lines.append(f"  Sweep: {_short(sweep)}, Pegel {_short(chain.get('level'))}")
+        lines.append(
+            f"  Timing-Referenz (Einstellung): {_short(chain.get('timing_reference'))}, "
+            f"Offset {_short(chain.get('timing_offset'))}"
+        )
+        prot = chain.get("measure_protection")
+        if isinstance(prot, dict):
+            state = "an" if prot.get("splLimitAbort") else "AUS"
+            lines.append(f"  SPL-Schutz Messung: {state}, {prot.get('dBSPLLimit')} dB")
+    if provenance:
+        lines.append(
+            f"  Mic-Kal: {_cal_name(provenance.get('micCalPath'))}, "
+            f"Soundkarten-Kal: {_cal_name(provenance.get('soundcardCalPath'))}"
+        )
+        if "timingReference" in provenance:
+            lines.append(f"  Timing-Referenz (Messung): {provenance['timingReference']}")
+    return lines
+
+
 def print_start_checklist(
     print_fn: Callable[[str], None] = print, items: tuple[str, ...] | None = None
 ) -> None:
@@ -1076,6 +1197,7 @@ def build_notes_text(
     qc_findings: list[Any] | None = None,
     device_settings: dict[str, str] | None = None,
     device_file_lines: list[str] | None = None,
+    chain_lines: list[str] | None = None,
 ) -> str:
     """Notes-Text im Stil von `docs/REW_NOTES_TEMPLATE.md`. Wird in REW
     geschrieben (siehe Modul-Docstring) und als `.txt` abgelegt.
@@ -1115,6 +1237,8 @@ def build_notes_text(
         lines.extend(device_file_lines)
     if operating_state is not None:
         lines.extend(operating_state.notes_lines())
+    if chain_lines:
+        lines.extend(chain_lines)
     if qc_findings is not None:
         if qc_findings:
             lines.extend(f"QC: {f}" for f in qc_findings)
@@ -1399,6 +1523,11 @@ class SessionManifestEntry:
     # Ergebnis des Schreibens von Name/Notes in REW: "ok", "fehler: ...",
     # "aus" (--no-rew-write/--dry-run) oder None (aeltere Manifeste, Skip).
     rew_write: str | None = None
+    # Messkette zum Messzeitpunkt (rew_client.CHAIN_SETTINGS_PATHS, Rohwerte) und
+    # Provenienzfelder aus dem MeasurementSummary (PROVENANCE_SUMMARY_KEYS).
+    # Optional (07.12.2026), aeltere Manifeste haben sie nicht.
+    rew_chain: dict[str, Any] | None = None
+    rew_provenance: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -1719,6 +1848,9 @@ def _validate_manifest_schema(data: dict[str, Any], raw_entries: list[dict[str, 
         # vorher geschriebene Manifeste lesbar bleiben.
         if "rew_write" in entry:
             text(where + "rew_write", entry["rew_write"], nullable=True)
+        for key in ("rew_chain", "rew_provenance"):
+            if key in entry:
+                dict_or_none(where + key, entry[key])
 
 
 def load_manifest(path: str | Path) -> SessionManifest:
@@ -1757,6 +1889,8 @@ def load_manifest(path: str | Path) -> SessionManifest:
             status=e.get("status", "completed"),
             metadata_findings=e.get("metadata_findings", []),
             rew_write=e.get("rew_write"),
+            rew_chain=e.get("rew_chain"),
+            rew_provenance=e.get("rew_provenance"),
         )
         for e in data.get("entries", [])
     ]
@@ -2273,6 +2407,19 @@ def run_guided_session(
                     print_fn(str(drift_finding))
                     qc_findings.append(drift_finding)
 
+                rew_chain = None if dry_run else read_rew_chain(client, print_fn)
+                rew_provenance = extract_rew_provenance(qc_data.get("rew_meta_raw"))
+                previous_chain = next(
+                    (e.rew_chain for e in reversed(manifest.entries) if e.status == "completed" and e.rew_chain),
+                    None,
+                )
+                changed_blocks = chain_changes(previous_chain, rew_chain)
+                if changed_blocks:
+                    print_fn(
+                        "WARNUNG: REW-Messkette gegenueber der vorigen Messung geaendert: "
+                        f"{', '.join(changed_blocks)}. Vergleichbarkeit pruefen."
+                    )
+
                 metadata_findings: list[MetadataFinding] = []
                 if "rew_meta_raw" in qc_data:
                     metadata_findings = check_rew_metadata(qc_data["rew_meta_raw"])
@@ -2337,6 +2484,12 @@ def run_guided_session(
                     qc_findings=[str(f) for f in qc_findings],
                     device_settings=manifest.device_settings,
                     device_file_lines=file_lines,
+                    chain_lines=(
+                        chain_notes_lines(rew_chain, rew_provenance)
+                        + ([f"  GEAENDERT seit voriger Messung: {', '.join(changed_blocks)}"] if changed_blocks else [])
+                    )
+                    if not dry_run
+                    else None,
                 )
                 write_notes_sidecar(notes_dir, name, notes_text)
 
@@ -2373,6 +2526,8 @@ def run_guided_session(
                             {"field": f.field, "problem": f.problem, "message": f.message} for f in metadata_findings
                         ],
                         rew_write=rew_write,
+                        rew_chain=rew_chain,
+                        rew_provenance=rew_provenance,
                     )
                 )
                 manifest.write(manifest_path)
