@@ -1531,6 +1531,9 @@ class SessionManifestEntry:
     # Optional (07.12.2026), aeltere Manifeste haben sie nicht.
     rew_chain: dict[str, Any] | None = None
     rew_provenance: dict[str, Any] | None = None
+    # Anzahl der vor dieser Messung mit [r] verworfenen Sweeps (Wiederholungsstatus).
+    # Optional (07.12.2026), None = nicht erfasst (aeltere Manifeste, Skip).
+    discarded_attempts: int | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -1787,8 +1790,12 @@ def _validate_manifest_schema(data: dict[str, Any], raw_entries: list[dict[str, 
     captures = data.get("device_captures", [])
     list_of_dicts("device_captures", captures)
     for item in captures:
-        if set(item) != {"device", "file", "lines", "read_at", "reason"}:
+        base = {"device", "file", "lines", "read_at", "reason"}
+        # sha256 seit 07.12.2026, aeltere Manifeste haben es nicht.
+        if set(item) not in (base, base | {"sha256"}):
             bad("device_captures", "Schluessel unvollstaendig oder unzulaessig")
+        if "sha256" in item and not (isinstance(item["sha256"], str) and re.fullmatch(r"[0-9a-f]{64}", item["sha256"])):
+            bad("device_captures.sha256", "kein SHA-256-Wert")
         text("device_captures.device", item["device"], allowed=("saxx", "mosconi"))
         if not isinstance(item["lines"], list) or any(not isinstance(x, str) for x in item["lines"]):
             bad("device_captures.lines", "muss Liste von Texten sein")
@@ -1854,6 +1861,10 @@ def _validate_manifest_schema(data: dict[str, Any], raw_entries: list[dict[str, 
         for key in ("rew_chain", "rew_provenance"):
             if key in entry:
                 dict_or_none(where + key, entry[key])
+        if "discarded_attempts" in entry:
+            value = entry["discarded_attempts"]
+            if value is not None and (isinstance(value, bool) or not isinstance(value, int) or value < 0):
+                bad(where + "discarded_attempts", "muss ganze Zahl >= 0 oder null sein")
 
 
 def load_manifest(path: str | Path) -> SessionManifest:
@@ -1894,6 +1905,7 @@ def load_manifest(path: str | Path) -> SessionManifest:
             rew_write=e.get("rew_write"),
             rew_chain=e.get("rew_chain"),
             rew_provenance=e.get("rew_provenance"),
+            discarded_attempts=e.get("discarded_attempts"),
         )
         for e in data.get("entries", [])
     ]
@@ -2349,7 +2361,9 @@ def run_guided_session(
                 print_fn(hint)
 
             action = UserAction.REPEAT
+            discarded = -1  # erster Durchlauf ist kein verworfener Versuch
             while action == UserAction.REPEAT:
+                discarded += 1
                 action = UserAction.CONFIRM if dry_run else prompt_user_action(input_fn, print_fn)
                 if dry_run:
                     print_fn("(--dry-run: Bestaetigung wird simuliert)")
@@ -2531,6 +2545,7 @@ def run_guided_session(
                         rew_write=rew_write,
                         rew_chain=rew_chain,
                         rew_provenance=rew_provenance,
+                        discarded_attempts=discarded,
                     )
                 )
                 manifest.write(manifest_path)

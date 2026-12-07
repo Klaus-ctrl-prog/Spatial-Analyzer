@@ -99,6 +99,15 @@ class TestCapture:
         assert result is not None and result["device"] == "saxx"
         assert any("Phase 135°" in line for line in result["lines"])
 
+    def test_capture_records_sha256_of_file(self, tmp_path):
+        import hashlib
+
+        def answer(_):
+            (tmp_path / "neu.datdsp").write_bytes(_saxx_bytes())
+            return ""
+        result = capture_device_settings("saxx", tmp_path, "Test", answer, lambda _: None)
+        assert result["sha256"] == hashlib.sha256(_saxx_bytes()).hexdigest()
+
     def test_invalid_file_asks_again(self, tmp_path):
         state = {"n": 0}
 
@@ -147,6 +156,7 @@ class TestSessionWithDeviceFiles:
         assert "Saxx Lowpass: 83.4 Hz 24db-Bessel (aktiv)" in last and "vor BD-08" in last
         assert "Saxx Lowpass: 81.1 Hz 24db-Bessel (Bypass)" in writer.calls[13][2]
         assert len(load_manifest(tmp_path / "m.json").device_captures) == 6
+        assert all(len(c["sha256"]) == 64 for c in load_manifest(tmp_path / "m.json").device_captures)
 
 
 class TestPauseAndResume:

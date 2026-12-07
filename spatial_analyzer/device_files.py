@@ -14,6 +14,7 @@ nie ein alter Stand versehentlich in die Notes geraten.
 
 from __future__ import annotations
 
+import hashlib
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -86,7 +87,7 @@ def capture_device_settings(
 ) -> dict[str, object] | None:
     """Anweisung ausgeben, auf die neue Datei warten, Klartext liefern.
 
-    Rueckgabe: {"device", "file", "lines", "read_at", "reason"} oder None,
+    Rueckgabe: {"device", "file", "sha256", "lines", "read_at", "reason"} oder None,
     wenn der Nutzer bewusst ohne Datei weitermacht (`s`)."""
     dev = DEVICES[kind]
     target = Path(folder)
@@ -110,7 +111,11 @@ def capture_device_settings(
                     print_fn(f"    {hint}")
             continue
         try:
+            digest = hashlib.sha256(found.read_bytes()).hexdigest()
             lines = dev.reader(found)
+        except OSError as exc:
+            print_fn(f"    Datei {found.name} nicht lesbar: {exc}")
+            continue
         except dev.errors as exc:
             print_fn(f"    Datei {found.name} nicht lesbar: {exc}")
             continue
@@ -118,6 +123,7 @@ def capture_device_settings(
         return {
             "device": kind,
             "file": str(found),
+            "sha256": digest,
             "lines": lines,
             "read_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
             "reason": reason,

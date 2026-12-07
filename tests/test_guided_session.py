@@ -3028,3 +3028,46 @@ def test_notes_lines_unknown_protection_and_sweep_fields_are_not_guessed():
     assert "SPL-Schutz Messung: unbekannt, Grenze unbekannt" in text
     assert "None-None" not in text
     assert "ASIO: RME" in text
+
+
+class TestProvenienzErgaenzungen:
+    """Wiederholungsstatus und Geraetedatei-Pruefsumme im Manifest (07.12.2026)."""
+
+    def test_discarded_attempts_counted(self, tmp_path):
+        path = tmp_path / "manifest.json"
+        _run(PROFILES["wohnzimmer"], _scripted_client([[], ["u1"], ["u1", "u2"], ["u1", "u2", "u3"]]),
+             path, tmp_path, ["", "r", "", "q"])
+        entries = load_manifest(path).entries
+        assert [e.discarded_attempts for e in entries] == [0, 1]
+
+    def test_old_manifest_without_field_loads(self, tmp_path):
+        path = tmp_path / "manifest.json"
+        _run(PROFILES["wohnzimmer"], _scripted_client([[], ["u1"]]), path, tmp_path, ["", "q"])
+        data = json.loads(path.read_text(encoding="utf-8"))
+        del data["entries"][0]["discarded_attempts"]
+        path.write_text(json.dumps(data), encoding="utf-8")
+        assert load_manifest(path).entries[0].discarded_attempts is None
+
+    @pytest.mark.parametrize("value", [-1, True, "1", 1.5])
+    def test_validator_rejects_bad_discarded_attempts(self, tmp_path, value):
+        path = tmp_path / "manifest.json"
+        _run(PROFILES["wohnzimmer"], _scripted_client([[], ["u1"]]), path, tmp_path, ["", "q"])
+        data = json.loads(path.read_text(encoding="utf-8"))
+        data["entries"][0]["discarded_attempts"] = value
+        path.write_text(json.dumps(data), encoding="utf-8")
+        with pytest.raises(ManifestReadError):
+            load_manifest(path)
+
+    @pytest.mark.parametrize("sha", [None, "abc", "A" * 64])
+    def test_validator_rejects_bad_capture_sha(self, tmp_path, sha):
+        path = tmp_path / "manifest.json"
+        _run(PROFILES["wohnzimmer"], _scripted_client([[], ["u1"]]), path, tmp_path, ["", "q"])
+        data = json.loads(path.read_text(encoding="utf-8"))
+        capture = {"device": "saxx", "file": "x.datdsp", "lines": ["a"], "read_at": "t", "reason": "r"}
+        data["device_captures"] = [capture]
+        path.write_text(json.dumps(data), encoding="utf-8")
+        assert len(load_manifest(path).device_captures) == 1  # ohne sha256 (alt) gueltig
+        data["device_captures"] = [{**capture, "sha256": sha}]
+        path.write_text(json.dumps(data), encoding="utf-8")
+        with pytest.raises(ManifestReadError):
+            load_manifest(path)
