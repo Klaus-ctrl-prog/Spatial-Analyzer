@@ -69,4 +69,23 @@ Referenz (siehe `REW_540_HINWEISE.md`, Punkt 5).
    Bypass) zur Klärung der 28-Hz-Resonanz (Raum oder Quelle). Timing-Referenz bei allen Sweeps, eine
    Wiederholung (REW sperrt Mehrfach-Sweeps mit Timing-Referenz und USB-Mikro; Korrektur 08.12.2026). Der frühere Schritt BD-01S (KEF-Highpass auf Maximum) ist entfallen: Er hätte
    die KEF-Weiche verändert und eine Rekonstruktion unmöglich gemacht.
+4a. Vektormittelung als Rückfallweg (Entscheidung 09.12.2026, vor eigenen Daten festgelegt):
+   - Standard bleibt ein Sweep je Position. Rauschabstand kommt über die Sweeplänge.
+   - Rückfall nur, wenn der Probe-Sweep im Band 25–100 Hz zu wenig Rauschabstand hat oder Störgeräusche
+     einzelne lange Sweeps unbrauchbar machen. Dann N = 4 einzelne Sweeps, jeder mit akustischer
+     Timing-Referenz, und danach in REW „Vector average“ über die vier UUIDs (laut REW-API-Doku
+     `POST /measurements/process-measurements`, Ergebnis über `/measurements/process-result`).
+     Die Einzelmessungen bleiben in der .mdat.
+   - Gewinn höchstens 10·log10(4) = 6 dB, genauso viel wie ein viermal längerer Sweep. Der eigentliche
+     Vorteil: Ein gestörter Einzelsweep lässt sich verwerfen.
+   - Annahme nur, wenn die vier komplexen Antworten in 25–100 Hz (nur Frequenzen mit Störabstand
+     ≥ 20 dB) paarweise innerhalb von 0,5 dB und 10° liegen. Sonst keine Mittelung: Es wird die
+     Einzelmessung mit dem besten Störabstand verwendet, der Ausreißer wird protokolliert.
+   - Der Modalfit läuft auf Einzelmessung und Mittel. Das Mittel ersetzt die Einzelmessung nur, wenn
+     Modenfrequenzen und T60 innerhalb der Konfidenzintervalle übereinstimmen.
+   - Vor dem ersten Einsatz: Endpunkt und Befehlsnamen live an der REW-API des Laptops prüfen
+     (Schema unter Port 4735). Kein Code aus Drittprojekten übernehmen (koltyj/REW-mcp hat ein offenes
+     Audit wegen veralteter Endpunkte).
+   - REW Multi-Input (Vektormittelung über Eingänge) ist kein Ersatz, weil es ein anderes Interface
+     statt des UMIK-1 braucht.
 5. Entscheidung zu #92 bleibt wie dort festgelegt: erst nach der Heimmessung, gegen bekannte Wahrheit.
