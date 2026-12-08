@@ -240,8 +240,10 @@ def _bassdiagnose_profile() -> SessionProfile:
     checklist = (
         "Hoechstens 85 dB SPL am Mikrofon. Sweep-Pegel ab BD-01 fest (einzige Ausnahme: BD-06). "
         "Einzelquellen BD-01L/R/K koennen leiser sein, Pegel trotzdem nicht aendern.",
-        "REW: akustische Timing-Referenz bei ALLEN Sweeps an (Referenzausgang KEF links), "
-        "Wiederholungen (Repetitions) = 4, Messbereich wie im Messplan.",
+        "REW: akustische Timing-Referenz bei ALLEN Sweeps an (Referenzausgang KEF links) und "
+        "'Adjust clock with acoustic ref' an. Repetitions = 1 (mit Timing-Referenz und USB-Mikro "
+        "gesperrt); Rauschabstand nur ueber die Sweeplaenge: Probe-Sweep vor BD-01, "
+        "'Signal to noise' >= 40 dB, sonst 1M-Sweep; ab BD-01 Laenge fest. Messbereich wie im Messplan.",
         "Flurtuer angelehnt, NICHT eingerastet: Spalt an der Griffseite messen, hoechstens 5 cm, "
         "bei allen 15 Sweeps unveraendert. Als Tuer-Zustand eingeben, z. B. angelehnt_3cm.",
         "Ist-Zustand KEF-App und Saxx notiert (Messplan_Sitzung_1.md Schritt 0), "
