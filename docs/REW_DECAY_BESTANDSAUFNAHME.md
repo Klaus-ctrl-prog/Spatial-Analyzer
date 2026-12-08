@@ -89,14 +89,23 @@ Referenz (siehe `REW_540_HINWEISE.md`, Punkt 5).
    - Der 0,5-dB-Vergleich braucht IRs ohne Peak-Normierung. `/impulse-response` liefert sie
      normiert (belegt beim mdat-Abgleich). Quelle ist deshalb der eigene .mdat-Leser (`mdat.py`,
      Samples gegen die API bis auf die Normierung < 1e-7, Startzeit exakt) oder die API mit
-     `normalised=false`, falls dieser Parameter live an REW 5.40 belegt ist.
+     `normalised=false` (live belegt, siehe unten).
    - Das Prüfskript dafür entsteht erst mit echten Daten und unabhängig vom Analyzer-Kern.
      autosound-tuning-skill (`resonalyze_ir.py`) ist keine Vorlage, weil es nur Loopback-Referenz annimmt.
    - Der Modalfit läuft auf Einzelmessung und Mittel. Das Mittel ersetzt die Einzelmessung nur, wenn
      Modenfrequenzen und T60 innerhalb der Konfidenzintervalle übereinstimmen.
-   - Vor dem ersten Einsatz: Endpunkt und Befehlsnamen live an der REW-API des Laptops prüfen
-     (Schema unter Port 4735). Kein Code aus Drittprojekten übernehmen (koltyj/REW-mcp hat ein offenes
-     Audit wegen veralteter Endpunkte).
+   - Live belegt am 09.12.2026 (REW 5.40 Beta 154, API 0.9.9, Schema `GET /doc.json`):
+     `GET /measurements/process-commands` listet „Vector average“. `POST /measurements/process-measurements`
+     mit `{"processName": "Vector average", "measurementUUIDs": [...]}` (oder `measurementIndices`)
+     antwortet 202; `GET /measurements/process-result` nennt Index und UUID der neuen Messung.
+     Test: Mittel einer Messung mit sich selbst = Original (gleiche Länge, Peak-Sample gleich,
+     max. Abweichung 1e-3 relativ zum Peak, Startzeit 2e-8 s verschoben). Die Summary der neuen
+     Messung hat KEIN `timingReference` (die IR-Antwort nennt sie noch); `notes` nennt die Quellen.
+     Folge: Die Timing-Referenz wird aus den vier Einzelmessungen belegt, nicht aus dem Mittel.
+   - `normalised=false` an `/impulse-response` ist live belegt: gleiche Länge und Startzeit, nur ein
+     konstanter Faktor (Abweichung 2e-8).
+   - Kein Code aus Drittprojekten übernehmen (koltyj/REW-mcp hat ein offenes Audit wegen veralteter
+     Endpunkte).
    - REW Multi-Input (Vektormittelung über Eingänge) ist kein Ersatz, weil es ein anderes Interface
      statt des UMIK-1 braucht.
 5. Entscheidung zu #92 bleibt wie dort festgelegt: erst nach der Heimmessung, gegen bekannte Wahrheit.
