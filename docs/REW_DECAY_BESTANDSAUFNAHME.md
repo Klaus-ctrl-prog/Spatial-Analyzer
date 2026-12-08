@@ -81,6 +81,13 @@ Referenz (siehe `REW_540_HINWEISE.md`, Punkt 5).
    - Annahme nur, wenn die vier komplexen Antworten in 25–100 Hz (nur Frequenzen mit Störabstand
      ≥ 20 dB) paarweise innerhalb von 0,5 dB und 10° liegen. Sonst keine Mittelung: Es wird die
      Einzelmessung mit dem besten Störabstand verwendet, der Ausreißer wird protokolliert.
+   - Keine nachträgliche Ausrichtung (weder am Hauptmaximum noch per Kreuzkorrelation oder
+     Bruchteil-Sample-Verschiebung): Die Zeitbasis kommt allein aus der akustischen Referenz. Eine
+     Verschiebung ist ein Befund, keine Korrektur. Die 10°-Grenze bei 100 Hz entspricht 0,28 ms; ein
+     Sample bei 48/96 kHz (21/10 µs) macht dort unter 1° aus, Sub-Sample-Korrektur ist im Bass unnötig.
+   - Mit dem Mittel wird die Streuung der Einzelmessungen je Frequenz (Betrag, Phase) ausgegeben.
+   - Das Prüfskript dafür entsteht erst mit echten Daten und unabhängig vom Analyzer-Kern.
+     autosound-tuning-skill (`resonalyze_ir.py`) ist keine Vorlage, weil es nur Loopback-Referenz annimmt.
    - Der Modalfit läuft auf Einzelmessung und Mittel. Das Mittel ersetzt die Einzelmessung nur, wenn
      Modenfrequenzen und T60 innerhalb der Konfidenzintervalle übereinstimmen.
    - Vor dem ersten Einsatz: Endpunkt und Befehlsnamen live an der REW-API des Laptops prüfen
