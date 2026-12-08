@@ -66,7 +66,7 @@ Referenz (siehe `REW_540_HINWEISE.md`, Punkt 5).
    stumm), BD-01K (nur KEF), BD-01W (Wiederholung Gesamt) für die komplexe Differenz
    Saxx = Gesamt − nur KEF (B–A–B), BD-01ROH (alle Saxx-EQs Bypass), BD-01V (Mikrofon 15 cm
    Richtung Flurseite: Empfindlichkeit der 24–27-Hz-Kerbe auf die Position); Nahfeld BD-06B (nur EQ1
-   Bypass) zur Klärung der 28-Hz-Resonanz (Raum oder Quelle). Timing-Referenz und 4 Wiederholungen
-   bei allen Sweeps. Der frühere Schritt BD-01S (KEF-Highpass auf Maximum) ist entfallen: Er hätte
+   Bypass) zur Klärung der 28-Hz-Resonanz (Raum oder Quelle). Timing-Referenz bei allen Sweeps, eine
+   Wiederholung (REW sperrt Mehrfach-Sweeps mit Timing-Referenz und USB-Mikro; Korrektur 08.12.2026). Der frühere Schritt BD-01S (KEF-Highpass auf Maximum) ist entfallen: Er hätte
    die KEF-Weiche verändert und eine Rekonstruktion unmöglich gemacht.
 5. Entscheidung zu #92 bleibt wie dort festgelegt: erst nach der Heimmessung, gegen bekannte Wahrheit.
