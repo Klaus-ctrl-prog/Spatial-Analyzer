@@ -86,6 +86,10 @@ Referenz (siehe `REW_540_HINWEISE.md`, Punkt 5).
      Verschiebung ist ein Befund, keine Korrektur. Die 10°-Grenze bei 100 Hz entspricht 0,28 ms; ein
      Sample bei 48/96 kHz (21/10 µs) macht dort unter 1° aus, Sub-Sample-Korrektur ist im Bass unnötig.
    - Mit dem Mittel wird die Streuung der Einzelmessungen je Frequenz (Betrag, Phase) ausgegeben.
+   - Der 0,5-dB-Vergleich braucht IRs ohne Peak-Normierung. `/impulse-response` liefert sie
+     normiert (belegt beim mdat-Abgleich). Quelle ist deshalb der eigene .mdat-Leser (`mdat.py`,
+     Samples gegen die API bis auf die Normierung < 1e-7, Startzeit exakt) oder die API mit
+     `normalised=false`, falls dieser Parameter live an REW 5.40 belegt ist.
    - Das Prüfskript dafür entsteht erst mit echten Daten und unabhängig vom Analyzer-Kern.
      autosound-tuning-skill (`resonalyze_ir.py`) ist keine Vorlage, weil es nur Loopback-Referenz annimmt.
    - Der Modalfit läuft auf Einzelmessung und Mittel. Das Mittel ersetzt die Einzelmessung nur, wenn
