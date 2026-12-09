@@ -87,7 +87,10 @@ def _check_channel(
                     f"Laenge {len(phase)} passt nicht zu freq_hz (Laenge {len(freq)})",
                 )
             )
-        elif any(isinstance(x, (int, float)) and not isinstance(x, bool) and not math.isfinite(x) for x in phase):
+        elif not all(isinstance(x, (int, float)) and not isinstance(x, bool) for x in phase):
+            # Befund #46: Strings/None/bool frueh melden, nicht erst bei der Konvertierung.
+            issues.append(ValidationIssue("error", f"{prefix}.phase_deg", "enthaelt nicht-numerische Werte"))
+        elif not all(math.isfinite(x) for x in phase):
             issues.append(ValidationIssue("error", f"{prefix}.phase_deg", "enthaelt NaN/Inf"))
 
     if len(freq) and len(freq) == len(spl):

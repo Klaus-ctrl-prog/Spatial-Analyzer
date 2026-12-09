@@ -295,10 +295,16 @@ def _confirm_mode_candidates(
 
     confirmations: list[ModeConfirmation] = []
     for cand in candidates:
-        classification = classify_bass_dip(cand.freq_hz, sum(per_position_freqs, []), theoretical)
-        # Hinweis: sum(per_position_freqs, []) nutzt absichtlich ALLE
-        # Positions-Frequenzen (nicht nur die naechsten je Position), da
-        # classify_bass_dip selbst die Toleranzpruefung je Eintrag macht.
+        # Befund #49 (09.12.2026): je Position hoechstens EIN Eintrag (der naechste
+        # Peak), Nenner = Zahl aller Positionen. Vorher wurde die flache Liste aller
+        # Peaks uebergeben: ein Peak an nur einer Position konnte 100 % ergeben, und
+        # mehrere Moden an allen Positionen verduennten sich gegenseitig.
+        nearest_per_position = [
+            min(freqs, key=lambda f: abs(f - cand.freq_hz)) for freqs in per_position_freqs if freqs
+        ]
+        classification = classify_bass_dip(
+            cand.freq_hz, nearest_per_position, theoretical, n_positions=len(per_position_freqs)
+        )
 
         decay_confirmed: bool | None = None
         if reference_ir is not None:

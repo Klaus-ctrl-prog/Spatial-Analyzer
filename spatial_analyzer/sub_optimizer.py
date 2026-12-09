@@ -173,6 +173,10 @@ def optimize(
     target_spl_db = np.asarray(target_spl_db, dtype=np.float64)
 
     n_positions = h_lr_per_position.shape[0]
+    # Befund #51: std(ddof=1) ueber eine Position ist NaN, kein Score waere je
+    # < inf und das Default-Ergebnis (gain=0, delay=0) saehe gueltig aus.
+    if n_positions < 2:
+        raise ValueError("mindestens 2 Positionen noetig (raeumliche Streuung)")
     if h_sub_per_position.shape[0] != n_positions:
         raise ValueError("h_lr_per_position und h_sub_per_position brauchen gleich viele Positionen")
     if h_lr_per_position.shape[1] != freq_hz.shape[0] or target_spl_db.shape[0] != freq_hz.shape[0]:

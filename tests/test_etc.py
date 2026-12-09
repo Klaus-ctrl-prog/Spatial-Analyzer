@@ -67,25 +67,48 @@ class TestClassifyBassDip:
             freq_hz=60.0,
             position_freqs_hz=[60.0, 60.5, 59.5, 60.2, 60.0, 59.8, 60.1, 60.0, 59.9, 60.3, 60.0],
             theoretical_mode_candidates_hz=[30.0, 46.1, 60.0, 71.5],
+            n_positions=11,
         )
         assert result == "mode_candidate"
 
     def test_inconsistent_across_positions_is_comb_filter(self):
         result = classify_bass_dip(
             freq_hz=120.0,
-            position_freqs_hz=[120.0, 150.0],  # nur 2 von z.B. 11 nahe genug
+            position_freqs_hz=[120.0, 150.0],  # 2 von 11 Positionen mit Peak, 1 nahe genug
             theoretical_mode_candidates_hz=[30.0, 46.1, 60.0, 71.5],
+            n_positions=11,
         )
-        # mit nur dieser kleinen Liste: presence_fraction = 1/2 = 0.5 < 0.7
+        # presence_fraction = 1/11 < 0.7
         assert result == "comb_filter_candidate"
 
     def test_empty_position_list_is_unclassified(self):
-        assert classify_bass_dip(60.0, [], [60.0]) == "unclassified"
+        assert classify_bass_dip(60.0, [], [60.0], n_positions=7) == "unclassified"
 
     def test_consistent_but_not_near_theoretical_mode(self):
         result = classify_bass_dip(
             freq_hz=90.0,
             position_freqs_hz=[90.0] * 10,
             theoretical_mode_candidates_hz=[30.0, 46.1, 60.0, 71.5],
+            n_positions=10,
         )
         assert result == "mode_candidate_unmodeled"
+
+    def test_single_position_peak_is_not_spatially_consistent(self):  # Befund 49
+        # Vorher: flache Liste [60.0] -> 1/1 = 100 % -> "mode_candidate".
+        assert classify_bass_dip(60.0, [60.0], [60.0], n_positions=7) == "comb_filter_candidate"
+
+    def test_mode_at_all_positions_is_not_diluted_by_other_modes(self):  # Befund 49
+        # Je Position der naechste Peak; drei Moden ueberall duerfen sich nicht
+        # gegenseitig auf 1/3 Praesenz druecken.
+        assert classify_bass_dip(46.0, [46.0] * 7, [46.1], n_positions=7) == "mode_candidate"
+
+    def test_more_entries_than_positions_rejected(self):
+        with pytest.raises(ValueError, match="n_positions"):
+            classify_bass_dip(60.0, [60.0, 60.0], [], n_positions=1)
+
+    def test_plateau_counts_as_one_reflection(self):  # Befund 52
+        etc_db = np.full(2000, -60.0)
+        etc_db[0] = 0.0
+        etc_db[500:505] = -10.0  # Plateau ueber 5 Samples
+        result = detect_early_reflections(etc_db, 1e-5, peak_index=0, threshold_db=-20.0)
+        assert len(result) == 1
