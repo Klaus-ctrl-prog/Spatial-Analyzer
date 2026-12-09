@@ -24,6 +24,7 @@ SPATIAL_ANALYZER_DIR = REPO_ROOT / "spatial_analyzer"
 MODULES_WITHOUT_SPEC_REFERENCE = {
     "__init__.py",
     "__main__.py",
+    "atomic_io.py",  # rein technisch (atomares Schreiben), kein fachlicher Spezifikationsteil
     "complex_response.py",
     "validator.py",
 }

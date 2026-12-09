@@ -52,6 +52,7 @@ from typing import Any
 
 import numpy as np
 
+from spatial_analyzer.atomic_io import atomic_write_text, sha256_of
 from spatial_analyzer.averaging import average_variant_b, energetic_mean_db, spread_metrics
 from spatial_analyzer.bass_resonance import (
     evaluate_decay_against_threshold,
@@ -422,6 +423,12 @@ def run_pipeline(input_path: str | Path, output_dir: str | Path) -> Report:
         room = RoomModel(length_m=room_dims[0], width_m=room_dims[1], height_m=room_dims[2])
 
     notes: list[str] = []
+    if room is None:
+        # Befund #36: ohne Raummasse keine Zuordnung zu berechneten Raummoden.
+        notes.append(
+            "Eingeschraenkte Analyse: keine Raummasse angegeben - Resonanzen werden nicht "
+            "berechneten Raummoden zugeordnet."
+        )
     measurement_notes = _collect_measurement_notes(positions)
 
     l_data = _interpolate_channel_to_common_grid(positions, "l")
@@ -649,11 +656,11 @@ def run_pipeline(input_path: str | Path, output_dir: str | Path) -> Report:
         )
         profile_name = f"spatial_analyzer [{label}]"
         rew_header = f"{label}\nDo-No-Harm-Status: {do_no_harm.status.value}\n{do_no_harm.reason}"
-        (output_dir / "NICHT_FREIGEGEBEN.txt").write_text(
+        atomic_write_text(
+            output_dir / "NICHT_FREIGEGEBEN.txt",
             f"{label}\n\nDo-No-Harm-Status: {do_no_harm.status.value}\nGrund: {do_no_harm.reason}\n\n"
             "Die Exportdateien kefplayer_profile.json, rew_eq_L.txt und rew_eq_R.txt in diesem "
             "Ordner duerfen nicht ungeprueft angewendet werden.\n",
-            encoding="utf-8",
         )
     export_kefplayer_json(output_dir / "kefplayer_profile.json", filters_l, filters_r, name=profile_name)
     export_rew_generic_eq_txt(output_dir / "rew_eq_L.txt", filters_l, header_comment=rew_header)
@@ -666,8 +673,35 @@ def run_pipeline(input_path: str | Path, output_dir: str | Path) -> Report:
             (output_dir / filename).unlink(missing_ok=True)
     for filename, doc in filter_exports.items():
         write_filter_export(output_dir / filename, doc, overwrite=True)
+    if do_no_harm.is_released:
+        # Ein Warnhinweis aus einem frueheren, nicht freigegebenen Lauf darf nicht
+        # neben den Dateien dieses Laufs liegen bleiben.
+        (output_dir / "NICHT_FREIGEGEBEN.txt").unlink(missing_ok=True)
+
+    # Befund #35: Liste der Dateien DIESES Laufs (mit SHA-256), zuletzt und atomar
+    # geschrieben. Fehlt sie oder passt ein Hash nicht, stammen die Dateien nicht
+    # aus einem vollstaendigen gemeinsamen Lauf.
+    run_files = sorted(name for name in _RUN_OUTPUT_FILES + tuple(filter_exports) if (output_dir / name).exists())
+    atomic_write_text(
+        output_dir / RUN_FILES_NAME,
+        json.dumps(
+            {
+                "input_sha256": (report.provenance or {}).get("input_sha256"),
+                "files": {name: sha256_of(output_dir / name) for name in run_files},
+            },
+            indent=2,
+            ensure_ascii=False,
+        ),
+    )
 
     return report
+
+
+RUN_FILES_NAME = "run_files.json"
+_RUN_OUTPUT_FILES = (
+    "report.json", "report.html", "frequency_table_l.csv", "frequency_table_r.csv",
+    "NICHT_FREIGEGEBEN.txt", "kefplayer_profile.json", "rew_eq_L.txt", "rew_eq_R.txt",
+)
 
 
 _FILTER_EXPORT_FILES = ("filter_export_kef.json", "filter_export_saxx.json")
