@@ -144,7 +144,8 @@ class TestSessionWritesToRew:
         writer = _RecordingWriter()
         manifest = _bd_session(tmp_path, writer, ["", "q"], [["u0"]])
         assert writer.calls == []
-        assert manifest.entries[0].rew_write.startswith("fehler")
+        # Seit 09.12.2026: ohne eindeutige UUID wird die Messung verworfen, kein Manifest-Eintrag.
+        assert manifest.entries == []
 
 
 class TestDeviceSettings:

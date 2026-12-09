@@ -199,7 +199,9 @@ class TestPauseAndResume:
         assert any("Option 7" in m for m in msgs)
 
     def test_q_at_step_note_keeps_earlier_steps(self, tmp_path):
-        responses = [["u0"]] + [["u0"] + [f"u{i}" for i in range(1, n + 1)] for n in range(1, 12)]
+        # 12 Sweeps mit UUID: der 12. erreicht die Notiz-Abfrage (q); ohne UUID wuerde er seit
+        # 09.12.2026 verworfen und wiederholt, die Abfrage kaeme nie.
+        responses = [["u0"]] + [["u0"] + [f"u{i}" for i in range(1, n + 1)] for n in range(1, 13)]
 
         def answer(prompt):
             if prompt.startswith("Sweep-Pegel"):
@@ -207,7 +209,7 @@ class TestPauseAndResume:
             return ""
         run_guided_session(
             PROFILES["bassdiagnose"], use_aba=False,
-            client=_scripted_client(responses, uuids=tuple(f"u{i}" for i in range(12))),
+            client=_scripted_client(responses, uuids=tuple(f"u{i}" for i in range(13))),
             manifest_path=tmp_path / "m.json", notes_dir=tmp_path / "notes", kef_host=None, dry_run=False,
             input_fn=answer, print_fn=lambda _: None,
         )

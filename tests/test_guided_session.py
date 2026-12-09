@@ -666,9 +666,13 @@ class TestRunGuidedSessionWithFakeClient:
             input_fn=lambda _: next(inputs),
             print_fn=messages.append,
         )
-        assert manifest.entries[0].detection_status == "multiple_found"
-        assert manifest.entries[0].uuid is None
+        # Seit 09.12.2026: ohne eindeutige UUID kein Manifest-Eintrag (sonst
+        # ueberspringt --resume den Schritt und import-rew bricht spaeter ab).
+        assert manifest.entries == []
         assert any("neue Messungen erkannt" in m for m in messages)
+        assert any("kann nicht uebernommen werden" in m for m in messages)
+        assert any("keine eindeutige REW-Messung (multiple_found)" in m for m in messages)
+        assert any("Messung verworfen" in m for m in messages)
 
     def test_aba_a1_a2_drift_alarm_is_attached_to_a2_entry(self, tmp_path):
         profile = PROFILES["wohnzimmer"]
@@ -2761,6 +2765,15 @@ class TestDiscardAfterQc:
         assert any("Messung verworfen" in line for line in out)
         loaded = load_manifest(tmp_path / "m.json")
         assert [e.uuid for e in loaded.entries] == ["u1"]
+
+    def test_missing_uuid_is_discarded_even_if_keep_would_be_chosen(self, tmp_path):
+        # Autouse-Fixture antwortet "keep" - trotzdem kein Eintrag ohne UUID.
+        client = _QcClient()
+        client.list_measurements = lambda: []  # nie eine neue Messung
+        manifest, out = _run_two_steps(tmp_path, client, iter(["", "q"]))
+        assert manifest.entries == []
+        assert any("keine eindeutige REW-Messung (none_found)" in line for line in out)
+        assert load_manifest(tmp_path / "m.json").entries == []
 
     @pytest.mark.real_discard_prompt
     def test_english_timing_text_does_not_ask(self, tmp_path):
