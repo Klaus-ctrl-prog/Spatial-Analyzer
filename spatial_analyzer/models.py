@@ -62,7 +62,11 @@ class RoomModel:
             ("length_m", self.length_m),
             ("width_m", self.width_m),
             ("height_m", self.height_m),
+            ("speed_of_sound_m_s", self.speed_of_sound_m_s),
         ):
+            # `nan <= 0` ist False: NaN/Inf ausdruecklich vor der Vorzeichenpruefung.
+            if not np.isfinite(value):
+                raise ValueError(f"{name} muss endlich sein, war {value}")
             if value <= 0:
                 raise ValueError(f"{name} muss positiv sein, war {value}")
 
@@ -218,6 +222,8 @@ class Measurement:
                 "spl_db muss dieselbe Laenge wie grid.frequencies_hz haben "
                 f"({self.spl_db.shape} vs {self.grid.frequencies_hz.shape})"
             )
+        if not np.all(np.isfinite(self.spl_db)):
+            raise ValueError("spl_db enthaelt NaN/Inf")
         for name, arr in (
             ("phase_deg", self.phase_deg),
             ("unwrapped_phase_deg", self.unwrapped_phase_deg),
@@ -228,6 +234,8 @@ class Measurement:
                 setattr(self, name, arr)
                 if arr.shape != self.grid.frequencies_hz.shape:
                     raise ValueError(f"{name} muss dieselbe Laenge wie frequencies_hz haben")
+                if not np.all(np.isfinite(arr)):
+                    raise ValueError(f"{name} enthaelt NaN/Inf")
         # 96-PPO-Regel (verifiziert, siehe Zwischenstand-Doku Abschnitt 2):
         # 96 PPO erzwingt bei REW aus Anti-Aliasing-Gruenden mindestens
         # 1/48-Oktav-Glaettung. Das wird hier als Flag mitgefuehrt, nicht

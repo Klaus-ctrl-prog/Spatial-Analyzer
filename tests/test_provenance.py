@@ -73,7 +73,8 @@ class TestImportProvenance:
             (p, c) for p in ("sofa_mitte", "P02", "P03") for c in ("l", "r")
         }
         assert all(r["rew_version"] == "5.40" and r["sample_rate_hz"] == 48000 for r in rows)
-        assert all(r["ir_windows"] == {"addFDW": False} for r in rows)
+        assert all(r["ir_windows"]["addFDW"] is False for r in rows)
+        assert all(r["ir_windows"]["rightWindowWidthms"] == 500.0 for r in rows)
 
     def test_meta_error_aborts_import(self):
         client = FakeRewClient()

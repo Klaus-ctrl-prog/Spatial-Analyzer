@@ -81,7 +81,14 @@ class FakeRewClient:
         return {"freq_hz": freq, "spl_db": spl, "phase_deg": wrapped, "smoothing": self.smoothing, "unit": "SPL"}
 
     def get_ir_windows(self, uuid):
-        return {"add_fdw": self.add_fdw, "add_mtw": self.add_mtw, "raw": {"addFDW": self.add_fdw}}
+        # Feldsatz wie REW 5.40 (siehe test_rew_client REAL_540); seit Befund #43
+        # ist eine vollstaendige Fenster-Signatur Pflicht.
+        raw = {
+            "leftWindowType": "Tukey 0.25", "leftWindowWidthms": 125.0,
+            "rightWindowType": "Tukey 0.25", "rightWindowWidthms": 500.0,
+            "refTimems": 0.0, "addFDW": self.add_fdw, "addMTW": self.add_mtw,
+        }
+        return {"add_fdw": self.add_fdw, "add_mtw": self.add_mtw, "raw": raw}
 
     def get_measurement_meta(self, uuid):
         if self.meta_error is not None:
