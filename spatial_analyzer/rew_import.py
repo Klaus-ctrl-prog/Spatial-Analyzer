@@ -220,7 +220,7 @@ def _windowed_ir(ir: dict[str, Any], name: str) -> dict[str, Any]:
 
 def _measurement_meta(client: _RewClient, uuid: str) -> dict[str, Any] | None:
     """REW-Metadaten fuer Herkunftsangaben und `_check_metadata`. Ist der
-    Abruf nicht moeglich, wird None eingetragen (Hinweis statt Abbruch)."""
+    Abruf nicht moeglich, kommt None zurueck; `_check_metadata` sperrt dann."""
     try:
         meta = client.get_measurement_meta(uuid)
     except (RewApiError, OSError, ValueError, KeyError, TypeError, AttributeError):
@@ -247,13 +247,16 @@ def _check_metadata(
     """Prueft Kalibrierung und Samplerate einer Messung beim Import erneut
     (gegen den aktuellen REW-Stand, nicht nur das Manifest). Sperrt bei
     fehlender Kalibrierung, fehlender Samplerate und bei unterschiedlichen
-    Sampleraten zwischen den Messungen; ist die Metadaten-Abfrage selbst
-    nicht moeglich, bleibt es (wie bisher) beim Hinweis."""
+    Sampleraten zwischen den Messungen. Ist die Metadaten-Abfrage selbst nicht
+    moeglich, sperrt der Import ebenfalls (fail-closed, seit 09.12.2026): Sonst
+    wuerde ein kurzer API-Fehler die Kalibrierpruefung stillschweigend umgehen."""
     from spatial_analyzer.guided_session import check_rew_metadata
 
     if meta is None:
-        warnings.append(f"{name}: REW-Metadaten nicht abrufbar - Kalibrierung und Samplerate nicht geprueft")
-        return
+        raise RewImportError(
+            f"{name}: REW-Metadaten nicht abrufbar - Kalibrierung und Samplerate nicht pruefbar; "
+            "REW pruefen und Import wiederholen"
+        )
     for finding in check_rew_metadata(meta):
         if (finding.field, finding.problem) in BLOCKING_METADATA_FINDINGS:
             raise RewImportError(f"{name}: {finding.message}")

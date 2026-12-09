@@ -3,10 +3,12 @@
 import hashlib
 import json
 
+import pytest
+
 from spatial_analyzer.pipeline import run_pipeline
 from spatial_analyzer.provenance import analyzer_build_info, file_sha256, measurement_provenance
 from spatial_analyzer.rew_client import RewApiError
-from spatial_analyzer.rew_import import build_pipeline_input, import_from_manifest
+from spatial_analyzer.rew_import import RewImportError, build_pipeline_input, import_from_manifest
 from spatial_analyzer.validator import has_errors, validate_file
 from tests.test_rew_import import FakeRewClient, _lr_entries, _manifest
 
@@ -73,18 +75,17 @@ class TestImportProvenance:
         assert all(r["rew_version"] == "5.40" and r["sample_rate_hz"] == 48000 for r in rows)
         assert all(r["ir_windows"] == {"addFDW": False} for r in rows)
 
-    def test_meta_error_does_not_abort_import(self):
+    def test_meta_error_aborts_import(self):
         client = FakeRewClient()
         client.meta_error = RewApiError("REW nicht erreichbar")
-        result = build_pipeline_input(_manifest(_lr_entries()), client)
-        assert len(result["positions"]) == 3
-        assert all(r["rew_version"] is None for r in result["provenance"]["measurements"])
+        with pytest.raises(RewImportError, match="Metadaten nicht abrufbar"):
+            build_pipeline_input(_manifest(_lr_entries()), client)
 
-    def test_client_without_meta_method_does_not_abort(self):
+    def test_client_without_meta_method_aborts_import(self):
         client = FakeRewClient()
         client.get_measurement_meta = None  # nicht aufrufbar -> TypeError
-        result = build_pipeline_input(_manifest(_lr_entries()), client)
-        assert all(r["rew_version"] is None for r in result["provenance"]["measurements"])
+        with pytest.raises(RewImportError, match="Metadaten nicht abrufbar"):
+            build_pipeline_input(_manifest(_lr_entries()), client)
 
     def test_reimport_is_byte_identical(self, tmp_path):
         manifest_path = tmp_path / "session_manifest.json"
