@@ -79,6 +79,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import re
 import sys
 from collections.abc import Mapping
@@ -1286,6 +1287,13 @@ SUPPORTED_MANIFEST_VERSIONS: tuple[int, ...] = (LEGACY_MANIFEST_VERSION, MANIFES
 class ManifestReadError(ValueError):
     """Manifest-Lesefehler (Format/Version). Getrennt von fachlichen QC-Statuswerten."""
 EXPECTED_REW_SAMPLE_RATE = 48000.0
+
+# Frequenzbereich, den jede Messung mindestens abdecken muss: unterer Rand des
+# Modenbands und oberer Rand des Referenzbands der Pipeline
+# (pipeline.MODE_BAND_HZ[0], pipeline.REFERENCE_BAND_HZ[1]; Test haelt beide gleich).
+# Geprueft wird der Datenbereich der Messung (startFreq/endFreq im Summary),
+# nicht die Sweep-Einstellung. Alte Sweeps beginnen bei 20,19 Hz (live, 09.12.2026).
+REQUIRED_COVERAGE_HZ = (20.0, 2000.0)
 SAXX_LPF_CHOICES: tuple[str, ...] = ("aus", "aktiv")
 DYNAMIC_EQ_CHOICES: tuple[str, ...] = ("aus", "high active")
 
@@ -1422,6 +1430,29 @@ def check_rew_metadata(raw: dict[str, Any] | None) -> list[MetadataFinding]:
                 MetadataFinding("micCalPath", "widerspruechlich", "UMIK-1 Kalibrierdatei nicht als 90-Grad-Datei erkennbar")
             )
     return findings
+
+
+def check_frequency_coverage(raw: Mapping[str, Any] | None) -> list[MetadataFinding]:
+    """Deckt die Messung den benoetigten Frequenzbereich ab? Nur Hinweis, sperrt nicht.
+
+    REW liefert startFreq/endFreq in jedem MeasurementSummary (live belegt); fehlen
+    sie, gibt es keinen Befund (nicht pruefbar ist hier kein Messfehler)."""
+    if not isinstance(raw, Mapping):
+        return []
+    low, high = REQUIRED_COVERAGE_HZ
+    values = [raw.get("startFreq"), raw.get("endFreq")]
+    if not all(isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) for v in values):
+        return []
+    start, end = float(values[0]), float(values[1])  # type: ignore[arg-type]  # oben geprueft
+    if start > low or end < high:
+        return [
+            MetadataFinding(
+                "Frequenzbereich",
+                "widerspruechlich",
+                f"Messung deckt {start:g}-{end:g} Hz ab, benoetigt {low:g}-{high:g} Hz - Sweep-Bereich in REW pruefen",
+            )
+        ]
+    return []
 
 
 class OperatingStateError(ValueError):
@@ -2487,6 +2518,9 @@ def run_guided_session(
             discarded = -1  # erster Durchlauf ist kein verworfener Versuch
             while action == UserAction.REPEAT:
                 discarded += 1
+                # Messkette auch VOR dem Sweep: so faellt eine Aenderung waehrend des
+                # Schritts auf (der Stand nach dem Sweep allein belegt den Messzustand nicht).
+                chain_before = None if dry_run else read_rew_chain(client, lambda _msg: None)
                 action = UserAction.CONFIRM if dry_run else prompt_user_action(input_fn, print_fn)
                 if dry_run:
                     print_fn("(--dry-run: Bestaetigung wird simuliert)")
@@ -2557,6 +2591,16 @@ def run_guided_session(
                     (e.rew_chain for e in reversed(manifest.entries) if e.status == "completed" and e.rew_chain),
                     None,
                 )
+                changed_during = chain_changes(chain_before, rew_chain)
+                if changed_during:
+                    finding = QcFinding(
+                        "warning",
+                        "chain_during_step",
+                        "REW-Messkette hat sich waehrend des Schritts geaendert "
+                        f"({', '.join(changed_during)}) - lief der Sweep mit den gespeicherten Einstellungen?",
+                    )
+                    print_fn(str(finding))
+                    qc_findings.append(finding)
                 changed_blocks = chain_changes(previous_chain, rew_chain)
                 if changed_blocks:
                     print_fn(
@@ -2567,6 +2611,7 @@ def run_guided_session(
                 metadata_findings: list[MetadataFinding] = []
                 if "rew_meta_raw" in qc_data:
                     metadata_findings = check_rew_metadata(qc_data["rew_meta_raw"])
+                    metadata_findings += check_frequency_coverage(qc_data["rew_meta_raw"])
                     for finding in metadata_findings:
                         print_fn(f"METADATEN {finding.problem.upper()}: {finding.message}")
 
