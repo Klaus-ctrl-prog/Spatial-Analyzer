@@ -135,7 +135,8 @@ def _run_import_rew(manifest: str, output: str, room: list[float] | None, base_u
 
     client = ReadOnlyRewClient(base_url=base_url or DEFAULT_BASE_URL, timeout_s=60.0)
     try:
-        result = import_from_manifest(manifest, output, client, tuple(room) if room else None)
+        room_dims = (float(room[0]), float(room[1]), float(room[2])) if room else None
+        result = import_from_manifest(manifest, output, client, room_dims)
     except (RewImportError, RewApiError) as exc:
         print(f"Import nicht moeglich: {exc}")
         return 1

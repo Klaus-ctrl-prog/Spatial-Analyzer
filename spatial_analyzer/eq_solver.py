@@ -336,7 +336,7 @@ def validate_no_harm(
         problems.append(
             f"lokale Streuung steigt um {max_local:.2f} dB bei {max_local_hz:.1f} Hz"
         )
-    if dev_before is not None and dev_after - dev_before > target_tolerance_db:
+    if dev_before is not None and dev_after is not None and dev_after - dev_before > target_tolerance_db:
         problems.append(
             f"Zielkurvenabweichung steigt {dev_before:.2f} dB -> {dev_after:.2f} dB"
         )

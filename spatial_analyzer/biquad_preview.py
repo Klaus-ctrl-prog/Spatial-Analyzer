@@ -92,7 +92,7 @@ def response_complex(filters: list[PeakingFilter], fs: float, freqs_hz: np.ndarr
         return np.ones_like(freqs_hz, dtype=np.complex128)
     sos = np.vstack([f.sos(fs) for f in filters])
     _, h = signal.sosfreqz(sos, worN=freqs_hz, fs=fs)
-    return h
+    return np.asarray(h)
 
 
 @dataclass

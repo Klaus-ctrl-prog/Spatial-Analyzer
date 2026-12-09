@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 
@@ -132,8 +132,9 @@ class FrequencyGrid:
 
     def overlap_with(self, other: "FrequencyGrid") -> tuple[float, float] | None:
         """Gemeinsamer gueltiger Ueberlappungsbereich zweier Raster, oder None."""
-        start = max(self.valid_start_hz, other.valid_start_hz)
-        end = min(self.valid_end_hz, other.valid_end_hz)
+        # __post_init__ setzt beide Grenzen immer; None ist hier ausgeschlossen.
+        start = max(cast(float, self.valid_start_hz), cast(float, other.valid_start_hz))
+        end = min(cast(float, self.valid_end_hz), cast(float, other.valid_end_hz))
         if start >= end:
             return None
         return start, end

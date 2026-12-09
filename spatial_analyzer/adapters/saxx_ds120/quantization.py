@@ -24,7 +24,7 @@ EXPECTED_COUNTS = {"frequency_hz": 244, "gain_db": 181, "q": 79}
 def _finite(v: object) -> bool:
     """math.isfinite ohne OverflowError bei riesigen ganzen Zahlen."""
     try:
-        return math.isfinite(v)
+        return math.isfinite(v)  # pyright: ignore[reportArgumentType]  # TypeError wird bewusst abgefangen
     except (OverflowError, TypeError):
         return False
 

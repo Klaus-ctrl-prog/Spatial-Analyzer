@@ -87,7 +87,7 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, NoReturn
 from uuid import uuid4
 
 import numpy as np
@@ -1677,7 +1677,7 @@ def _validate_manifest_schema(data: dict[str, Any], raw_entries: list[dict[str, 
     version = data.get("manifest_version", LEGACY_MANIFEST_VERSION)
     strict = version == MANIFEST_VERSION
 
-    def bad(name: str, why: str) -> None:
+    def bad(name: str, why: str) -> NoReturn:
         raise ManifestReadError(f"Manifest-Feld {name!r} ungueltig: {why}")
 
     def required(name: str, container: dict[str, Any]) -> bool:
@@ -2984,7 +2984,7 @@ def main(argv: list[str] | None = None) -> int:
     stored_state = None if resume_manifest is None or resume_manifest.is_legacy else _operating_from_dict(
         resume_manifest.operating_state
     )
-    given: dict[str, str | None] = {
+    given: dict[str, Any] = {
         "door_state": args.door_state,
         "saxx_lpf": args.saxx_lpf,
         "dynamic_eq": args.dynamic_eq,
@@ -2993,7 +2993,7 @@ def main(argv: list[str] | None = None) -> int:
         for key, value in given.items():
             if value is not None and value != getattr(stored_state, key):
                 parser.error(f"--{key.replace('_', '-')} widerspricht dem gespeicherten Betriebszustand der Session")
-        given = stored_state.to_dict()  # type: ignore[assignment]
+        given = stored_state.to_dict()
 
     # Dieselbe Pflicht im Dry-run wie im regulaeren Ablauf: fehlende Angaben werden
     # abgefragt, es gibt keine stillen Defaults und keine Session ohne Betriebszustand.

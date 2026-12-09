@@ -17,6 +17,7 @@ from __future__ import annotations
 import re
 import uuid as _uuid
 from pathlib import Path
+from collections.abc import Sequence
 from typing import Any
 
 _TIMING_KEY = re.compile(r"timing|irstart|irshift", re.IGNORECASE)
@@ -54,7 +55,7 @@ def collect_api(client: Any) -> list[dict[str, Any]]:
     return rows
 
 
-def collect_mdat(paths: list[str | Path]) -> tuple[dict[str, dict[str, Any]], list[str]]:
+def collect_mdat(paths: Sequence[str | Path]) -> tuple[dict[str, dict[str, Any]], list[str]]:
     """Liest `usedTimingRef` je UUID aus `.mdat`-Dateien."""
     from spatial_analyzer.mdat import MdatParser, MdatValidationError
 

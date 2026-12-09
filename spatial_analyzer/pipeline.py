@@ -180,7 +180,7 @@ def _interpolate_channel_to_common_grid(
         freq = np.asarray(entry["freq_hz"], dtype=np.float64)
         spl = np.asarray(entry["spl_db"], dtype=np.float64)
         spl_matrix[i, :] = interpolate_to_grid(freq, spl, target_grid)
-        if has_phase:
+        if phase_matrix is not None:
             phase_unwrapped = _unwrap_phase_deg(entry["phase_deg"])
             phase_matrix[i, :] = interpolate_to_grid(freq, phase_unwrapped, target_grid)
 
@@ -494,11 +494,9 @@ def run_pipeline(input_path: str | Path, output_dir: str | Path) -> Report:
     try:
         joint_lr = _build_joint_lr_data(positions)
     except ValueError as exc:
-        joint_lr = None
         do_no_harm = inconclusive_result(str(exc))
         notes.append(f"Do-No-Harm-Check uebersprungen: {exc}.")
-
-    if joint_lr is not None:
+    else:
         l_complex = to_complex(joint_lr.l_spl_db, joint_lr.l_phase_deg)
         r_complex = to_complex(joint_lr.r_spl_db, joint_lr.r_phase_deg)
         do_no_harm = validate_no_harm(
@@ -553,7 +551,7 @@ def run_pipeline(input_path: str | Path, output_dir: str | Path) -> Report:
                 sub_index_map = _build_id_index_map(sub_data.position_ids)
             except ValueError as exc:
                 notes.append(f"Subwoofer-Optimierung uebersprungen: {exc}.")
-                l_index_map = r_index_map = sub_index_map = None
+                l_index_map, r_index_map, sub_index_map = {}, {}, {}
                 usable = False
 
             for pid in sub_data.position_ids if usable else []:
