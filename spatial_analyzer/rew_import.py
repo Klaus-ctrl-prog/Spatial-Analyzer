@@ -210,7 +210,7 @@ def _require_plain_windows(windows: dict[str, Any], name: str) -> None:
             )
 
 
-def _windowed_ir(ir: dict[str, Any], name: str) -> dict[str, Any]:
+def _windowed_ir(ir: dict[str, Any], name: str, warnings: list[str] | None = None) -> dict[str, Any]:
     samples = np.asarray(ir["samples"], dtype=np.float64)
     dt = float(ir["sample_interval_s"])
     t0 = int(round(-float(ir["start_time_s"]) / dt))
@@ -218,7 +218,32 @@ def _windowed_ir(ir: dict[str, Any], name: str) -> dict[str, Any]:
         raise RewImportError(f"{name}: t=0 liegt ausserhalb der Impulsantwort")
     start = max(t0 - int(round(IR_WINDOW_BEFORE_S / dt)), 0)
     end = min(t0 + int(round(IR_WINDOW_AFTER_S / dt)), samples.size)
+    # t=0 und Peak muessen zusammenpassen: liegt der Peak ausserhalb des
+    # Importfensters, stimmt der Zeitbezug nicht (Timing-Referenz/Offset pruefen).
+    peak = int(np.argmax(np.abs(samples)))
+    if not start <= peak < end:
+        raise RewImportError(
+            f"{name}: Peak der Impulsantwort ({(peak - t0) * dt:+.3f} s) liegt ausserhalb des "
+            f"Importfensters ({-IR_WINDOW_BEFORE_S:g} bis +{IR_WINDOW_AFTER_S:g} s um t=0) - Zeitbezug pruefen"
+        )
+    tail_s = (end - t0) * dt
+    if warnings is not None and end - t0 < int(round(IR_WINDOW_AFTER_S / dt)):
+        # Kein stilles Kuerzen: die Abklinganalyse hat dann weniger Nachlauf als geplant.
+        warnings.append(f"{name}: Impulsantwort nach t=0 nur {tail_s:.2f} s statt {IR_WINDOW_AFTER_S:g} s")
     return {"samples": samples[start:end].tolist(), "sample_interval_s": dt}
+
+
+# Fensterangaben, die fuer alle Messungen eines Imports gleich sein muessen: REW
+# berechnet den Frequenzgang aus der so gefensterten IR (refTimems ist je Messung
+# verschieden und gehoert nicht dazu).
+_WINDOW_SIGNATURE_KEYS = ("leftWindowType", "leftWindowWidthms", "rightWindowType", "rightWindowWidthms")
+
+
+def _window_signature(windows: dict[str, Any]) -> tuple[Any, ...] | None:
+    raw = windows.get("raw")
+    if not isinstance(raw, dict) or not all(k in raw for k in _WINDOW_SIGNATURE_KEYS):
+        return None
+    return tuple(raw[k] for k in _WINDOW_SIGNATURE_KEYS)
 
 
 def _measurement_meta(client: _RewClient, uuid: str) -> dict[str, Any] | None:
@@ -253,7 +278,7 @@ def _check_metadata(
     Sampleraten zwischen den Messungen. Ist die Metadaten-Abfrage selbst nicht
     moeglich, sperrt der Import ebenfalls (fail-closed, seit 09.12.2026): Sonst
     wuerde ein kurzer API-Fehler die Kalibrierpruefung stillschweigend umgehen."""
-    from spatial_analyzer.guided_session import check_rew_metadata
+    from spatial_analyzer.guided_session import check_frequency_coverage, check_rew_metadata
 
     if meta is None:
         raise RewImportError(
@@ -264,6 +289,8 @@ def _check_metadata(
         if (finding.field, finding.problem) in BLOCKING_METADATA_FINDINGS:
             raise RewImportError(f"{name}: {finding.message}")
         warnings.append(f"{name}: Metadaten {finding.field}: {finding.message}")
+    for finding in check_frequency_coverage(meta):
+        warnings.append(f"{name}: {finding.field}: {finding.message}")
     rate = float(meta["sampleRate"])
     if not np.isfinite(rate) or rate <= 0:
         raise RewImportError(f"{name}: sampleRate {rate!r} ist keine gueltige Samplerate")
@@ -285,6 +312,7 @@ def build_pipeline_input(
     provenance_rows: list[dict[str, Any]] = []
     metadata_warnings: list[str] = []
     sample_rates: dict[float, str] = {}
+    window_signatures: dict[tuple[Any, ...], str] = {}
     # Referenzposition zuerst, dann P02.. in fester Reihenfolge.
     order = [REFERENCE_SOURCE_POSITION] + sorted(p for p in selected if p != REFERENCE_SOURCE_POSITION)
     for source_id in order:
@@ -297,11 +325,23 @@ def build_pipeline_input(
             try:
                 windows = client.get_ir_windows(entry["uuid"])
                 _require_plain_windows(windows, name)
+                signature = _window_signature(windows)
+                if signature is not None:
+                    window_signatures.setdefault(signature, name)
+                    if len(window_signatures) > 1:
+                        listed = "; ".join(
+                            f"{n}: " + ", ".join(f"{k}={v}" for k, v in zip(_WINDOW_SIGNATURE_KEYS, s))
+                            for s, n in window_signatures.items()
+                        )
+                        raise RewImportError(
+                            "Messungen mit unterschiedlicher REW-IR-Fensterung (Frequenzgaenge nicht vergleichbar): "
+                            + listed
+                        )
                 data = _resample_channel(client.get_frequency_response(entry["uuid"]), name, with_phase)
                 ir_normalised = None
                 if is_reference and channel in ("l", "r"):
                     ir = client.get_impulse_response(entry["uuid"])
-                    data["impulse_response"] = _windowed_ir(ir, name)
+                    data["impulse_response"] = _windowed_ir(ir, name, metadata_warnings)
                     # REW normiert ohne ausdrueckliche Angabe auf Peak 1,0 (belegt 09.12.2026).
                     ir_normalised = ir.get("normalised")
             except RewImportError:

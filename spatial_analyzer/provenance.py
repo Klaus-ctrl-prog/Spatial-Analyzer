@@ -82,6 +82,7 @@ def measurement_provenance(meta: dict[str, Any] | None, ir_windows_raw: dict[str
     """
     result: dict[str, Any] = {key: None for key in REW_META_FIELDS.values()}
     mic_cal_full: str | None = None
+    soundcard_cal_full: str | None = None
     if isinstance(meta, dict):
         for rew_key, key in REW_META_FIELDS.items():
             value = meta.get(rew_key)
@@ -89,10 +90,15 @@ def measurement_provenance(meta: dict[str, Any] | None, ir_windows_raw: dict[str
                 result[key] = value
         if isinstance(meta.get("micCalPath"), str):
             mic_cal_full = meta["micCalPath"]
+        if isinstance(meta.get("soundcardCalPath"), str):
+            soundcard_cal_full = meta["soundcardCalPath"]
     # Datenschutz: nur Dateinamen, keine lokalen Pfade (Benutzername) in Ausgaben.
     for key in ("mic_cal_file", "soundcard_cal_file"):
         value = result[key]
         result[key] = _basename(value) if isinstance(value, str) and value else None
     result["mic_cal_sha256"] = file_sha256(mic_cal_full)
+    # Auch die Soundkarten-Kalibrierung: eine spaeter geaenderte Datei waere sonst
+    # nicht nachweisbar ("Not applicable" o. ae. ist keine lesbare Datei -> None).
+    result["soundcard_cal_sha256"] = file_sha256(soundcard_cal_full)
     result["ir_windows"] = dict(ir_windows_raw) if isinstance(ir_windows_raw, dict) else None
     return result

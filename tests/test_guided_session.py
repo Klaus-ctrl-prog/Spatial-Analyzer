@@ -1,5 +1,6 @@
 import copy
 import hashlib
+import itertools
 import json
 
 import numpy as np
@@ -3001,10 +3002,14 @@ class TestRewChainInSession:
     def test_chain_stored_per_entry_change_warned_and_in_notes(self, tmp_path):
         path = tmp_path / "manifest.json"
         client = _scripted_client([[], ["u1"], ["u1", "u2"]])
-        chains = iter([_CHAIN, {**_CHAIN, "level": {"value": -6.0, "unit": "dBFS"}}])
+        changed = {**_CHAIN, "level": {"value": -6.0, "unit": "dBFS"}}
+        # Je Schritt wird die Kette vor und nach dem Sweep gelesen (seit 09.12.2026);
+        # die Aenderung liegt zwischen den Schritten, nicht waehrend eines Schritts.
+        chains = itertools.chain([_CHAIN, _CHAIN], itertools.repeat(changed))
         client.get_chain_settings = lambda: next(chains)
         messages = []
         _run(PROFILES["wohnzimmer"], client, path, tmp_path, ["", "", "q"], messages=messages)
+        assert not any("waehrend des Schritts" in m for m in messages)
 
         loaded = load_manifest(path)
         first, second = loaded.entries[0], loaded.entries[1]
