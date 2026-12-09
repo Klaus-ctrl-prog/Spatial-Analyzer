@@ -60,7 +60,7 @@ from spatial_analyzer.bass_resonance import (
     validated_decay_time,
 )
 from spatial_analyzer.complex_response import to_complex
-from spatial_analyzer.etc import classify_bass_dip
+from spatial_analyzer.etc import chance_presence, classify_bass_dip
 from spatial_analyzer.eq_solver import (
     ModeConfirmation,
     NoHarmStatus,
@@ -290,6 +290,7 @@ def _confirm_mode_candidates(
         for i in range(position_spl_db.shape[0])
     ]
     per_position_freqs = [[c.freq_hz for c in cands] for cands in per_position_candidates]
+    chance = chance_presence(per_position_freqs, MODE_BAND_HZ)  # Befund B8
 
     theoretical = list(room.axial_mode_candidates(max_order=2).values()) if room else []
 
@@ -303,7 +304,8 @@ def _confirm_mode_candidates(
             min(freqs, key=lambda f: abs(f - cand.freq_hz)) for freqs in per_position_freqs if freqs
         ]
         classification = classify_bass_dip(
-            cand.freq_hz, nearest_per_position, theoretical, n_positions=len(per_position_freqs)
+            cand.freq_hz, nearest_per_position, theoretical, n_positions=len(per_position_freqs),
+            chance_presence_fraction=chance,
         )
 
         decay_confirmed: bool | None = None
