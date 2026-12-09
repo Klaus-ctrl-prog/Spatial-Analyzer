@@ -26,6 +26,10 @@ DEFAULT_REFLECTION_WINDOW_MS = (2.0, 15.0)
 DEFAULT_REFLECTION_THRESHOLD_DB = -20.0  # Platzhalter, siehe Modul-Docstring
 DEFAULT_FREQ_TOLERANCE_HZ = 2.0
 DEFAULT_CONSISTENCY_THRESHOLD = 0.7  # Anteil der Positionen fuer "ortsfest"
+# Externe Testdaten B1 (09.12.2026): mit 1-2 Positionen ist der Anteil trivial
+# 100 % bzw. 50/100 % - keine raeumliche Aussage. Gleicher Arbeitswert wie
+# eq_solver.MIN_POSITIONS_FOR_NO_HARM (Test haelt beide gleich).
+MIN_POSITIONS_FOR_SPATIAL_CLASSIFICATION = 3
 
 
 def compute_etc_db(ir_samples: np.ndarray, peak_index: int | None = None) -> np.ndarray:
@@ -124,7 +128,7 @@ def classify_bass_dip(
         raise ValueError(
             f"n_positions={n_positions} passt nicht zu {len(position_freqs_hz)} Positions-Frequenzen"
         )
-    if not position_freqs_hz:
+    if not position_freqs_hz or n_positions < MIN_POSITIONS_FOR_SPATIAL_CLASSIFICATION:
         return "unclassified"
 
     close_enough = [abs(f - freq_hz) <= freq_tolerance_hz for f in position_freqs_hz]
