@@ -327,17 +327,22 @@ def build_pipeline_input(
                 windows = client.get_ir_windows(entry["uuid"])
                 _require_plain_windows(windows, name)
                 signature = _window_signature(windows)
-                if signature is not None:
-                    window_signatures.setdefault(signature, name)
-                    if len(window_signatures) > 1:
-                        listed = "; ".join(
-                            f"{n}: " + ", ".join(f"{k}={v}" for k, v in zip(_WINDOW_SIGNATURE_KEYS, s))
-                            for s, n in window_signatures.items()
-                        )
-                        raise RewImportError(
-                            "Messungen mit unterschiedlicher REW-IR-Fensterung (Frequenzgaenge nicht vergleichbar): "
-                            + listed
-                        )
+                if signature is None:
+                    raise RewImportError(
+                        f"{name}: REW-IR-Fensterung unvollstaendig (erwartet "
+                        f"{', '.join(_WINDOW_SIGNATURE_KEYS)}) - Vergleichbarkeit der "
+                        "Frequenzgaenge nicht nachweisbar"
+                    )
+                window_signatures.setdefault(signature, name)
+                if len(window_signatures) > 1:
+                    listed = "; ".join(
+                        f"{n}: " + ", ".join(f"{k}={v}" for k, v in zip(_WINDOW_SIGNATURE_KEYS, s))
+                        for s, n in window_signatures.items()
+                    )
+                    raise RewImportError(
+                        "Messungen mit unterschiedlicher REW-IR-Fensterung (Frequenzgaenge nicht vergleichbar): "
+                        + listed
+                    )
                 data = _resample_channel(client.get_frequency_response(entry["uuid"]), name, with_phase)
                 ir_normalised = None
                 if is_reference and channel in ("l", "r"):

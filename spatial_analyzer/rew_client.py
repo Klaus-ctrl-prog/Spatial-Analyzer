@@ -392,6 +392,8 @@ def decode_frequency_response(data: Any) -> dict[str, Any]:
     phase = None
     if data.get("phase") is not None:
         phase = decode_base64_float32(data.get("phase"), "phase")
+        if not np.all(np.isfinite(phase)):
+            raise RewApiError("REW-Feld 'phase' enthaelt NaN/Inf")
         if len(phase) != len(spl):
             raise RewApiError(
                 f"phase ({len(phase)}) und magnitude ({len(spl)}) sind unterschiedlich lang"
