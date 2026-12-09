@@ -76,7 +76,8 @@ def detect_early_reflections(
     for i in range(1, segment.size - 1):
         if segment[i] <= threshold_db:
             continue
-        if segment[i] >= segment[i - 1] and segment[i] >= segment[i + 1]:
+        # Befund #52: links streng, rechts >= - ein Plateau zaehlt einmal (erste Stelle).
+        if segment[i] > segment[i - 1] and segment[i] >= segment[i + 1]:
             sample_idx = start_idx + i
             delay_ms = (sample_idx - peak_index) * sample_interval_ms
             if delay_ms <= 0:
@@ -98,13 +99,19 @@ def classify_bass_dip(
     theoretical_mode_candidates_hz: list[float],
     freq_tolerance_hz: float = DEFAULT_FREQ_TOLERANCE_HZ,
     consistency_threshold: float = DEFAULT_CONSISTENCY_THRESHOLD,
+    *,
+    n_positions: int,
 ) -> str:
     """Klassifiziert einen bei einer Referenzposition gefundenen Einbruch
     (freq_hz) anhand echter raeumlicher Konsistenz ueber alle Positionen.
 
     `position_freqs_hz`: die (ggf. leicht unterschiedliche) Einbruchsfrequenz
     je Position, nur fuer Positionen, an denen ueberhaupt ein Einbruch in der
-    Naehe gefunden wurde (Liste kann kuerzer als 11 sein).
+    Naehe gefunden wurde (Liste kann kuerzer als 11 sein), hoechstens ein
+    Eintrag je Position.
+    `n_positions`: Zahl ALLER ausgewerteten Positionen, auch der ohne Peak.
+    Sie ist der Nenner des Anteils (Befund #49: ein Peak an nur einer
+    Position darf nicht als ortsfest gelten).
     `theoretical_mode_candidates_hz`: Modellwerte aus RoomModel (siehe
     models.py) - nur zur Einordnung, nicht als Beweis.
 
@@ -113,11 +120,15 @@ def classify_bass_dip(
     Nachweis (siehe docs/SPECIFICATION.md Abschnitt 2, "Physikalische
     Ehrlichkeit").
     """
+    if n_positions < 1 or len(position_freqs_hz) > n_positions:
+        raise ValueError(
+            f"n_positions={n_positions} passt nicht zu {len(position_freqs_hz)} Positions-Frequenzen"
+        )
     if not position_freqs_hz:
         return "unclassified"
 
     close_enough = [abs(f - freq_hz) <= freq_tolerance_hz for f in position_freqs_hz]
-    presence_fraction = sum(close_enough) / max(len(position_freqs_hz), 1)
+    presence_fraction = sum(close_enough) / n_positions
 
     near_theoretical_mode = any(
         abs(freq_hz - cand) <= freq_tolerance_hz for cand in theoretical_mode_candidates_hz

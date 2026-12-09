@@ -134,7 +134,8 @@ def find_peak_candidates(
     log_f = np.log10(freq_hz)
     candidates: list[PeakCandidate] = []
     for idx in indices[1:-1]:
-        if not (spl_db[idx] >= spl_db[idx - 1] and spl_db[idx] >= spl_db[idx + 1]):
+        # Befund #48: links streng, rechts >= - ein Plateau zaehlt einmal (erste Stelle).
+        if not (spl_db[idx] > spl_db[idx - 1] and spl_db[idx] >= spl_db[idx + 1]):
             continue
         neighborhood_mask = np.abs(log_f - log_f[idx]) <= octave_window
         neighborhood_mask[idx] = False
@@ -197,27 +198,26 @@ def spatial_consistency(
     ordnung von 11 Positionen mit wenigen Peaks je Position.
     """
     n_positions = len(peaks_per_position)
-    all_freqs = sorted(f for freqs in peaks_per_position for f in freqs)
-    if not all_freqs:
+    all_peaks = sorted((f, pos) for pos, freqs in enumerate(peaks_per_position) for f in freqs)
+    if not all_peaks:
         return []
 
-    clusters: list[list[float]] = [[all_freqs[0]]]
-    for f in all_freqs[1:]:
-        if f - clusters[-1][-1] <= tolerance_hz:
-            clusters[-1].append(f)
+    # Befund #47 (09.12.2026): die Clusterbreite ist auf tolerance_hz ab dem
+    # ersten Element begrenzt (keine Ketten 60-62-64-66 Hz), und die Praesenz
+    # zaehlt die Positionen, die tatsaechlich zum Cluster beigetragen haben -
+    # dieselbe Zuordnung wie die Clusterbildung, kein zweites Toleranzkriterium.
+    clusters: list[list[tuple[float, int]]] = [[all_peaks[0]]]
+    for peak in all_peaks[1:]:
+        if peak[0] - clusters[-1][0][0] <= tolerance_hz:
+            clusters[-1].append(peak)
         else:
-            clusters.append([f])
+            clusters.append([peak])
 
     result = []
     for cluster in clusters:
-        mean_freq = float(np.mean(cluster))
-        # Anteil der Positionen, die MINDESTENS einen Peak in diesem Cluster
-        # beigetragen haben (nicht die Gesamtzahl der Peaks, falls eine
-        # Position zufaellig zwei nahe beieinanderliegende Peaks hat).
-        positions_in_cluster = sum(
-            1 for freqs in peaks_per_position if any(abs(f - mean_freq) <= tolerance_hz for f in freqs)
-        )
-        presence_fraction = positions_in_cluster / n_positions
+        mean_freq = float(np.mean([f for f, _ in cluster]))
+        # Positionen mit zwei Peaks im selben Cluster zaehlen einmal.
+        presence_fraction = len({pos for _, pos in cluster}) / n_positions
         result.append((mean_freq, presence_fraction))
     return result
 
