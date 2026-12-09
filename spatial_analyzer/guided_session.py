@@ -92,6 +92,7 @@ from uuid import uuid4
 
 import numpy as np
 
+from spatial_analyzer.atomic_io import atomic_write_text
 from spatial_analyzer.rew_client import (
     DEFAULT_BASE_URL,
     ReadOnlyRewClient,
@@ -1269,8 +1270,7 @@ def write_notes_sidecar(notes_dir: str | Path, measurement_name: str, text: str)
     directory = Path(notes_dir)
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / f"{measurement_name}.txt"
-    path.write_text(text, encoding="utf-8")
-    return path
+    return atomic_write_text(path, text)
 
 
 # ---------------------------------------------------------------------------

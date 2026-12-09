@@ -52,6 +52,7 @@ from typing import Any, Protocol
 
 import numpy as np
 
+from spatial_analyzer.atomic_io import atomic_write_text
 from spatial_analyzer.grid import interpolate_to_grid, r160_grid
 from spatial_analyzer import __version__
 from spatial_analyzer.provenance import file_sha256, measurement_provenance
@@ -426,5 +427,5 @@ def import_from_manifest(
         raise RewImportError("Manifest-Wurzel ist kein Objekt")
     result = build_pipeline_input(manifest, client, room_dimensions_m)
     result["provenance"]["manifest_sha256"] = file_sha256(manifest_path)
-    Path(output_path).write_text(json.dumps(result), encoding="utf-8")
+    atomic_write_text(output_path, json.dumps(result))
     return result

@@ -528,7 +528,8 @@ class TestGetChainSettings:
         monkeypatch.setattr(client, "_request", fake)
         result = client.get_chain_settings()
         assert calls == list(CHAIN_SETTINGS_PATHS.values())
-        assert set(result) == set(CHAIN_SETTINGS_PATHS)
+        assert set(result) == set(CHAIN_SETTINGS_PATHS) | {"nicht_abrufbar"}
+        assert result["nicht_abrufbar"] == []
         assert "/measure/protection-options" in calls and "/audio/java/input-channel" in calls
 
     def test_failed_endpoint_becomes_none_scalars_are_kept(self, monkeypatch):

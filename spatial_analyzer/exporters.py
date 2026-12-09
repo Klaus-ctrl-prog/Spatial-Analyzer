@@ -27,6 +27,7 @@ from pathlib import Path
 
 import numpy as np
 
+from spatial_analyzer.atomic_io import atomic_write_text
 from spatial_analyzer.biquad_preview import PeakingFilter, response_complex
 
 DEFAULT_FS_HZ = 48000.0
@@ -146,7 +147,7 @@ def export_kefplayer_json(
         gain_l_db=gain_l_db, gain_r_db=gain_r_db,
         delay_l_ms=delay_l_ms, delay_r_ms=delay_r_ms, fs=fs,
     )
-    Path(path).write_text(json.dumps(profile, indent=2, ensure_ascii=False), encoding="utf-8")
+    atomic_write_text(path, json.dumps(profile, indent=2, ensure_ascii=False))
     return profile
 
 
@@ -189,5 +190,5 @@ def export_rew_generic_eq_txt(
     if header_comment:
         header = "".join(f"# {line}\n" for line in header_comment.splitlines())
         text = header + text
-    Path(path).write_text(text, encoding="utf-8")
+    atomic_write_text(path, text)
     return text

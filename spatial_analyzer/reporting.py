@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import csv
 import html
+import io
 import json
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -17,6 +18,7 @@ from typing import Any
 
 import numpy as np
 
+from spatial_analyzer.atomic_io import atomic_write_text
 from spatial_analyzer.eq_solver import EqProposal, ModeConfirmation, NoHarmResult, NoHarmStatus
 from spatial_analyzer.sub_optimizer import SubOptimizerResult
 
@@ -140,12 +142,10 @@ class Report:
         }
 
     def write_json(self, path: str | Path) -> None:
-        Path(path).write_text(
-            json.dumps(self.to_dict(), indent=2, ensure_ascii=False), encoding="utf-8"
-        )
+        atomic_write_text(path, json.dumps(self.to_dict(), indent=2, ensure_ascii=False))
 
     def write_html(self, path: str | Path) -> None:
-        Path(path).write_text(render_html(self), encoding="utf-8")
+        atomic_write_text(path, render_html(self))
 
 
 def release_banner(result: NoHarmResult | None) -> tuple[str, str]:
@@ -182,15 +182,16 @@ def write_frequency_table_csv(
         if values.shape != freq_hz.shape:
             raise ValueError(f"Spalte {name!r} hat eine andere Laenge als freq_hz")
 
-    with Path(path).open("w", newline="", encoding="utf-8") as fh:
-        writer = csv.writer(fh)
-        writer.writerow(["freq_hz", *columns.keys()])
-        for i, f in enumerate(freq_hz):
-            row = [f"{f:.4f}"]
-            for values in columns.values():
-                v = values[i]
-                row.append("" if (isinstance(v, float) and np.isnan(v)) else f"{v:.4f}")
-            writer.writerow(row)
+    buffer = io.StringIO(newline="")
+    writer = csv.writer(buffer)
+    writer.writerow(["freq_hz", *columns.keys()])
+    for i, f in enumerate(freq_hz):
+        row = [f"{f:.4f}"]
+        for values in columns.values():
+            v = values[i]
+            row.append("" if (isinstance(v, float) and np.isnan(v)) else f"{v:.4f}")
+        writer.writerow(row)
+    atomic_write_text(path, buffer.getvalue(), newline="")
 
 
 def render_html(report: Report) -> str:

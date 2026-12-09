@@ -242,11 +242,16 @@ class ReadOnlyRewClient:
         Am echten REW 5.40 Beta 154 (API 0.9.9) belegt, 07.12.2026.
         """
         result: dict[str, Any] = {}
+        failed: list[str] = []
         for key, path in CHAIN_SETTINGS_PATHS.items():
             try:
                 result[key] = self._request(path)
             except RewApiError:
                 result[key] = None
+                failed.append(key)
+        # Befund #29: None allein unterscheidet nicht zwischen "REW liefert nichts"
+        # und "Abruf gescheitert" - die gescheiterten Abrufe stehen hier ausdruecklich.
+        result["nicht_abrufbar"] = failed
         return result
 
     def get_rew_messages(self) -> dict[str, list[dict[str, Any]]]:
