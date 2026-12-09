@@ -172,6 +172,12 @@ def optimize(
     h_sub_per_position = np.asarray(h_sub_per_position, dtype=np.complex128)
     target_spl_db = np.asarray(target_spl_db, dtype=np.float64)
 
+    # Befund #53: volle Formpruefung wie in optimize_phase_only (vorher fehlten
+    # ndim und die Spaltenzahl von h_sub).
+    if h_lr_per_position.ndim != 2 or h_sub_per_position.shape != h_lr_per_position.shape:
+        raise ValueError("h_lr_per_position und h_sub_per_position brauchen gleiche Form (n_positions, n_freqs)")
+    if freq_hz.ndim != 1 or target_spl_db.ndim != 1:
+        raise ValueError("freq_hz und target_spl_db muessen eindimensional sein")
     n_positions = h_lr_per_position.shape[0]
     # Befund #51: std(ddof=1) ueber eine Position ist NaN, kein Score waere je
     # < inf und das Default-Ergebnis (gain=0, delay=0) saehe gueltig aus.
@@ -307,6 +313,8 @@ def optimize_phase_only(
     target = np.asarray(target_spl_db, dtype=np.float64)
     if h_lr.ndim != 2 or h_sub.shape != h_lr.shape:
         raise ValueError("h_lr_per_position und h_sub_per_position brauchen gleiche Form (n_positions, n_freqs)")
+    if freq_hz.ndim != 1 or target.ndim != 1:
+        raise ValueError("freq_hz und target_spl_db muessen eindimensional sein")
     if h_lr.shape[0] < 2:
         raise ValueError("mindestens 2 Positionen noetig (raeumliche Streuung)")
     if h_lr.shape[1] != freq_hz.shape[0] or target.shape[0] != freq_hz.shape[0]:

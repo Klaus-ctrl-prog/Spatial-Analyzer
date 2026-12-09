@@ -8,7 +8,7 @@ import pytest
 
 from spatial_analyzer.bass_resonance import find_peak_candidates, spatial_consistency
 from spatial_analyzer.pipeline import _confirm_mode_candidates
-from spatial_analyzer.sub_optimizer import optimize
+from spatial_analyzer.sub_optimizer import optimize, optimize_phase_only
 from spatial_analyzer.validator import validate_input
 
 FREQ = np.geomspace(20.0, 200.0, 400)
@@ -65,3 +65,27 @@ class TestPhasePrecheck:  # Befund 46
         entry = {"freq_hz": [20.0, 40.0, 80.0], "spl_db": [70.0, 70.0, 70.0], "phase_deg": [0.0, bad, 0.0]}
         issues = validate_input({"positions": [{"id": "sofa_mitte", "l": entry, "r": entry}]})
         assert any(i.path.endswith("phase_deg") and "nicht-numerisch" in i.message for i in issues)
+
+
+class TestOptimizerShapes:  # Befund 53
+    F = np.linspace(20.0, 200.0, 100)
+    H = np.ones((3, 100), dtype=np.complex128)
+    T = np.full(100, 80.0)
+
+    @pytest.mark.parametrize("fn", [optimize, optimize_phase_only])
+    @pytest.mark.parametrize(
+        "args",
+        [
+            ("H", "H_SHORT_SUB", "T"),   # h_sub mit falscher Spaltenzahl
+            ("H3D", "H3D", "T"),          # dreidimensional
+            ("H", "H", "T2D"),            # Ziel zweidimensional
+        ],
+    )
+    def test_bad_shapes_rejected(self, fn, args):
+        arrays = {
+            "H": self.H, "H_SHORT_SUB": np.ones((3, 99), dtype=np.complex128),
+            "H3D": np.ones((3, 100, 1), dtype=np.complex128),
+            "T": self.T, "T2D": np.full((1, 100), 80.0),
+        }
+        with pytest.raises(ValueError, match="Form|eindimensional|gleich lang"):
+            fn(self.F, arrays[args[0]], arrays[args[1]], arrays[args[2]])
