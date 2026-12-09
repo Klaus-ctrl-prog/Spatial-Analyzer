@@ -73,8 +73,8 @@ Referenz (siehe `REW_540_HINWEISE.md`, Punkt 5).
    - Standard bleibt ein Sweep je Position. Rauschabstand kommt über die Sweeplänge.
    - Rückfall nur, wenn der Probe-Sweep im Band 25–100 Hz zu wenig Rauschabstand hat oder Störgeräusche
      einzelne lange Sweeps unbrauchbar machen. Dann N = 4 einzelne Sweeps, jeder mit akustischer
-     Timing-Referenz, und danach in REW „Vector average“ über die vier UUIDs (laut REW-API-Doku
-     `POST /measurements/process-measurements`, Ergebnis über `/measurements/process-result`).
+     Timing-Referenz, danach Vektormittelung (wie, steht weiter unten: selbst gebildet, nicht mit
+     REWs Befehl).
      Die Einzelmessungen bleiben in der .mdat.
    - Gewinn höchstens 10·log10(4) = 6 dB, genauso viel wie ein viermal längerer Sweep. Der eigentliche
      Vorteil: Ein gestörter Einzelsweep lässt sich verwerfen.
@@ -102,6 +102,17 @@ Referenz (siehe `REW_540_HINWEISE.md`, Punkt 5).
      max. Abweichung 1e-3 relativ zum Peak, Startzeit 2e-8 s verschoben). Die Summary der neuen
      Messung hat KEIN `timingReference` (die IR-Antwort nennt sie noch); `notes` nennt die Quellen.
      Folge: Die Timing-Referenz wird aus den vier Einzelmessungen belegt, nicht aus dem Mittel.
+   - Zweiter Live-Test (09.12.2026, Kopie von TREF.mdat vom 29.11., Messung mit akustischer Referenz,
+     mit sich selbst gemittelt): Das REW-Mittel ist die GEFENSTERTE IR (aktuelles IR-Fenster,
+     hier 125/500 ms Tukey). Außerhalb des Fensters ist es null, innerhalb gleicht es der
+     `windowed=true`-IR. Die IR-Antwort meldet danach „Keine Timing-Referenz“, die Verzögerung fehlt.
+     Ein Mittel aus Messungen mit und ohne Referenz läuft ohne Warnung durch.
+   - Entscheidung daraus: Das Mittel wird selbst gebildet, als Mittelwert der vier ungefensterten,
+     nicht normierten IRs auf ihrer gemeinsamen Zeitachse (`startTime`). Wegen der Linearität ist das
+     dieselbe Vektormittelung, aber ohne Fensterung, die den Bassabfall abschneidet. REWs
+     „Vector average“ dient nur als Gegenprobe, mit identischem Fenster auf beiden Seiten.
+     Voraussetzung: alle vier IRs mit akustischer Referenz, gleiche Abtastrate, gleiche Länge und
+     `startTime`-Unterschied unter einem Sample, sonst keine Mittelung.
    - `normalised=false` an `/impulse-response` ist live belegt: gleiche Länge und Startzeit, nur ein
      konstanter Faktor (Abweichung 2e-8).
    - Kein Code aus Drittprojekten übernehmen (koltyj/REW-mcp hat ein offenes Audit wegen veralteter
