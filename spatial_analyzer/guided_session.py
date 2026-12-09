@@ -2449,7 +2449,16 @@ def run_guided_session(
 
                 if not dry_run:
                     reasons = discard_reasons(id_result, qc_findings, metadata_findings, qc_data)
-                    if reasons and prompt_keep_or_discard(reasons, input_fn, print_fn) == "discard":
+                    # Ohne eindeutige UUID bricht import-rew spaeter ab; der Schritt darf deshalb
+                    # nicht als "completed" ins Manifest (sonst ueberspringt --resume ihn).
+                    if id_result.status != "ok":
+                        print_fn("Achtung, diese Messung kann nicht uebernommen werden:")
+                        for reason in reasons:
+                            print_fn(f"  - {reason}")
+                        forced_discard = True
+                    else:
+                        forced_discard = False
+                    if forced_discard or (reasons and prompt_keep_or_discard(reasons, input_fn, print_fn) == "discard"):
                         print_fn(
                             "Messung verworfen (nicht im Manifest). Bitte in REW loeschen, Ursache beheben und "
                             "den Sweep neu ausloesen."
