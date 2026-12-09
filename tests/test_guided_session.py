@@ -2748,7 +2748,11 @@ class TestDiscardAfterQc:
         def eof(_):
             raise EOFError
 
-        assert prompt_keep_or_discard(["r"], eof, lambda _: None) == "keep"
+        # Keine Eingabe ist keine Freigabe: EOF pausiert die Session, statt zu uebernehmen.
+        from spatial_analyzer.guided_session import SessionInterrupted
+
+        with pytest.raises(SessionInterrupted):
+            prompt_keep_or_discard(["r"], eof, lambda _: None)
 
     @pytest.mark.real_discard_prompt
     def test_clean_sweep_asks_nothing(self, tmp_path):

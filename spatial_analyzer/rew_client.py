@@ -327,6 +327,8 @@ def decode_frequency_response(data: Any) -> dict[str, Any]:
     if not isinstance(data, dict):
         raise RewApiError("Frequenzgang-Antwort ist kein JSON-Objekt")
     spl = decode_base64_float32(data.get("magnitude"), "magnitude")
+    if not np.all(np.isfinite(spl)):
+        raise RewApiError("REW-Feld 'magnitude' enthaelt NaN/Inf")
     phase = None
     if data.get("phase") is not None:
         phase = decode_base64_float32(data.get("phase"), "phase")
@@ -364,12 +366,20 @@ def decode_impulse_response(data: Any) -> dict[str, Any]:
     if not isinstance(data, dict):
         raise RewApiError("Impulsantwort-Antwort ist kein JSON-Objekt")
     samples = decode_base64_float32(data.get("data"), "data")
+    if not np.all(np.isfinite(samples)):
+        raise RewApiError("REW-Feld 'data' (Impulsantwort) enthaelt NaN/Inf")
     interval = _require_number(data, "sampleInterval")
     if interval <= 0:
         raise RewApiError("sampleInterval muss positiv sein")
     sample_rate = _require_number(data, "sampleRate") if data.get("sampleRate") is not None else None
     if sample_rate is not None and sample_rate <= 0:
         raise RewApiError("sampleRate muss positiv sein")
+    # Zeitbasis: beide Angaben muessen zueinander passen, sonst ist unklar,
+    # welche fuer Fensterung und t=0 gilt (Toleranz 1 ppm fuer Float32-Rundung).
+    if sample_rate is not None and abs(sample_rate * interval - 1.0) > 1e-6:
+        raise RewApiError(
+            f"sampleRate ({sample_rate:g} Hz) und sampleInterval ({interval:g} s) passen nicht zusammen"
+        )
     return {
         "samples": samples,
         "sample_interval_s": interval,

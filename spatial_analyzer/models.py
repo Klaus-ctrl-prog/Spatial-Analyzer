@@ -164,6 +164,8 @@ class ImpulseResponseData:
         self.samples = np.asarray(self.samples, dtype=np.float64)
         if self.samples.ndim != 1 or self.samples.size == 0:
             raise ValueError("samples muss ein nichtleeres 1D-Array sein")
+        if not np.all(np.isfinite(self.samples)):
+            raise ValueError("samples darf kein NaN/Inf enthalten")
         # Haertung (Prioritaet 5): `nan <= 0` ist `False`, ein NaN/Inf
         # sample_interval_s wuerde den reinen "<= 0"-Check also unbemerkt
         # passieren (gleiches Muster wie die NaN-Funde in grid.py/

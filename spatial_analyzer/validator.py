@@ -87,6 +87,8 @@ def _check_channel(
                     f"Laenge {len(phase)} passt nicht zu freq_hz (Laenge {len(freq)})",
                 )
             )
+        elif any(isinstance(x, (int, float)) and not isinstance(x, bool) and not math.isfinite(x) for x in phase):
+            issues.append(ValidationIssue("error", f"{prefix}.phase_deg", "enthaelt NaN/Inf"))
 
     if len(freq) and len(freq) == len(spl):
         try:
@@ -177,6 +179,8 @@ def _check_channel(
                         "enthaelt nicht-numerische Werte",
                     )
                 )
+            elif not all(math.isfinite(x) for x in samples):
+                issues.append(ValidationIssue("error", f"{prefix}.impulse_response.samples", "enthaelt NaN/Inf"))
             if not isinstance(dt, (int, float)) or isinstance(dt, bool):
                 issues.append(
                     ValidationIssue("error", f"{prefix}.impulse_response.sample_interval_s", "fehlt oder ist keine Zahl")
@@ -227,7 +231,9 @@ def validate_input(data: Any) -> list[ValidationIssue]:
             except (TypeError, ValueError):
                 issues.append(ValidationIssue("error", "room_dimensions_m", "enthaelt nicht-numerische Werte"))
             else:
-                if any(d <= 0 for d in dims_f):
+                if not all(math.isfinite(d) for d in dims_f):
+                    issues.append(ValidationIssue("error", "room_dimensions_m", "enthaelt NaN/Inf"))
+                elif any(d <= 0 for d in dims_f):
                     issues.append(ValidationIssue("error", "room_dimensions_m", "alle Werte muessen positiv sein"))
 
     positions = data.get("positions")
