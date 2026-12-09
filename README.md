@@ -108,7 +108,7 @@ Drei-Stufen-Status `SAFE`/`UNSAFE`/`INCONCLUSIVE` geschlossen; offen
 Positions-IDs, gemeinsames L/R-Raster, Phasen-Unwrapping) und B (PR #23:
 Do-No-Harm-Statusmodell mit Kennzeichnung nicht freigegebener Exporte,
 optionale reale L+R-Summenmessung `lr`); die Testsuite umfasste damals 377 Tests
-(4 uebersprungen; Stand 2026-12-09: 1683 bestanden, 6 uebersprungen, 12 xfail).
+(4 uebersprungen; Stand 2026-12-09: 1694 bestanden, 6 uebersprungen, 12 xfail).
 
 Bewusst zurueckgestellt bis Fruehjahr 2027 (reale Messdaten
 erforderlich). Offene GitHub-Issues (Stand 2026-12-06): #5, #6, #92, #93,

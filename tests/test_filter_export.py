@@ -42,7 +42,7 @@ def _real_no_harm(filters_l, filters_r):
     l_complex = np.ones((3, freq.size), dtype=np.complex128)
     r_complex = 0.5 * np.exp(1j * phase) * np.ones((3, freq.size))
     return validate_no_harm(freq, ["p1", "p2", "p3"], l_complex, r_complex, filters_l, filters_r,
-                            target_db=np.full(freq.size, -6.0))
+                            target_db=np.full(freq.size, -10.0))  # L 0 dB, R -6 dB: beide liegen ueber dem Ziel, der Cut hilft an allen Positionen (B2)
 
 
 def _sub_doc(**kw):

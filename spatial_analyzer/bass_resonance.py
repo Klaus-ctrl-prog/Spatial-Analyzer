@@ -164,17 +164,26 @@ def _estimate_q_factor(freq_hz: np.ndarray, spl_db: np.ndarray, peak_idx: int) -
     """
     peak_level = spl_db[peak_idx]
     target = peak_level - 3.0
+    # Externe Testdaten B4 (09.12.2026): die -3-dB-Punkte nur innerhalb einer
+    # Oktave um den Peak suchen. Vorher lief die Suche ueber das ganze Spektrum
+    # und lieferte z. B. Q = 0,0013 (Bandbreite ~21 kHz). Breiter als zwei
+    # Oktaven ist kein Resonanzpeak mehr: Q gilt dann als nicht bestimmbar.
+    f0 = freq_hz[peak_idx]
+    lo_limit = int(np.searchsorted(freq_hz, f0 / 2.0, side="left"))
+    hi_limit = int(np.searchsorted(freq_hz, f0 * 2.0, side="right")) - 1
+    lo_limit = max(lo_limit, 0)
+    hi_limit = min(hi_limit, spl_db.size - 1)
 
     lower_idx = peak_idx
-    while lower_idx > 0 and spl_db[lower_idx] > target:
+    while lower_idx > lo_limit and spl_db[lower_idx] > target:
         lower_idx -= 1
     upper_idx = peak_idx
-    while upper_idx < spl_db.size - 1 and spl_db[upper_idx] > target:
+    while upper_idx < hi_limit and spl_db[upper_idx] > target:
         upper_idx += 1
 
-    if lower_idx == 0 and spl_db[lower_idx] > target:
+    if spl_db[lower_idx] > target:
         return None
-    if upper_idx == spl_db.size - 1 and spl_db[upper_idx] > target:
+    if spl_db[upper_idx] > target:
         return None
     if upper_idx <= lower_idx:
         return None

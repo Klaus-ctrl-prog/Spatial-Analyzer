@@ -32,11 +32,26 @@ DEFAULT_MAX_MODE_CUT_DB = 9.0
 DEFAULT_MAX_MODE_Q = 8.0
 DEFAULT_MAX_BROADBAND_Q = 2.0
 DEFAULT_MAX_BROADBAND_GAIN_DB = 6.0
+# Externe Testdaten B3 (09.12.2026): Anhebungen nur bis 5 kHz. Darueber ist die
+# Raum-Mehrpunktmessung von Mikrofon-Richtwirkung/-Kalibrierung und Luftdaempfung
+# gepraegt, ein Boost kostet Hochton-Headroom. Absenkungen bleiben erlaubt.
+DEFAULT_MAX_BOOST_FC_HZ = 5000.0
 DEFAULT_MIN_FC_SPACING_OCT = 0.5
 DEFAULT_SPATIAL_HARM_TOLERANCE_DB = 0.5
 DEFAULT_LOCAL_HARM_TOLERANCE_DB = 2.0  # Arbeitswert: max. Zunahme der Streuung an einer Frequenz
 DEFAULT_TARGET_HARM_TOLERANCE_DB = 0.5  # Arbeitswert: max. Zunahme der RMS-Zielabweichung
 MIN_POSITIONS_FOR_NO_HARM = 3  # Arbeitswert: darunter keine belastbare raeumliche Aussage
+# Externe Testdaten B2 (09.12.2026): max. Zunahme der RMS-Zielabweichung an EINER
+# Position im Wirkbereich der Filter (|H| >= POSITION_HARM_ACTIVE_DB). Erfasst
+# auch den Anteil, den L und R gemeinsam haben - die Streuung ist dafuer blind.
+DEFAULT_POSITION_HARM_TOLERANCE_DB = 1.0  # Arbeitswert
+POSITION_HARM_ACTIVE_DB = 0.5
+# Hoechstens dieser Anteil der Positionen darf sich um mehr als die Toleranz
+# verschlechtern (Gegenstueck zu etc.DEFAULT_CONSISTENCY_THRESHOLD = 0.7: ein Moden-
+# Cut hilft an den ~70 % mit Peak und schadet an Knotenpunkten). Die Referenz-
+# position (Hauptplatz) darf sich nie um mehr als die Toleranz verschlechtern.
+POSITION_HARM_MAX_SHARE = 0.3
+REFERENCE_POSITION_ID = "sofa_mitte"
 # Umfang der Pruefung: "left_right" = Vorschau ueber filters_l/filters_r ist gelaufen;
 # "none" = keine (vollstaendige) Pruefung, z. B. keine Filter oder INCONCLUSIVE.
 CHECKED_SCOPE_LEFT_RIGHT = "left_right"
@@ -125,6 +140,7 @@ def propose_broadband_correction(
     max_q: float = DEFAULT_MAX_BROADBAND_Q,
     max_boost_db: float = DEFAULT_MAX_BROADBAND_GAIN_DB,
     max_cut_db: float = DEFAULT_MAX_BROADBAND_GAIN_DB,
+    max_boost_fc_hz: float = DEFAULT_MAX_BOOST_FC_HZ,
     min_fc_spacing_oct: float = DEFAULT_MIN_FC_SPACING_OCT,
     max_filters: int = 6,
     deviation_threshold_db: float = 1.0,
@@ -150,7 +166,9 @@ def propose_broadband_correction(
     proposals: list[EqProposal] = []
 
     working = deviation.copy()
-    for _ in range(max_filters):
+    # Uebersprungene Kandidaten (zu nah, Kammfilter, Boost ueber max_boost_fc_hz)
+    # verbrauchen kein Filterbudget; die Schleife endet, wenn nichts mehr uebrig ist.
+    while len(proposals) < max_filters:
         with np.errstate(invalid="ignore"):
             idx = np.nanargmax(np.abs(working)) if np.any(~np.isnan(working)) else None
         if idx is None:
@@ -162,7 +180,8 @@ def propose_broadband_correction(
 
         too_close = any(abs(np.log2(fc / f)) < min_fc_spacing_oct for f in chosen_fc_log)
         is_excluded = any(abs(fc - ex) < 1.0 for ex in excluded_freqs_hz)
-        if too_close or is_excluded:
+        boost_too_high = dev < 0 and fc > max_boost_fc_hz
+        if too_close or is_excluded or boost_too_high:
             working[idx] = np.nan
             continue
 
@@ -225,6 +244,8 @@ class NoHarmResult:
     max_local_spread_increase_hz: float | None = None
     target_dev_before_db: float | None = None
     target_dev_after_db: float | None = None
+    max_position_dev_increase_db: float | None = None
+    max_position_dev_increase_id: str | None = None
     checked_scope: str = field(default=CHECKED_SCOPE_NONE, init=False)
     checked_filters_sha256: str | None = field(default=None, init=False)  # Digest der geprueften L/R-Filter
     # True nur, wenn validate_no_harm() mit den Standard-Toleranzen und
@@ -263,6 +284,7 @@ def validate_no_harm(
     target_db: np.ndarray | None = None,
     target_tolerance_db: float = DEFAULT_TARGET_HARM_TOLERANCE_DB,
     min_positions: int = MIN_POSITIONS_FOR_NO_HARM,
+    position_tolerance_db: float = DEFAULT_POSITION_HARM_TOLERANCE_DB,
 ) -> NoHarmResult:
     """Prueft, ob die vorgeschlagenen Filter die raeumliche Streuung (Std.
     ueber alle Positionen) der L+R-Summe oder die Zielkurvenabweichung
@@ -279,6 +301,12 @@ def validate_no_harm(
     3. Zielkurve (nur wenn `target_db` auf dem Raster von `freq_hz`
        uebergeben wird): RMS-Abweichung des positionsgemittelten L- bzw.
        R-Pegels zur Zielkurve; Zunahme > `target_tolerance_db` -> UNSAFE.
+    4. Je Position (nur mit `target_db`): RMS-Abweichung zur Zielkurve im
+       Wirkbereich der Filter (|H| >= POSITION_HARM_ACTIVE_DB), je Kanal.
+       UNSAFE, wenn die Referenzposition (`sofa_mitte`, falls vorhanden) um
+       mehr als `position_tolerance_db` schlechter wird oder mehr als
+       POSITION_HARM_MAX_SHARE der Positionen. Die Streuung (1./2.) aendert sich nicht, wenn L und R dieselben
+       Filter bekommen; dieses Kriterium sieht auch dann tiefere Einbrueche.
 
     INCONCLUSIVE (statt eines stillen NaN-Vergleichs): weniger als
     `min_positions` Positionen (Std. mit ddof=1 ist bei N=1 NaN, bei N=2
@@ -314,6 +342,9 @@ def validate_no_harm(
     max_local_hz = float(np.asarray(freq_hz, dtype=np.float64)[worst])
 
     dev_before = dev_after = None
+    pos_increase: float | None = None
+    pos_increase_id: str | None = None
+    per_position_increase: np.ndarray | None = None
     if target_db is not None:
         target = np.asarray(target_db, dtype=np.float64)
         if target.shape != np.asarray(freq_hz).shape or not np.all(np.isfinite(target)):
@@ -326,6 +357,24 @@ def validate_no_harm(
             _rms(np.mean(preview.l_after_db, axis=0) - target),
             _rms(np.mean(preview.r_after_db, axis=0) - target),
         )
+        for before_db, after_db in (
+            (preview.l_before_db, preview.l_after_db),
+            (preview.r_before_db, preview.r_after_db),
+        ):
+            # Filterwirkung ist je Kanal an allen Positionen gleich (ein Filtersatz).
+            active = np.abs(after_db[0] - before_db[0]) >= POSITION_HARM_ACTIVE_DB
+            if not np.any(active):
+                continue
+            rms_before = np.sqrt(np.mean(np.square(before_db[:, active] - target[active]), axis=1))
+            rms_after = np.sqrt(np.mean(np.square(after_db[:, active] - target[active]), axis=1))
+            increase = rms_after - rms_before
+            per_position_increase = (
+                increase if per_position_increase is None else np.maximum(per_position_increase, increase)
+            )
+        if per_position_increase is not None:
+            worst_pos = int(np.argmax(per_position_increase))
+            pos_increase = float(per_position_increase[worst_pos])
+            pos_increase_id = str(position_ids[worst_pos])
 
     problems = []
     if spread_after - spread_before > tolerance_db:
@@ -340,6 +389,22 @@ def validate_no_harm(
         problems.append(
             f"Zielkurvenabweichung steigt {dev_before:.2f} dB -> {dev_after:.2f} dB"
         )
+    if per_position_increase is not None:
+        worse = per_position_increase > position_tolerance_db
+        ids = [str(p) for p in position_ids]
+        if REFERENCE_POSITION_ID in ids and worse[ids.index(REFERENCE_POSITION_ID)]:
+            ref_inc = float(per_position_increase[ids.index(REFERENCE_POSITION_ID)])
+            problems.append(
+                f"Referenzposition {REFERENCE_POSITION_ID}: Zielabweichung im Filterbereich "
+                f"steigt um {ref_inc:.2f} dB"
+            )
+        share = float(np.mean(worse))
+        if share > POSITION_HARM_MAX_SHARE:
+            problems.append(
+                f"{int(worse.sum())} von {worse.size} Positionen ({share:.0%}) entfernen sich im "
+                f"Filterbereich um mehr als {position_tolerance_db:g} dB von der Zielkurve "
+                f"(schlechteste: {pos_increase_id}, {pos_increase:+.2f} dB)"
+            )
 
     if problems:
         status, reason = NoHarmStatus.UNSAFE, "; ".join(problems)
@@ -348,7 +413,7 @@ def validate_no_harm(
         reason = f"raeumliche Streuung {spread_before:.2f} dB -> {spread_after:.2f} dB, innerhalb der Toleranzen"
     result = NoHarmResult(
         status, reason, n_positions, spread_before, spread_after, max_local, max_local_hz,
-        dev_before, dev_after,
+        dev_before, dev_after, pos_increase, pos_increase_id,
     )
     # Frozen dataclass und init=False: Bindung nur hier, direkt nach dem Erzeugen (siehe Klassen-Docstring).
     object.__setattr__(result, "checked_scope", CHECKED_SCOPE_LEFT_RIGHT)
@@ -359,6 +424,7 @@ def validate_no_harm(
         tolerance_db == DEFAULT_SPATIAL_HARM_TOLERANCE_DB
         and local_tolerance_db == DEFAULT_LOCAL_HARM_TOLERANCE_DB
         and target_tolerance_db == DEFAULT_TARGET_HARM_TOLERANCE_DB
+        and position_tolerance_db == DEFAULT_POSITION_HARM_TOLERANCE_DB
         and min_positions >= MIN_POSITIONS_FOR_NO_HARM,
     )
     object.__setattr__(result, "checked_target_curve", target_db is not None)

@@ -31,7 +31,7 @@ def _no_harm(**kw):
     phase = np.deg2rad(180.0 + np.array([0.0, -5.0, 5.0]))[:, None]
     l_c = np.ones((3, freq.size), dtype=np.complex128)
     r_c = 0.5 * np.exp(1j * phase) * np.ones((3, freq.size))
-    kw.setdefault("target_db", np.full(freq.size, -6.0))
+    kw.setdefault("target_db", np.full(freq.size, -10.0))  # L 0 dB, R -6 dB: beide liegen ueber dem Ziel, der Cut hilft an allen Positionen (B2)
     return validate_no_harm(freq, ["p1", "p2", "p3"], l_c, r_c, FILTERS, FILTERS, **kw)
 
 
