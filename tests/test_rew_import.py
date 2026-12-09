@@ -371,12 +371,11 @@ class TestImportMetadataCheck:
         result = build_pipeline_input(_manifest(_lr_entries()), client)
         assert any("90-Grad" in w for w in result["provenance"]["metadata_warnings"])
 
-    def test_unavailable_metadata_is_a_warning_not_a_block(self):
+    def test_unavailable_metadata_blocks_import(self):
         client = FakeRewClient()
         client.meta_error = RewApiError("REW nicht erreichbar")
-        result = build_pipeline_input(_manifest(_lr_entries()), client)
-        assert all("nicht geprueft" in w for w in result["provenance"]["metadata_warnings"])
-        assert len(result["provenance"]["metadata_warnings"]) == 6
+        with pytest.raises(RewImportError, match="Metadaten nicht abrufbar"):
+            build_pipeline_input(_manifest(_lr_entries()), client)
 
     def test_cli_prints_metadata_warnings(self, tmp_path, capsys, monkeypatch):
         client = FakeRewClient()
@@ -414,7 +413,8 @@ class TestImportMetadataCheck:
         with pytest.raises(RewImportError, match="sampleRate ist keine Zahl"):
             build_pipeline_input(_manifest(_lr_entries()), client)
 
-    def test_missing_meta_for_one_measurement_does_not_break_rate_comparison(self):
+    def test_missing_meta_for_one_measurement_blocks_import(self):
+        # Ein einzelner kurzer API-Fehler darf die Kalibrierpruefung nicht umgehen.
         client = FakeRewClient()
         original = client.get_measurement_meta
         calls = []
@@ -426,9 +426,8 @@ class TestImportMetadataCheck:
             return original(uuid)
 
         client.get_measurement_meta = meta
-        result = build_pipeline_input(_manifest(_lr_entries()), client)
-        warnings = result["provenance"]["metadata_warnings"]
-        assert len(warnings) == 1 and "nicht geprueft" in warnings[0]
+        with pytest.raises(RewImportError, match="Metadaten nicht abrufbar"):
+            build_pipeline_input(_manifest(_lr_entries()), client)
 
     def test_cli_prints_identical_warning_only_once(self, tmp_path, capsys, monkeypatch):
         client = FakeRewClient()
