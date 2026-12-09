@@ -157,7 +157,10 @@ def _resample_channel(fr: dict[str, Any], name: str, with_phase: bool) -> dict[s
     grid = np.unique(np.concatenate([[freq[0]], r160_grid(float(freq[0]), float(freq[-1])), [freq[-1]]]))
     phase = None
     if with_phase and fr.get("phase_deg") is not None:
-        unwrapped = np.rad2deg(np.unwrap(np.deg2rad(np.asarray(fr["phase_deg"], dtype=np.float64))))
+        raw_phase = np.asarray(fr["phase_deg"], dtype=np.float64)
+        if not np.all(np.isfinite(raw_phase)):
+            raise RewImportError(f"{name}: Phase enthaelt NaN/Inf")
+        unwrapped = np.rad2deg(np.unwrap(np.deg2rad(raw_phase)))
         grid, phase = _refine_for_phase(freq, unwrapped, grid, name)
     channel: dict[str, Any] = {
         "freq_hz": grid.tolist(),

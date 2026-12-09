@@ -1042,7 +1042,11 @@ def check_pretrigger_noise(
     peak = float(np.max(np.abs(samples)))
     noise_rms = float(np.sqrt(np.mean(pre**2)))
     if peak <= 0.0 or noise_rms <= 0.0:
-        return QcFinding("ok", "noise_floor", "Rauschboden nicht messbar (Null-Signal) - keine Warnung ausgeloest")
+        # Ein exakt stiller Vorlauf ist bei einer echten Messung nicht plausibel
+        # (abgeschnitten oder Null-Signal): SNR unpruefbar ist kein OK.
+        return QcFinding(
+            "warning", "noise_floor", "Rauschboden exakt 0 (Vorlauf fehlt oder Null-Signal) - SNR nicht pruefbar"
+        )
     snr_db = 20.0 * np.log10(peak / noise_rms)
     if snr_db < thresholds.min_pretrigger_snr_db:
         return QcFinding(
@@ -2020,7 +2024,10 @@ def _detect_and_qc(
         qc_data["spl_db"] = np.asarray(freq_response["spl_db"], dtype=np.float64)
         qc_data["freq_hz"] = np.asarray(freq_response["freq_hz"], dtype=np.float64)
     except RewApiError as exc:
-        print_fn(f"Hinweis: Frequenzgang nicht abrufbar ({exc}) - SPL-QC ausgelassen.")
+        # Kein stilles "completed": fehlt der Frequenzgang, fragt die Session nach.
+        qc_findings.append(
+            QcFinding("warning", "frequency_response", f"Frequenzgang nicht abrufbar ({exc}) - SPL-QC ausgelassen")
+        )
 
     try:
         ir_response = client.get_impulse_response(measurement.uuid)
@@ -2048,7 +2055,10 @@ def _detect_and_qc(
         qc_findings.append(check_timing_reference(ir_response.get("timing_reference")))
         qc_data["timing_kind"] = classify_timing_reference(ir_response.get("timing_reference"))
     except RewApiError as exc:
-        print_fn(f"Hinweis: Impulsantwort nicht abrufbar ({exc}) - IR-QC ausgelassen.")
+        # Ohne IR fehlen SNR- und Timing-Pruefung: Rueckfrage statt stillem "completed".
+        qc_findings.append(
+            QcFinding("warning", "impulse_response", f"Impulsantwort nicht abrufbar ({exc}) - IR-QC ausgelassen")
+        )
 
     try:
         qc_findings.append(check_ir_windows(client.get_ir_windows(measurement.uuid)))
@@ -2136,8 +2146,9 @@ def prompt_keep_or_discard(
     while True:
         try:
             raw = input_fn(KEEP_OR_DISCARD_PROMPT)
-        except EOFError:
-            return "keep"
+        except EOFError as exc:
+            # Keine Eingabe ist keine Freigabe: sauber pausieren, Messung nicht uebernehmen.
+            raise SessionInterrupted from exc
         answer = raw.strip().lower()
         if answer == "":
             return "keep"
