@@ -17,6 +17,7 @@ Wohnzimmer-Messdaten ist ein offener Punkt, nicht Teil dieses Moduls).
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 
 import numpy as np
@@ -30,6 +31,11 @@ DEFAULT_CONSISTENCY_THRESHOLD = 0.7  # Anteil der Positionen fuer "ortsfest"
 # 100 % bzw. 50/100 % - keine raeumliche Aussage. Gleicher Arbeitswert wie
 # eq_solver.MIN_POSITIONS_FOR_NO_HARM (Test haelt beide gleich).
 MIN_POSITIONS_FOR_SPATIAL_CLASSIFICATION = 3
+# Externe Testdaten B8 (09.12.2026, Great Hall): bei dichten Peaks trifft auch eine
+# Zufallsfrequenz an den meisten Positionen einen Peak in +-Toleranz (dort im Median
+# 87 %). Der Anteil muss deshalb zusaetzlich signifikant ueber dem Zufallsniveau liegen
+# (einseitiger Binomialtest).
+CHANCE_SIGNIFICANCE_ALPHA = 0.05
 
 
 def compute_etc_db(ir_samples: np.ndarray, peak_index: int | None = None) -> np.ndarray:
@@ -97,6 +103,34 @@ def detect_early_reflections(
     return candidates
 
 
+def chance_presence(
+    peaks_per_position: list[list[float]],
+    band_hz: tuple[float, float],
+    freq_tolerance_hz: float = DEFAULT_FREQ_TOLERANCE_HZ,
+) -> float:
+    """Zufallsniveau des Anteils: mittlerer Anteil des Bandes, den die
+    +-Toleranz-Fenster um die Peaks einer Position abdecken. So wahrscheinlich
+    hat eine beliebige Frequenz an einer Position 'einen Peak in der Naehe'."""
+    lo, hi = band_hz
+    if not peaks_per_position or hi <= lo:
+        raise ValueError("peaks_per_position leer oder Band ungueltig")
+    shares = []
+    for freqs in peaks_per_position:
+        covered, end = 0.0, lo
+        for f in sorted(freqs):
+            a, b = max(f - freq_tolerance_hz, end), min(f + freq_tolerance_hz, hi)
+            if b > a:
+                covered += b - a
+                end = b
+        shares.append(covered / (hi - lo))
+    return float(np.mean(shares))
+
+
+def _binomial_tail(k: int, n: int, p: float) -> float:
+    """P(X >= k) fuer X ~ Bin(n, p)."""
+    return float(sum(math.comb(n, i) * p**i * (1.0 - p) ** (n - i) for i in range(k, n + 1)))
+
+
 def classify_bass_dip(
     freq_hz: float,
     position_freqs_hz: list[float],
@@ -105,6 +139,7 @@ def classify_bass_dip(
     consistency_threshold: float = DEFAULT_CONSISTENCY_THRESHOLD,
     *,
     n_positions: int,
+    chance_presence_fraction: float | None = None,
 ) -> str:
     """Klassifiziert einen bei einer Referenzposition gefundenen Einbruch
     (freq_hz) anhand echter raeumlicher Konsistenz ueber alle Positionen.
@@ -116,6 +151,10 @@ def classify_bass_dip(
     `n_positions`: Zahl ALLER ausgewerteten Positionen, auch der ohne Peak.
     Sie ist der Nenner des Anteils (Befund #49: ein Peak an nur einer
     Position darf nicht als ortsfest gelten).
+    `chance_presence_fraction`: Zufallsniveau (siehe `chance_presence`). Ist es
+    angegeben, muss der Anteil zusaetzlich signifikant darueber liegen
+    (einseitig, CHANCE_SIGNIFICANCE_ALPHA); sonst "unclassified" - die Daten
+    trennen dann nicht zwischen Mode und Zufall (Befund B8).
     `theoretical_mode_candidates_hz`: Modellwerte aus RoomModel (siehe
     models.py) - nur zur Einordnung, nicht als Beweis.
 
@@ -139,5 +178,9 @@ def classify_bass_dip(
     )
 
     if presence_fraction >= consistency_threshold:
+        if chance_presence_fraction is not None:
+            p0 = min(max(float(chance_presence_fraction), 0.0), 1.0)
+            if _binomial_tail(sum(close_enough), n_positions, p0) > CHANCE_SIGNIFICANCE_ALPHA:
+                return "unclassified"
         return "mode_candidate" if near_theoretical_mode else "mode_candidate_unmodeled"
     return "comb_filter_candidate"

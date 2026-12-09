@@ -103,3 +103,28 @@ class TestB4QWithinOneOctave:
         spl = 10.0 * np.exp(-0.5 * (np.log2(freq / 60.0) / 0.05) ** 2)
         cands = find_peak_candidates(freq, spl)
         assert len(cands) == 1 and cands[0].q_factor is not None and cands[0].q_factor > 2
+
+
+class TestB8ChanceLevel:
+    def test_chance_presence_is_covered_share_of_band(self):
+        from spatial_analyzer.etc import chance_presence
+
+        # 4 Hz Fenster um einen Peak in 100 Hz Band = 4 %; zwei Positionen: 4 % und 0 %
+        assert chance_presence([[50.0], []], (0.0, 100.0), 2.0) == pytest.approx(0.02)
+
+    def test_overlapping_windows_are_not_counted_twice(self):
+        from spatial_analyzer.etc import chance_presence
+
+        assert chance_presence([[50.0, 51.0]], (0.0, 100.0), 2.0) == pytest.approx(0.05)
+
+    def test_dense_peaks_make_consistency_unclassified(self):
+        # 7 von 7 Positionen treffen, aber Zufall traefe 87 %: P(7/7) = 0,38 > 0,05
+        res = classify_bass_dip(60.0, [60.0] * 7, [], n_positions=7, chance_presence_fraction=0.87)
+        assert res == "unclassified"
+
+    def test_sparse_peaks_keep_mode_candidate(self):
+        res = classify_bass_dip(60.0, [60.0] * 6, [60.0], n_positions=7, chance_presence_fraction=0.2)
+        assert res == "mode_candidate"
+
+    def test_without_chance_level_behaviour_unchanged(self):
+        assert classify_bass_dip(60.0, [60.0] * 7, [60.0], n_positions=7) == "mode_candidate"
