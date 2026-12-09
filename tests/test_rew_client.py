@@ -205,7 +205,7 @@ class TestReadOnlyRewClientWithMockedTransport:
 
         def fake_request(path, raw=False):
             assert raw is False
-            assert path == "/measurements/uuid-xyz/impulse-response"
+            assert path == "/measurements/uuid-xyz/impulse-response?normalised=true"
             return payload
 
         monkeypatch.setattr(client, "_request", fake_request)

@@ -734,6 +734,9 @@ _CHAIN_COMPARE_KEYS = (
     "driver", "sample_rate", "java_input_device", "java_output_device", "java_input_channel",
     "java_output_channel", "asio_device", "asio_input", "asio_output", "asio_ref_input",
     "input_cal", "output_cal", "sweep", "level", "timing_reference", "timing_offset",
+    # Schutz-Einstellungen bewusst nicht: sie aendern die Messdaten nicht (stehen aber je Messung im Manifest).
+    "sweep_repetitions", "timing_tzero_without_reference",
+    "timing_loopback_cal_merge", "timing_acoustic_trim", "timing_wired_trim",
 )
 
 
@@ -826,6 +829,11 @@ def chain_notes_lines(chain: dict[str, Any] | None, provenance: dict[str, Any] |
             f"  Timing-Referenz (Einstellung): {_short(chain.get('timing_reference'))}, "
             f"Offset {_short(chain.get('timing_offset'))}"
         )
+        if chain.get("sweep_repetitions") is not None or chain.get("timing_tzero_without_reference") is not None:
+            lines.append(
+                f"  Wiederholungen: {_short(chain.get('sweep_repetitions'))}, "
+                f"t=0 ohne Referenz: {_short(chain.get('timing_tzero_without_reference'))}"
+            )
         prot = chain.get("measure_protection")
         if isinstance(prot, dict):
             abort = prot.get("splLimitAbort")
@@ -1984,6 +1992,8 @@ def _detect_and_qc(
     qc_thresholds: QcThresholds,
     dry_run: bool,
     print_fn: Callable[[str], None],
+    choose_fn: Callable[[list[RewMeasurementMeta]], RewMeasurementMeta | None] | None = None,
+    seen_messages: set[str] | None = None,
 ) -> tuple[IdDetectionResult, list[QcFinding], dict[str, Any], set[str]]:
     """Fuehrt ID-Erkennung und Sofort-QC fuer EINE bestaetigte Messung aus.
 
@@ -2008,15 +2018,25 @@ def _detect_and_qc(
     if id_result.status == "none_found":
         print_fn("WARNUNG: keine neue Messung in REW erkannt.")
         return id_result, [], {}, updated_known
+    qc_findings: list[QcFinding] = []
     if id_result.status == "multiple_found":
         print_fn(
             f"WARNUNG: {len(id_result.new_measurements)} neue Messungen erkannt - "
             "bitte manuell zuordnen, automatische QC wird ausgelassen."
         )
-        return id_result, [], {}, updated_known
+        chosen = choose_fn(id_result.new_measurements) if choose_fn is not None else None
+        if chosen is None:
+            return id_result, [], {}, updated_known
+        # In REW angeklickt: eindeutig, die Zuordnung bleibt im Manifest nachvollziehbar.
+        qc_findings.append(
+            QcFinding(
+                "ok", "id_assignment",
+                f"von Hand in REW ausgewaehlt ({chosen.uuid}, {len(id_result.new_measurements)} neue Messungen)",
+            )
+        )
+        id_result = IdDetectionResult([chosen], "ok")
 
     measurement = id_result.new_measurements[0]
-    qc_findings: list[QcFinding] = []
     qc_data: dict[str, Any] = {"rew_meta_raw": measurement.raw}
 
     try:
@@ -2071,10 +2091,64 @@ def _detect_and_qc(
             )
         )
 
+    eq_getter = getattr(client, "get_measurement_eq", None)
+    if callable(eq_getter):
+        try:
+            qc_data["rew_eq"] = eq_getter(measurement.uuid)
+        except (RewApiError, OSError, ValueError) as exc:
+            print_fn(f"Hinweis: REW-Equalizer der Messung nicht abrufbar ({exc}).")
+
+    if seen_messages is not None:
+        qc_findings.extend(new_rew_message_findings(client, seen_messages, print_fn))
+
     for finding in qc_findings:
         print_fn(str(finding))
 
     return id_result, qc_findings, qc_data, updated_known
+
+
+def _message_key(kind: str, item: dict[str, Any]) -> str:
+    return json.dumps([kind, item.get("time"), item.get("title"), item.get("message")], ensure_ascii=False)
+
+
+def read_rew_message_keys(client: Any) -> set[str]:
+    """Bereits vorhandene REW-Meldungen (Ausgangsstand vor dem ersten Sweep)."""
+    getter = getattr(client, "get_rew_messages", None)
+    if not callable(getter):
+        return set()
+    try:
+        messages: Any = getter()
+    except (RewApiError, OSError, ValueError):
+        return set()
+    return {_message_key(kind, item) for kind, items in messages.items() for item in items}
+
+
+def new_rew_message_findings(
+    client: Any, seen: set[str], print_fn: Callable[[str], None] = print
+) -> list[QcFinding]:
+    """Neue Warnungen/Fehler, die REW seit dem letzten Abruf gemeldet hat, als QC-Befund.
+
+    Jede neue Meldung loest die Uebernehmen/Verwerfen-Rueckfrage aus. `seen`
+    wird ergaenzt, damit dieselbe Meldung nicht bei jedem Sweep erneut erscheint."""
+    getter = getattr(client, "get_rew_messages", None)
+    if not callable(getter):
+        return []
+    try:
+        messages: Any = getter()
+    except (RewApiError, OSError, ValueError) as exc:
+        print_fn(f"Hinweis: REW-Meldungen nicht abrufbar ({exc}).")
+        return []
+    findings: list[QcFinding] = []
+    for kind, items in messages.items():
+        label = "Fehler" if kind == "errors" else "Warnung"
+        for item in items:
+            key = _message_key(kind, item)
+            if key in seen:
+                continue
+            seen.add(key)
+            text = " - ".join(str(item.get(k)) for k in ("title", "message") if item.get(k))
+            findings.append(QcFinding("warning", "rew_meldung", f"REW-{label}: {text or 'ohne Text'}"))
+    return findings
 
 
 # Sofort-QC-Befunde, die beim Messtag immer erscheinen und deshalb KEINE
@@ -2109,6 +2183,37 @@ def discard_reasons(
     for finding in metadata_findings:
         reasons.append(f"Metadaten {finding.field}: {finding.message}")
     return reasons
+
+
+SELECT_IN_REW_PROMPT = "Zugehoerige Messung in REW anklicken, dann [Enter]  [w]=verwerfen > "
+
+
+def make_rew_selection_chooser(
+    client: Any, input_fn: Callable[[str], str], print_fn: Callable[[str], None]
+) -> Callable[[list[RewMeasurementMeta]], RewMeasurementMeta | None] | None:
+    """Bei mehreren neuen Messungen: Nutzer klickt die richtige in REW an, die
+    Session liest die ausgewaehlte UUID (nur GET). Ohne Lesezugriff: None."""
+    getter = getattr(client, "get_selected_uuid", None)
+    if not callable(getter):
+        return None
+
+    def choose(candidates: list[RewMeasurementMeta]) -> RewMeasurementMeta | None:
+        by_uuid = {m.uuid: m for m in candidates}
+        for m in candidates:
+            print_fn(f"  neu: {m.title or '(ohne Titel)'} ({m.uuid})")
+        while True:
+            if input_fn(SELECT_IN_REW_PROMPT).strip().lower() == "w":
+                return None
+            try:
+                selected: Any = getter()
+            except (RewApiError, OSError, ValueError) as exc:
+                print_fn(f"Auswahl in REW nicht lesbar ({exc}).")
+                continue
+            if selected in by_uuid:
+                return by_uuid[selected]
+            print_fn("Die in REW ausgewaehlte Messung gehoert nicht zu den neuen Messungen - bitte erneut waehlen.")
+
+    return choose
 
 
 class SessionInterrupted(Exception):
@@ -2356,6 +2461,9 @@ def run_guided_session(
                 known_uuids |= {m.uuid for m in client.list_measurements()}
             except RewApiError as exc:
                 print_fn(f"WARNUNG: REW-API nicht erreichbar ({exc}) - IDs werden nicht automatisch erkannt.")
+        # Ausgangsstand der REW-Meldungen: nur danach neu auftretende werden gemeldet.
+        seen_messages: set[str] | None = None if dry_run else read_rew_message_keys(client)
+        choose_fn = None if dry_run else make_rew_selection_chooser(client, input_fn, print_fn)
 
         # Zwischenspeicher fuer die A1/A2-Drift-Pruefung je Position. Nach einem
         # --resume mitten in einer A-B-A-Dreiergruppe ist dieser Cache leer (die
@@ -2427,6 +2535,8 @@ def run_guided_session(
                     qc_thresholds=qc_thresholds,
                     dry_run=dry_run,
                     print_fn=print_fn,
+                    choose_fn=choose_fn,
+                    seen_messages=seen_messages,
                 )
 
                 if step.aba_state == "A1" and "spl_db" in qc_data:
@@ -2441,6 +2551,8 @@ def run_guided_session(
 
                 rew_chain = None if dry_run else read_rew_chain(client, print_fn)
                 rew_provenance = extract_rew_provenance(qc_data.get("rew_meta_raw"))
+                if rew_provenance is not None and "rew_eq" in qc_data:
+                    rew_provenance["rew_eq"] = qc_data["rew_eq"]
                 previous_chain = next(
                     (e.rew_chain for e in reversed(manifest.entries) if e.status == "completed" and e.rew_chain),
                     None,

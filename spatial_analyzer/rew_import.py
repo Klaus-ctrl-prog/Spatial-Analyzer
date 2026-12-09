@@ -298,8 +298,12 @@ def build_pipeline_input(
                 windows = client.get_ir_windows(entry["uuid"])
                 _require_plain_windows(windows, name)
                 data = _resample_channel(client.get_frequency_response(entry["uuid"]), name, with_phase)
+                ir_normalised = None
                 if is_reference and channel in ("l", "r"):
-                    data["impulse_response"] = _windowed_ir(client.get_impulse_response(entry["uuid"]), name)
+                    ir = client.get_impulse_response(entry["uuid"])
+                    data["impulse_response"] = _windowed_ir(ir, name)
+                    # REW normiert ohne ausdrueckliche Angabe auf Peak 1,0 (belegt 09.12.2026).
+                    ir_normalised = ir.get("normalised")
             except RewImportError:
                 raise
             except (KeyError, TypeError, ValueError, IndexError) as exc:
@@ -315,6 +319,7 @@ def build_pipeline_input(
                     "uuid": entry["uuid"],
                     "measurement_name": name,
                     **measurement_provenance(meta, windows.get("raw")),
+                    **({"ir_normalised": ir_normalised} if ir_normalised is not None else {}),
                 }
             )
         positions.append(position)

@@ -56,6 +56,13 @@ CHAIN_SETTINGS_PATHS: dict[str, str] = {
     "timing_offset": "/measure/timing/offset",
     "measure_protection": "/measure/protection-options",
     "generator_protection": "/generator/protection",
+    # Belegt am echten REW 5.40 Beta 154, 09.12.2026 (Antworten: 1, "IR Peak", false, 0.0, 0.0).
+    # "looback" ist REWs eigene Schreibweise im Pfad.
+    "sweep_repetitions": "/measure/sweep/repetitions",
+    "timing_tzero_without_reference": "/measure/timing/reference/none/tzero",
+    "timing_loopback_cal_merge": "/measure/timing/reference/looback-cal/merge",
+    "timing_acoustic_trim": "/measure/timing/reference/acoustic/trim",
+    "timing_wired_trim": "/measure/timing/reference/wired/trim",
 }
 
 
@@ -242,6 +249,45 @@ class ReadOnlyRewClient:
                 result[key] = None
         return result
 
+    def get_rew_messages(self) -> dict[str, list[dict[str, Any]]]:
+        """Warnungen und Fehler, die REW selbst gemeldet hat (nur GET).
+
+        `/application/warnings` und `/application/errors` liefern Listen von
+        Objekten mit `time`, `title`, `message` (Fehler zusaetzlich `details`).
+        Am echten REW 5.40 Beta 154 geprueft (09.12.2026): Fehlerantworten der
+        API selbst (z. B. HTTP 400 auf ASIO-Pfaden) landen NICHT dort. Ob REW
+        eine Uebersteuerung beim Sweep dort meldet, ist noch nicht belegt.
+        """
+        result: dict[str, list[dict[str, Any]]] = {}
+        for key, path in (("warnings", "/application/warnings"), ("errors", "/application/errors")):
+            data = self._request(path)
+            if not isinstance(data, list):
+                raise RewApiError(f"{path} lieferte keine Liste")
+            result[key] = [item for item in data if isinstance(item, dict)]
+        return result
+
+    def get_selected_uuid(self) -> str:
+        """UUID der in REW gerade ausgewaehlten Messung (nur GET, belegt 09.12.2026)."""
+        data = self._request("/measurements/selected-uuid")
+        if not isinstance(data, str) or not data.strip():
+            raise RewApiError("/measurements/selected-uuid lieferte keine UUID")
+        return data.strip()
+
+    def get_measurement_eq(self, uuid: str) -> dict[str, Any]:
+        """REW-Equalizer und aktive Filter einer Messung (nur GET, Provenienz).
+
+        `/equaliser` liefert z. B. {"manufacturer": "Generic", "model": "Generic"},
+        `/filters` eine Liste mit `type` "None" fuer leere Plaetze; nur belegte
+        Filter werden uebernommen. Belegt am echten REW 5.40 Beta 154, 09.12.2026.
+        """
+        self._require_uuid(uuid)
+        equaliser = self._request(f"/measurements/{uuid}/equaliser")
+        filters = self._request(f"/measurements/{uuid}/filters")
+        if not isinstance(filters, list):
+            raise RewApiError("Filterliste ist keine Liste")
+        active = [f for f in filters if isinstance(f, dict) and f.get("type") not in (None, "None")]
+        return {"equaliser": equaliser if isinstance(equaliser, dict) else None, "filters": active}
+
     def get_measurement_meta(self, uuid: str) -> dict[str, Any]:
         self._require_uuid(uuid)
         return self._request(f"/measurements/{uuid}")
@@ -276,7 +322,7 @@ class ReadOnlyRewClient:
         self._require_uuid(uuid)
         return decode_ir_windows(self._request(f"/measurements/{uuid}/ir-windows"))
 
-    def get_impulse_response(self, uuid: str) -> dict[str, Any]:
+    def get_impulse_response(self, uuid: str, normalised: bool = True) -> dict[str, Any]:
         """Impulsantwort einer Messung per UUID, dekodiert.
 
         Format am echten REW V5.20.13 belegt (28.11.2026): JSON mit `unit`,
@@ -284,12 +330,21 @@ class ReadOnlyRewClient:
         Base64-kodierten Big-Endian-Float32-Samples in `data` (keine rohen
         Bytes).
 
+        REW normiert ohne Parameter auf Peak 1,0 (am echten REW 5.40 Beta 154
+        belegt, 09.12.2026: Peak 1,0 ohne Parameter und mit `normalised=true`,
+        0,52 mit `normalised=false`). Der Parameter wird deshalb immer
+        ausdruecklich gesendet und als `normalised` zurueckgegeben; fuer
+        Pegelvergleiche zwischen Messungen `normalised=False` verwenden.
+
         Rueckgabe: `samples`, `sample_interval_s`, `start_time_s`,
-        `sample_rate_hz`, `timing_reference`, `unit`.
+        `sample_rate_hz`, `timing_reference`, `unit`, `normalised`.
         """
         self._require_uuid(uuid)
-        data = self._request(f"/measurements/{uuid}/impulse-response")
-        return decode_impulse_response(data)
+        flag = "true" if normalised else "false"
+        data = self._request(f"/measurements/{uuid}/impulse-response?normalised={flag}")
+        result = decode_impulse_response(data)
+        result["normalised"] = bool(normalised)
+        return result
 
     def get_impulse_response_raw(self, uuid: str) -> np.ndarray:
         """Nur die Samples der Impulsantwort (siehe `get_impulse_response`)."""
