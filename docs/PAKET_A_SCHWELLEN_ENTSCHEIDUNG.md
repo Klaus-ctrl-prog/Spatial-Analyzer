@@ -25,6 +25,8 @@ Stand: 28.11.2026, Basis `82888de`. Keine Code- oder Teständerungen, keine REW-
 
 Kein eigener Schwellenwert. Ein Einbruch wird als `comb_filter_candidate` eingestuft, wenn der Konsistenzanteil unter 0,7 liegt (`etc.py`, `classify_bass_dip`). Kammfilter-Kandidaten werden nie geschnitten (`tests/test_eq_solver.py:47`).
 
+**Grenze (10.12.2026):** Das Etikett heißt nur „an weniger als 70 % der Positionen“. Auch echte Raummoden mit Knoten an vielen Positionen erhalten es (synthetischer Quadertest: 18 von 18 solcher gefundenen Moden). Es ist keine physikalische Unterscheidung zwischen Mode und Interferenz; siehe `SPECIFICATION.md`, Abschnitt Erstreflexions- und Kammfilter-Trennung. Ebenso beschreibt `mode_candidate` gegen `mode_candidate_unmodeled` nur die Nähe zu einer axialen Modellfrequenz bis Ordnung 2, keinen Modentyp (z. B. ist die axiale (4,0,0)-Mode `unmodeled`).
+
 ## 4. Cut-Vorschläge
 
 | Schwelle | Wert | Fundstelle | Funktion | Auswirkung | Tests |
