@@ -1,8 +1,8 @@
 # Zusatzmessungen zu Hause (Messkette und Wiederholbarkeit)
 
-Stand: 04.12.2026 (live_check je Sweep in C ergänzt; verschlankt 30.11.2026). Diese Messungen kommen zusätzlich zur Messung mit mehreren Positionen.
+Stand: 09.12.2026 (Pegelserie H nach rew-distortion-analyzer PR #16; live_check je Sweep in C ergänzt 04.12.2026; verschlankt 30.11.2026). Diese Messungen kommen zusätzlich zur Messung mit mehreren Positionen.
 
-**Pflicht: nur C (3 Sweeps) und E (1 Sweep plus Temperatur), etwa 10 Minuten.** D, F und G sind optional bzw. nur bei Bedarf (siehe jeweiliger Abschnitt). Sie dienen als Grundlage für:
+**Pflicht: nur C (3 Sweeps), H (2 Sweeps) und E (1 Sweep plus Temperatur), etwa 15 Minuten.** D, F und G sind optional bzw. nur bei Bedarf (siehe jeweiliger Abschnitt). Sie dienen als Grundlage für:
 - die Gegenprüfung der Klirrdaten im rew-distortion-analyzer (Issue #2),
 - die Wiederholbarkeit E0 der Kontrollinstanz.
 
@@ -11,7 +11,7 @@ Code ist dafür nicht nötig.
 Vorbereitung:
 - Wie in `docs/REW_540_HINWEISE.md` beschrieben.
 - Atmos und alle Audio-Enhancements AUS, Ausgang über ein „EXCL:“-Gerät, UMIK-1-Kalibrierdatei geladen.
-- **Nicht laut messen:** höchstens **85 dB SPL am Mikrofon**, in jedem Abschnitt. Das entspricht etwa lauter Zimmerlautstärke. Zum Vergleich: Ein normales Gespräch liegt bei etwa 60 dB.
+- **Nicht laut messen:** höchstens **85 dB SPL am Mikrofon**, in jedem Abschnitt. Einzige Ausnahme ist die optionale 95-dB-Stufe in H (1 m, ein Lautsprecher, wenige kurze Sweeps). Maßgeblich ist der SPL am Mikrofon, nicht Generatorpegel oder Lautstärkestellung. Das entspricht etwa lauter Zimmerlautstärke. Zum Vergleich: Ein normales Gespräch liegt bei etwa 60 dB.
 
 ## C. UMIK-1-Abstandstest (Klirr des Mikrofons oder des Lautsprechers?)
 
@@ -21,7 +21,7 @@ Prinzip: Bleibt die Ansteuerung gleich, bleibt auch der relative Klirr des Lauts
 2. Ansteuerung **unverändert lassen**, Mikrofon auf **0,5 m** (etwa +6 dB am Mikrofon). Titel `MK_05m`.
 3. Mikrofon zurück auf **1 m**, gleiche Ansteuerung, noch ein Sweep: `MK_1m_B`. Der Vergleich `MK_1m_A` mit `MK_1m_B` liefert die Wiederholbarkeit R genau in diesem Band und Aufbau, dazu die Drift.
 
-   Ein zweiter Pegeldurchgang ist nicht nötig: Der Abstand erzeugt den Pegelsprung am Mikrofon bereits, und das Auswertetool (rew-distortion-analyzer `chain_check`) braucht genau ein Paar nah/fern.
+   Für den Abstandstest ist kein zweiter Pegeldurchgang nötig: Der Abstand erzeugt den Pegelsprung am Mikrofon bereits, und das Auswertetool (rew-distortion-analyzer `chain_check`) braucht genau ein Paar nah/fern. Die Pegelabhängigkeit des Lautsprechers prüft getrennt davon Teil H.
 
    Bei diesen Pegeln ist der Eigenklirr des UMIK-1 wahrscheinlich klein. Das erwartete Ergebnis ist deshalb „Lautsprecher“. Genau das soll der Test belegen: Bei unseren Hörpegeln verfälscht die Messkette nichts.
    **Direkt nach jedem der drei Sweeps** (vor dem nächsten Sweep, keine REW-Einstellung dazwischen ändern):
@@ -64,6 +64,21 @@ Prinzip: Jeder Lautsprecher spielt nur einen Ton. In keinem Lautsprecher können
    - Die IMD aus der Messung mit zwei Lautsprechern ist die Grenze der Messkette (Mikrofon plus Raum).
    - Liegt die IMD mit einem Lautsprecher deutlich darüber, stammt sie vom Lautsprecher.
    - Sind beide etwa gleich, dominiert die Messkette, und die IMD des Lautsprechers ist mit dieser Kette nicht messbar.
+
+## H. Pegelserie (Pflicht; rew-distortion-analyzer PR #16, `docs/DECISIONS.md`)
+
+Direkt nach C, Mikrofon bleibt auf Achse in **1 m** vor KEF links. Die Pegelserie ist ein eigener Durchgang mit eigener Ansteuerung; sie ändert C nicht.
+
+1. **Timing-Referenz aus** (eine Quelle, keine Laufzeitfrage). Sweep-Länge und Bereich wie C.
+2. Generator so einstellen, dass am Mikrofon etwa **75 dB SPL** anliegen. Sweep `PS_75`.
+3. Generator um genau **+10 dB**, Sweep `PS_85` (höchstens 85 dB SPL).
+4. Nur wenn REW es ohne Timing-Referenz zulässt: `PS_85_N8`, gleich wie `PS_85` mit 8 Repetitions. Gesperrt oder abgeraten (USB-Mikrofon, getrennte Takte): im Notes-Feld „Repetitions nicht möglich“ notieren; mehr Rauschabstand dann nur über die Sweep-Länge. Ob REW Harmonische aus gemittelten Sweeps unverfälscht bestimmt, ist OFFEN (Vergleich `PS_85` gegen `PS_85_N8`).
+5. **Optional, ganz zuletzt:** `PS_95`, nur nach unauffälligem `PS_85`, Generator nochmals genau +10 dB.
+   - Der REW-Schutz steht auf 90 dB und würde abbrechen. **Nur für `PS_95`** den Generator-Schutz und „Abbrechen bei“ im Messdialog auf 100 dB setzen, Clipping-Abbruch bleibt an. **Direkt danach** beide zurück auf 90 dB und das im Notes-Feld festhalten.
+   - Wenige kurze Sweeps. Abbruch, wenn der Grundton um mehr als 1 dB weniger als 10 dB steigt (Kompression oder Limiter; Schwelle 1 dB = Arbeitswert, OFFEN) oder Störgeräusche auftreten. Werte oberhalb einer erkannten Kompression sind keine Verzerrungswerte des linearen Betriebs.
+6. Nach jedem Sweep wie in C: Messung anklicken, `live_check` ausführen.
+
+Die Ergebnisse beschreiben die gesamte Wiedergabe- und Messkette (aktive KEF: Elektronik und Lautsprecher sind nicht trennbar).
 
 ## E. Temperatur und Wiederholbarkeit
 
