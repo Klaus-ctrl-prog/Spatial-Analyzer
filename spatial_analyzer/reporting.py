@@ -251,7 +251,7 @@ def render_html(report: Report) -> str:
 
     def measurement_note_rows() -> str:
         rows = []
-        channel_labels = {"l": "L", "r": "R", "sub": "Sub", "lr": "L+R"}
+        channel_labels: dict[str | None, str] = {"l": "L", "r": "R", "sub": "Sub", "lr": "L+R"}
         for n in report.measurement_notes:
             channel_label = channel_labels.get(n.channel, "Position (gesamt)")
             rows.append(

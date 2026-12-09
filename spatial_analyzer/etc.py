@@ -35,7 +35,7 @@ def compute_etc_db(ir_samples: np.ndarray, peak_index: int | None = None) -> np.
     Transformierte), nicht den rohen IR-Betrag - Standardvorgehen fuer ETC.
     """
     ir_samples = np.asarray(ir_samples, dtype=np.float64)
-    envelope = np.abs(hilbert(ir_samples))
+    envelope = np.abs(np.asarray(hilbert(ir_samples)))
     if peak_index is None:
         peak_index = int(np.argmax(envelope))
     peak_value = envelope[peak_index]

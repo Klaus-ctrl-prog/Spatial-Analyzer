@@ -29,5 +29,10 @@ jobs:
           pip install ruff
           ruff check .
 
+      - name: Type check (Pyright, Paket)
+        run: |
+          pip install pyright==1.1.414
+          pyright
+
       - name: Run tests
         run: pytest -v --cov=spatial_analyzer --cov-report=term-missing

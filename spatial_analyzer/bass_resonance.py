@@ -241,7 +241,7 @@ def compare_to_room_model(
             best_diff = diff
             best_key = key
             best_freq = cand_freq
-    if best_key is None:
+    if best_key is None or best_freq is None:
         return None
     return best_key, best_freq, FieldMeaning.MODEL
 

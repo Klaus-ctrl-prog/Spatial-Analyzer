@@ -42,6 +42,12 @@ select = ["E4", "E7", "E9", "F"]
 # Tests: `l`/`r` fuer Kanaele ist hier lesbar; spaete Imports sind gewollt.
 "tests/**" = ["E402", "E741"]
 
+[tool.pyright]
+# CI-Gate seit 2026-12-09: nur das Paket. Die Tests uebergeben absichtlich
+# fehlerhafte Typen (Fuzzing, Fake-Clients) und bleiben deshalb ausgenommen.
+include = ["spatial_analyzer"]
+pythonVersion = "3.12"
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 markers = [

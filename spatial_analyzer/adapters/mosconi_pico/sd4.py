@@ -37,7 +37,7 @@ import os
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeGuard
 
 SD4_LINES = 65536
 RECORDS_START = 9312
@@ -86,7 +86,7 @@ class Sd4Report:
                  "senden, nachmessen. Keine Hardwarevalidierung.")
 
 
-def _num(v: Any) -> bool:
+def _num(v: Any) -> TypeGuard[float]:
     return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
 
 
