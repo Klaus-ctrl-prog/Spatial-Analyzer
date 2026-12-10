@@ -41,30 +41,43 @@ def _flat(n_pos, levels_db):
 
 
 class TestB2PositionCriterion:
+    """B2 (09.12.2026), seit #142 nach Kontrollinstanz 10.2/K3: JEDE Position zaehlt, kein Anteil
+    wird toleriert, und die Referenzposition ist nicht mehr gesondert (sie ist eine von allen)."""
+
     def test_common_cut_that_drops_reference_below_target_is_unsafe(self):
-        # Hauptplatz liegt auf dem Ziel, die anderen 6 dB darueber. L und R gleich:
+        # Hauptplatz 6 dB unter dem Ziel, die anderen darauf. L und R gleich:
         # die Streuung bleibt exakt gleich, das Positionskriterium muss greifen.
         ids = ["sofa_mitte", "p2", "p3", "p4", "p5"]
         freq, c = _flat(5, [0.0, 6.0, 6.0, 6.0, 6.0])
         res = validate_no_harm(freq, ids, c, c, _cut(), _cut(), target_db=np.full(freq.size, 6.0))
         assert res.spread_before_db == pytest.approx(res.spread_after_db)
         assert res.status is NoHarmStatus.UNSAFE
-        assert "Referenzposition sofa_mitte" in res.reason
+        assert "Position " in res.reason
 
     def test_harm_at_many_positions_is_unsafe(self):
         ids = ["sofa_mitte", "p2", "p3", "p4", "p5"]
-        freq, c = _flat(5, [6.0, 0.0, 0.0, 6.0, 6.0])  # 2 von 5 (40 %) schon auf dem Ziel
+        freq, c = _flat(5, [6.0, 0.0, 0.0, 6.0, 6.0])  # 2 von 5 schon auf dem Ziel
         res = validate_no_harm(freq, ids, c, c, _cut(), _cut(), target_db=np.full(freq.size, 0.0))
         assert res.status is NoHarmStatus.UNSAFE
-        assert "2 von 5 Positionen" in res.reason
+        assert res.max_position_dev_increase_id in ("p2", "p3")
 
-    def test_harm_at_few_positions_is_tolerated(self):
+    def test_harm_at_a_single_position_is_unsafe(self):
+        # Bis #142 wurden bis zu 30 % verschlechterte Positionen toleriert. K3 (Entscheidung
+        # 10.12.2026): keine Position darf sich um mehr als die Grenze verschlechtern.
         ids = ["sofa_mitte"] + [f"p{i}" for i in range(2, 11)]
-        levels = [6.0] * 8 + [0.0, 0.0]  # 2 von 10 (20 %) werden schlechter
+        levels = [6.0] * 9 + [0.0]  # nur p10 wird schlechter
         freq, c = _flat(10, levels)
         res = validate_no_harm(freq, ids, c, c, _cut(), _cut(), target_db=np.full(freq.size, 0.0))
-        assert res.status is NoHarmStatus.SAFE
-        assert res.max_position_dev_increase_db is not None and res.max_position_dev_increase_db > 1.0
+        assert res.status is NoHarmStatus.UNSAFE
+        assert res.max_position_dev_increase_id == "p10"
+        assert res.max_position_dev_increase_db > 1.0
+
+    def test_cut_that_helps_everywhere_is_safe(self):
+        ids = ["sofa_mitte", "p2", "p3", "p4", "p5"]
+        freq, c = _flat(5, [6.0, 6.0, 6.0, 6.0, 6.0])
+        res = validate_no_harm(freq, ids, c, c, _cut(), _cut(), target_db=np.full(freq.size, 0.0))
+        assert res.status is NoHarmStatus.SAFE, res.reason
+        assert res.max_position_dev_increase_db <= 0.0
 
 
 class TestB3NoHighBoost:

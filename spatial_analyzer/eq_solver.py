@@ -38,19 +38,30 @@ DEFAULT_MAX_BROADBAND_GAIN_DB = 6.0
 DEFAULT_MAX_BOOST_FC_HZ = 5000.0
 DEFAULT_MIN_FC_SPACING_OCT = 0.5
 DEFAULT_SPATIAL_HARM_TOLERANCE_DB = 0.5
-DEFAULT_LOCAL_HARM_TOLERANCE_DB = 2.0  # Arbeitswert: max. Zunahme der Streuung an einer Frequenz
 DEFAULT_TARGET_HARM_TOLERANCE_DB = 0.5  # Arbeitswert: max. Zunahme der RMS-Zielabweichung
 MIN_POSITIONS_FOR_NO_HARM = 3  # Arbeitswert: darunter keine belastbare raeumliche Aussage
-# Externe Testdaten B2 (09.12.2026): max. Zunahme der RMS-Zielabweichung an EINER
-# Position im Wirkbereich der Filter (|H| >= POSITION_HARM_ACTIVE_DB). Erfasst
-# auch den Anteil, den L und R gemeinsam haben - die Streuung ist dafuer blind.
-DEFAULT_POSITION_HARM_TOLERANCE_DB = 1.0  # Arbeitswert
-POSITION_HARM_ACTIVE_DB = 0.5
-# Hoechstens dieser Anteil der Positionen darf sich um mehr als die Toleranz
-# verschlechtern (Gegenstueck zu etc.DEFAULT_CONSISTENCY_THRESHOLD = 0.7: ein Moden-
-# Cut hilft an den ~70 % mit Peak und schadet an Knotenpunkten). Die Referenz-
-# position (Hauptplatz) darf sich nie um mehr als die Toleranz verschlechtern.
-POSITION_HARM_MAX_SHARE = 0.3
+# Positionskriterium (#142, Kontrollinstanz SPEZIFIKATION 10.2 Betragspruefung und K3,
+# Entscheidung Projektleiter 10.12.2026; ersetzt das frequenzlokale Streuungskriterium und
+# das Wirkbereichs-Kriterium B2): JEDE Position darf sich je Ausgang (L, R, L+R) und Band in
+# der vorhergesagten RMS-Zielabweichung (fraktional-oktavgeglaettet) um hoechstens diese
+# Toleranz verschlechtern. 1,0 dB = K3-Grenze 1,5 dB minus 0,5 dB Reserve fuer den
+# Vorhersagefehler. Kein Positionsanteil wird toleriert (K3: keine Position).
+# Grund (ISM-Blindtest Stufe 4): die Streuung einer L+R-Summe in dB je Frequenz ist an
+# Ausloeschungen schlecht konditioniert und blockierte 13/15 unschaedliche Faelle.
+DEFAULT_POSITION_HARM_TOLERANCE_DB = 1.0
+# (untere, obere Grenze in Hz, Glaettung 1/N Oktave). 30-150/150-500 Hz wie 10.2, darueber
+# 1/6 Okt. wie K3 (10.4). 20-30 Hz als EIGENES Band, weil Modenfilter ab 20 Hz vorgeschlagen
+# werden (ein breiteres Band 20-150 wuerde die Zunahme verduennen). Jeweils nur im von den
+# Daten abgedeckten Teil.
+POSITION_CHECK_BANDS_HZ: tuple[tuple[float, float, int], ...] = (
+    (20.0, 30.0, 12),
+    (30.0, 150.0, 12),
+    (150.0, 500.0, 12),
+    (500.0, 20000.0, 6),
+)
+POSITION_CHECK_POINTS_PER_OCTAVE = 48
+# Ziel der L+R-Summe: zwei kohaerente gleich laute Kanaele (wie die L/R-Ziele bezogen).
+LR_SUM_TARGET_OFFSET_DB = float(20.0 * np.log10(2.0))
 REFERENCE_POSITION_ID = "sofa_mitte"
 # Umfang der Pruefung: "left_right" = Vorschau ueber filters_l/filters_r ist gelaufen;
 # "none" = keine (vollstaendige) Pruefung, z. B. keine Filter oder INCONCLUSIVE.
@@ -206,8 +217,9 @@ class NoHarmStatus(str, Enum):
     """Drei-Stufen-Freigabestatus der Do-No-Harm-Pruefung.
 
     - SAFE: geprueft und innerhalb der Toleranzen.
-    - UNSAFE: Schaden erkannt (globale oder frequenzlokale Zunahme der
-      raeumlichen Streuung oder Verschlechterung der Zielkurvenabweichung).
+    - UNSAFE: Schaden erkannt (globale Zunahme der raeumlichen Streuung,
+      Verschlechterung der Zielabweichung des Positionsmittels oder einer
+      einzelnen Position, siehe validate_no_harm).
     - INCONCLUSIVE: nicht belastbar pruefbar (z. B. keine Phase, weniger
       als `MIN_POSITIONS_FOR_NO_HARM` Positionen, nicht-endliche Werte).
       Wie UNSAFE ist das NICHT freigegeben - ein fehlendes Urteil ist
@@ -246,6 +258,9 @@ class NoHarmResult:
     target_dev_after_db: float | None = None
     max_position_dev_increase_db: float | None = None
     max_position_dev_increase_id: str | None = None
+    # Ausgang ("L", "R", "L+R") und Band ("20-150 Hz", ...) der groessten Positionszunahme.
+    max_position_dev_increase_output: str | None = None
+    max_position_dev_increase_band: str | None = None
     checked_scope: str = field(default=CHECKED_SCOPE_NONE, init=False)
     checked_filters_sha256: str | None = field(default=None, init=False)  # Digest der geprueften L/R-Filter
     # True nur, wenn validate_no_harm() mit den Standard-Toleranzen und
@@ -271,6 +286,75 @@ def _rms(x: np.ndarray) -> float:
     return float(np.sqrt(np.mean(np.square(x))))
 
 
+def _band_grid(freq_sorted: np.ndarray, lo: float, hi: float) -> np.ndarray:
+    """Log. Gitter (POSITION_CHECK_POINTS_PER_OCTAVE je Oktave) im Band, beschraenkt auf den Datenbereich."""
+    lo_eff, hi_eff = max(lo, float(freq_sorted[0])), min(hi, float(freq_sorted[-1]))
+    if hi_eff < lo_eff:
+        return np.empty(0)
+    n = int(np.floor(np.log2(hi_eff / lo_eff) * POSITION_CHECK_POINTS_PER_OCTAVE))
+    grid = lo_eff * 2.0 ** (np.arange(n + 1) / POSITION_CHECK_POINTS_PER_OCTAVE)
+    if grid[-1] < hi_eff * (1 - 1e-12):
+        grid = np.append(grid, hi_eff)  # Review PR #143: Band bis zum letzten Datenpunkt abdecken
+    return grid
+
+
+def _smoothed_db(freq_sorted: np.ndarray, power: np.ndarray, grid: np.ndarray, fraction: int) -> np.ndarray:
+    """Fraktional-oktavgeglaetteter Pegel (Leistungsmittel im Fenster +-1/(2N) Okt.) je Zeile, auf `grid`.
+
+    Gitterpunkte ohne Datenpunkt im Fenster werden NaN (der Aufrufer verwirft sie)."""
+    half = 2.0 ** (1.0 / (2 * fraction))
+    lo_idx = np.searchsorted(freq_sorted, grid / half, side="left")
+    hi_idx = np.searchsorted(freq_sorted, grid * half, side="right")
+    csum = np.concatenate([np.zeros((power.shape[0], 1)), np.cumsum(power, axis=1)], axis=1)
+    count = hi_idx - lo_idx
+    with np.errstate(divide="ignore", invalid="ignore"):
+        mean = (csum[:, hi_idx] - csum[:, lo_idx]) / np.where(count > 0, count, 1)
+        out = 10.0 * np.log10(mean)
+    out[:, count == 0] = np.nan
+    return out
+
+
+def _position_harm(
+    freq_hz: np.ndarray,
+    target_db: np.ndarray,
+    outputs: list[tuple[str, np.ndarray, np.ndarray, float]],
+    position_ids: list[str],
+) -> tuple[float, str, str, str, np.ndarray] | None:
+    """Groesste vorhergesagte Zunahme der RMS-Zielabweichung ueber Positionen, Ausgaenge und Baender.
+
+    `outputs`: (Name, vorher dB, nachher dB, Zieloffset dB), je (n_positions, n_freqs).
+    Rueckgabe: (Zunahme dB, Position, Ausgang, Band, bewertete Gitterfrequenzen in Hz)
+    oder None, wenn kein Band bewertbar ist."""
+    f = np.asarray(freq_hz, dtype=np.float64)
+    order = np.argsort(f)
+    f_sorted = f[order]
+    log_f = np.log(f_sorted)
+    t_sorted = np.asarray(target_db, dtype=np.float64)[order]
+    best: tuple[float, str, str, str] | None = None
+    covered: list[np.ndarray] = []
+    for lo, hi, fraction in POSITION_CHECK_BANDS_HZ:
+        grid = _band_grid(f_sorted, lo, hi)
+        if grid.size == 0:
+            continue
+        t_grid = np.interp(np.log(grid), log_f, t_sorted)
+        for name, before_db, after_db, offset in outputs:
+            sb = _smoothed_db(f_sorted, 10.0 ** (before_db[:, order] / 10.0), grid, fraction)
+            sa = _smoothed_db(f_sorted, 10.0 ** (after_db[:, order] / 10.0), grid, fraction)
+            ok = np.all(np.isfinite(sb), axis=0) & np.all(np.isfinite(sa), axis=0)
+            if not np.any(ok):
+                continue
+            covered.append(grid[ok])
+            tt = t_grid[ok] + offset
+            inc = (np.sqrt(np.mean(np.square(sa[:, ok] - tt), axis=1))
+                   - np.sqrt(np.mean(np.square(sb[:, ok] - tt), axis=1)))
+            i = int(np.argmax(inc))
+            if best is None or inc[i] > best[0]:
+                best = (float(inc[i]), str(position_ids[i]), name, f"{lo:g}-{hi:g} Hz")
+    if best is None:
+        return None
+    return (*best, np.unique(np.concatenate(covered)))
+
+
 def validate_no_harm(
     freq_hz: np.ndarray,
     position_ids: list[str],
@@ -280,7 +364,6 @@ def validate_no_harm(
     filters_r: list[PeakingFilter],
     fs: float = 48000.0,
     tolerance_db: float = DEFAULT_SPATIAL_HARM_TOLERANCE_DB,
-    local_tolerance_db: float = DEFAULT_LOCAL_HARM_TOLERANCE_DB,
     target_db: np.ndarray | None = None,
     target_tolerance_db: float = DEFAULT_TARGET_HARM_TOLERANCE_DB,
     min_positions: int = MIN_POSITIONS_FOR_NO_HARM,
@@ -295,18 +378,20 @@ def validate_no_harm(
     Grenzen):
     1. Globale Streuung: Mittel der Std. ueber alle Frequenzen
        (nachher - vorher > `tolerance_db` -> UNSAFE).
-    2. Frequenzlokal/schmalbandig: groesste Zunahme der Std. an EINER
-       Frequenz (> `local_tolerance_db` -> UNSAFE) - ein globaler Mittelwert
-       kann eine schmalbandige Verschlechterung verdecken.
+    2. (entfallen, #142) Die groesste Zunahme der Std. an EINER Frequenz wird
+       nur noch berichtet (`max_local_spread_increase_*`), nicht mehr bewertet:
+       an Ausloeschungen der L+R-Summe ist sie schlecht konditioniert (ISM-
+       Blindtest Stufe 4: Fehlalarm 13/15 ohne Schutzgewinn). Schmalbandigen
+       Schaden erfasst Kriterium 4 je Position.
     3. Zielkurve (nur wenn `target_db` auf dem Raster von `freq_hz`
        uebergeben wird): RMS-Abweichung des positionsgemittelten L- bzw.
        R-Pegels zur Zielkurve; Zunahme > `target_tolerance_db` -> UNSAFE.
-    4. Je Position (nur mit `target_db`): RMS-Abweichung zur Zielkurve im
-       Wirkbereich der Filter (|H| >= POSITION_HARM_ACTIVE_DB), je Kanal.
-       UNSAFE, wenn die Referenzposition (`sofa_mitte`, falls vorhanden) um
-       mehr als `position_tolerance_db` schlechter wird oder mehr als
-       POSITION_HARM_MAX_SHARE der Positionen. Die Streuung (1./2.) aendert sich nicht, wenn L und R dieselben
-       Filter bekommen; dieses Kriterium sieht auch dann tiefere Einbrueche.
+    4. Je Position (nur mit `target_db`; #142, Kontrollinstanz 10.2 und K3):
+       vorhergesagte RMS-Abweichung zur Zielkurve je Position, Ausgang (L, R,
+       L+R mit Ziel + 6,02 dB) und Band (POSITION_CHECK_BANDS_HZ, fraktional-
+       oktavgeglaettet). UNSAFE, wenn sie an IRGENDEINER Position um mehr als
+       `position_tolerance_db` steigt. INCONCLUSIVE, wenn kein Band bewertbar
+       ist oder ein Filter ausserhalb des bewerteten Bereichs liegt.
 
     INCONCLUSIVE (statt eines stillen NaN-Vergleichs): weniger als
     `min_positions` Positionen (Std. mit ddof=1 ist bei N=1 NaN, bei N=2
@@ -342,9 +427,7 @@ def validate_no_harm(
     max_local_hz = float(np.asarray(freq_hz, dtype=np.float64)[worst])
 
     dev_before = dev_after = None
-    pos_increase: float | None = None
-    pos_increase_id: str | None = None
-    per_position_increase: np.ndarray | None = None
+    pos_harm: tuple[float, str, str, str, np.ndarray] | None = None
     if target_db is not None:
         target = np.asarray(target_db, dtype=np.float64)
         if target.shape != np.asarray(freq_hz).shape or not np.all(np.isfinite(target)):
@@ -357,54 +440,42 @@ def validate_no_harm(
             _rms(np.mean(preview.l_after_db, axis=0) - target),
             _rms(np.mean(preview.r_after_db, axis=0) - target),
         )
-        for before_db, after_db in (
-            (preview.l_before_db, preview.l_after_db),
-            (preview.r_before_db, preview.r_after_db),
-        ):
-            # Filterwirkung ist je Kanal an allen Positionen gleich (ein Filtersatz).
-            active = np.abs(after_db[0] - before_db[0]) >= POSITION_HARM_ACTIVE_DB
-            if not np.any(active):
-                continue
-            rms_before = np.sqrt(np.mean(np.square(before_db[:, active] - target[active]), axis=1))
-            rms_after = np.sqrt(np.mean(np.square(after_db[:, active] - target[active]), axis=1))
-            increase = rms_after - rms_before
-            per_position_increase = (
-                increase if per_position_increase is None else np.maximum(per_position_increase, increase)
+        pos_harm = _position_harm(
+            freq_hz, target,
+            [("L", preview.l_before_db, preview.l_after_db, 0.0),
+             ("R", preview.r_before_db, preview.r_after_db, 0.0),
+             ("L+R", preview.lr_before_db, preview.lr_after_db, LR_SUM_TARGET_OFFSET_DB)],
+            [str(p) for p in position_ids],
+        )
+        if pos_harm is None:
+            return inconclusive_result("Positionspruefung: kein Pruefband von den Daten abgedeckt", n_positions)
+        # Review PR #143: je Filter muss ein bewerteter Gitterpunkt innerhalb eines halben
+        # 1/12-Oktav-Fensters liegen (auch bei Datenluecken, nicht nur zwischen Min und Max).
+        covered_hz = pos_harm[4]
+        max_gap_oct = 1.0 / 24.0
+        outside = [flt.fc for flt in [*filters_l, *filters_r]
+                   if flt.fc <= 0 or np.min(np.abs(np.log2(covered_hz / flt.fc))) > max_gap_oct + 1e-9]
+        if outside:
+            return inconclusive_result(
+                f"Positionspruefung deckt {covered_hz[0]:.1f}-{covered_hz[-1]:.1f} Hz (mit Luecken) ab, "
+                "Filter bei " + ", ".join(f"{fc:.1f}" for fc in outside) + " Hz ungeprueft",
+                n_positions,
             )
-        if per_position_increase is not None:
-            worst_pos = int(np.argmax(per_position_increase))
-            pos_increase = float(per_position_increase[worst_pos])
-            pos_increase_id = str(position_ids[worst_pos])
 
     problems = []
     if spread_after - spread_before > tolerance_db:
         problems.append(
             f"mittlere raeumliche Streuung steigt {spread_before:.2f} dB -> {spread_after:.2f} dB"
         )
-    if max_local > local_tolerance_db:
-        problems.append(
-            f"lokale Streuung steigt um {max_local:.2f} dB bei {max_local_hz:.1f} Hz"
-        )
     if dev_before is not None and dev_after is not None and dev_after - dev_before > target_tolerance_db:
         problems.append(
             f"Zielkurvenabweichung steigt {dev_before:.2f} dB -> {dev_after:.2f} dB"
         )
-    if per_position_increase is not None:
-        worse = per_position_increase > position_tolerance_db
-        ids = [str(p) for p in position_ids]
-        if REFERENCE_POSITION_ID in ids and worse[ids.index(REFERENCE_POSITION_ID)]:
-            ref_inc = float(per_position_increase[ids.index(REFERENCE_POSITION_ID)])
-            problems.append(
-                f"Referenzposition {REFERENCE_POSITION_ID}: Zielabweichung im Filterbereich "
-                f"steigt um {ref_inc:.2f} dB"
-            )
-        share = float(np.mean(worse))
-        if share > POSITION_HARM_MAX_SHARE:
-            problems.append(
-                f"{int(worse.sum())} von {worse.size} Positionen ({share:.0%}) entfernen sich im "
-                f"Filterbereich um mehr als {position_tolerance_db:g} dB von der Zielkurve "
-                f"(schlechteste: {pos_increase_id}, {pos_increase:+.2f} dB)"
-            )
+    if pos_harm is not None and pos_harm[0] > position_tolerance_db:
+        problems.append(
+            f"Position {pos_harm[1]}: vorhergesagte Zielabweichung ({pos_harm[2]}, {pos_harm[3]}) "
+            f"steigt um {pos_harm[0]:+.2f} dB (Grenze {position_tolerance_db:g} dB)"
+        )
 
     if problems:
         status, reason = NoHarmStatus.UNSAFE, "; ".join(problems)
@@ -413,7 +484,11 @@ def validate_no_harm(
         reason = f"raeumliche Streuung {spread_before:.2f} dB -> {spread_after:.2f} dB, innerhalb der Toleranzen"
     result = NoHarmResult(
         status, reason, n_positions, spread_before, spread_after, max_local, max_local_hz,
-        dev_before, dev_after, pos_increase, pos_increase_id,
+        dev_before, dev_after,
+        None if pos_harm is None else pos_harm[0],
+        None if pos_harm is None else pos_harm[1],
+        None if pos_harm is None else pos_harm[2],
+        None if pos_harm is None else pos_harm[3],
     )
     # Frozen dataclass und init=False: Bindung nur hier, direkt nach dem Erzeugen (siehe Klassen-Docstring).
     object.__setattr__(result, "checked_scope", CHECKED_SCOPE_LEFT_RIGHT)
@@ -422,7 +497,6 @@ def validate_no_harm(
         result,
         "checked_default_tolerances",
         tolerance_db == DEFAULT_SPATIAL_HARM_TOLERANCE_DB
-        and local_tolerance_db == DEFAULT_LOCAL_HARM_TOLERANCE_DB
         and target_tolerance_db == DEFAULT_TARGET_HARM_TOLERANCE_DB
         and position_tolerance_db == DEFAULT_POSITION_HARM_TOLERANCE_DB
         and min_positions >= MIN_POSITIONS_FOR_NO_HARM,
