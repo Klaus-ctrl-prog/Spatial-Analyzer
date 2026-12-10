@@ -1,6 +1,39 @@
 # Projekt-Anweisung & Start-Auftrag: Spatial Analyzer (`Klaus-ctrl-prog/Spatial-Analyzer`)
 
 ## 1. Projektziel & Systemkontext
+
+**Leitbild (10.12.2026, Nutzer; Ausarbeitung Opus):**
+- Der Spatial Analyzer ist ein diagnostisches System zur Erkennung und Behandlung akustischer Beschwerden im Bass, nicht nur ein Diagnosegerät für Raummoden.
+- Die Modenerkennung ist ein Teil der Diagnostik, nicht das Behandlungsziel.
+
+- **Behandlungsziel:** ein möglichst gleichmäßiger, kontrollierter Bass mit angemessenem Abklingverhalten an den relevanten Hörpositionen (`P01–P07`), ohne durch eine Korrektur an anderer Stelle neue Probleme zu erzeugen. Messbar wird das über die vorab festgelegten Kriterien der Kontrollinstanz (Doku-Repo, `Kontrollinstanz/SPEZIFIKATION.md`):
+
+  | Teil des Ziels | Kriterium |
+  |---|---|
+  | gleichmäßig | Streuung über `P01–P07` sinkt oder bleibt gleich |
+  | kontrolliert | Abweichung zur Zielkurve je Position, Do-No-Harm-Gate Abschnitt 10.2 |
+  | angemessenes Abklingen | Relevanzkategorie 3, Abschnitt 12 |
+  | keine neuen Probleme | K3: keine Position verschlechtert sich um mehr als 1,5 dB, gemessen statt vorhergesagt |
+
+- **Ablauf wie in der Medizin:**
+  1. Beschwerde aufnehmen: Was stört wo?
+  2. Befund erheben (Feldbeschreibung).
+  3. Ursache eingrenzen (Systemdiagnose, ggf. mit gezielten Eingriffen, Abschnitt 14).
+  4. Behandlung wählen.
+  5. Kontrolle nach der Behandlung (Nachmessung, Session 2).
+
+  Diese Stufen bleiben getrennt (Abschnitt 13.5).
+
+- **Behandlung ist nicht nur EQ.** Sie umfasst auch:
+  - Integration KEF/Saxx (Trennfrequenz, Pegel, Phase, Laufzeit),
+  - Aufstellung,
+  - raumakustische Maßnahmen.
+
+  Der Analyzer berechnet nur EQ und Integration. Aufstellung und Akustik empfiehlt er nur, mit Begründung. „Keine Behandlung nötig“ ist ein gültiges Ergebnis. Einbrüche werden nie angehoben.
+
+- **Grenzen der Analogie:**
+  - Eine „Diagnose“ ist hier eine belegte Hypothese mit Status (nachgewiesen, Hinweis, widerlegt, nicht beurteilbar), keine Gewissheit.
+  - Was die Messung nicht beobachten kann, bleibt offen. Kein Werkzeug erzeugt fehlende physikalische Information.
 - **Repository:** `Klaus-ctrl-prog/Spatial-Analyzer` (eigenständiges Python-Projekt unter **MIT-Lizenz**, strikt getrennt von `Klaus-ctrl-prog/KEFplayer`).
 - **Primärer Einsatzrahmen (Wohnzimmer):**
   - Raummaße: `5,72 × 3,72 × 2,40 m` (theoretische axiale Modenkandidaten als Modellwerte: ~30,0 Hz [1. Länge], ~46,1 Hz [1. Breite], ~60,0 Hz [2. Länge], ~71,5 Hz [1. Höhe]).
