@@ -50,6 +50,12 @@
   - Er wählt Maßnahmen **nicht allein** nach einem mathematischen Optimierungsziel aus.
   - Stand des Codes: `ReadOnlyRewClient` ist GET-only (AGENTS.md). Exporte sind Dateien an einem vom Anwender gewählten Pfad, ohne Überschreiben ohne Erlaubnis und mit Freigabesperre. Laden und Einstellen macht immer der Anwender. Diese Eigenschaft darf nicht entfernt werden.
 - Der Analyzer optimiert nicht den Raum auf Messwerte. Er hilft dem Anwender, akustische Probleme zu verstehen und wirksam zu behandeln.
+- **Diagnostisch argumentieren statt klassifizieren (10.12.2026, Nutzer):**
+  - Der Analyzer erkennt nicht nur Auffälligkeiten. Er untersucht ihre kausalen Zusammenhänge und richtet die Behandlung darauf aus.
+  - Messbefund, physikalische Deutung und praktische Relevanz werden getrennt bewertet und dann als Argumentationskette zusammengeführt.
+  - Widersprüche und Unsicherheiten gehören zum Ergebnis und verschwinden nicht in einer scheinbar eindeutigen Gesamtdiagnose.
+  - Kausalaussagen stehen nur so stark da, wie die Belege tragen: beobachtet, durch Eingriff gestützt oder mechanistisch erklärt.
+  - Verbindlich ausgearbeitet ist das in Kontrollinstanz `SPEZIFIKATION.md` Abschnitt 15 (Doku-Repo).
 - **Grenzen der Analogie:**
   - Eine „Diagnose“ ist hier eine belegte Hypothese mit Status (nachgewiesen, Hinweis, widerlegt, nicht beurteilbar), keine Gewissheit.
   - Was die Messung nicht beobachten kann, bleibt offen. Kein Werkzeug erzeugt fehlende physikalische Information.
