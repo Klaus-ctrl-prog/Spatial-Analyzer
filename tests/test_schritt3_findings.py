@@ -73,9 +73,12 @@ def test_data_digest_is_deterministic_and_sensitive():
     assert d(f, ["a\x1fb", "c"], l[:2], l[:2], None) != d(f, ["a", "b\x1fc"], l[:2], l[:2], None)
 
 
-def test_pipeline_kef_export_binds_measurement(tmp_path):
+def test_pipeline_kef_export_binds_measurement(tmp_path, monkeypatch):
     """Review #34: muss tatsaechlich Filter und eine vollstaendige Pruefung erzeugen."""
+    from spatial_analyzer import pipeline
     from tests.test_pipeline import _write_synthetic_input
+
+    monkeypatch.setattr(pipeline, "BASS_MODE_EQ_ENABLED", True)  # braucht Filter (Entscheidung A: Standard aus)
     _write_synthetic_input(tmp_path / "in.json")  # konsistente 60-Hz-Mode -> Cut-Vorschlag
     report = run_pipeline(tmp_path / "in.json", tmp_path / "out")
     assert report.eq_proposals_l or report.eq_proposals_r
