@@ -292,7 +292,10 @@ def _band_grid(freq_sorted: np.ndarray, lo: float, hi: float) -> np.ndarray:
     if hi_eff < lo_eff:
         return np.empty(0)
     n = int(np.floor(np.log2(hi_eff / lo_eff) * POSITION_CHECK_POINTS_PER_OCTAVE))
-    return lo_eff * 2.0 ** (np.arange(n + 1) / POSITION_CHECK_POINTS_PER_OCTAVE)
+    grid = lo_eff * 2.0 ** (np.arange(n + 1) / POSITION_CHECK_POINTS_PER_OCTAVE)
+    if grid[-1] < hi_eff * (1 - 1e-12):
+        grid = np.append(grid, hi_eff)  # Review PR #143: Band bis zum letzten Datenpunkt abdecken
+    return grid
 
 
 def _smoothed_db(freq_sorted: np.ndarray, power: np.ndarray, grid: np.ndarray, fraction: int) -> np.ndarray:
@@ -316,11 +319,11 @@ def _position_harm(
     target_db: np.ndarray,
     outputs: list[tuple[str, np.ndarray, np.ndarray, float]],
     position_ids: list[str],
-) -> tuple[float, str, str, str, tuple[float, float]] | None:
+) -> tuple[float, str, str, str, np.ndarray] | None:
     """Groesste vorhergesagte Zunahme der RMS-Zielabweichung ueber Positionen, Ausgaenge und Baender.
 
     `outputs`: (Name, vorher dB, nachher dB, Zieloffset dB), je (n_positions, n_freqs).
-    Rueckgabe: (Zunahme dB, Position, Ausgang, Band, (min, max) des bewerteten Bereichs in Hz)
+    Rueckgabe: (Zunahme dB, Position, Ausgang, Band, bewertete Gitterfrequenzen in Hz)
     oder None, wenn kein Band bewertbar ist."""
     f = np.asarray(freq_hz, dtype=np.float64)
     order = np.argsort(f)
@@ -328,7 +331,7 @@ def _position_harm(
     log_f = np.log(f_sorted)
     t_sorted = np.asarray(target_db, dtype=np.float64)[order]
     best: tuple[float, str, str, str] | None = None
-    covered_lo, covered_hi = np.inf, -np.inf
+    covered: list[np.ndarray] = []
     for lo, hi, fraction in POSITION_CHECK_BANDS_HZ:
         grid = _band_grid(f_sorted, lo, hi)
         if grid.size == 0:
@@ -340,7 +343,7 @@ def _position_harm(
             ok = np.all(np.isfinite(sb), axis=0) & np.all(np.isfinite(sa), axis=0)
             if not np.any(ok):
                 continue
-            covered_lo, covered_hi = min(covered_lo, float(grid[ok][0])), max(covered_hi, float(grid[ok][-1]))
+            covered.append(grid[ok])
             tt = t_grid[ok] + offset
             inc = (np.sqrt(np.mean(np.square(sa[:, ok] - tt), axis=1))
                    - np.sqrt(np.mean(np.square(sb[:, ok] - tt), axis=1)))
@@ -349,7 +352,7 @@ def _position_harm(
                 best = (float(inc[i]), str(position_ids[i]), name, f"{lo:g}-{hi:g} Hz")
     if best is None:
         return None
-    return (*best, (covered_lo, covered_hi))
+    return (*best, np.unique(np.concatenate(covered)))
 
 
 def validate_no_harm(
@@ -424,7 +427,7 @@ def validate_no_harm(
     max_local_hz = float(np.asarray(freq_hz, dtype=np.float64)[worst])
 
     dev_before = dev_after = None
-    pos_harm: tuple[float, str, str, str, tuple[float, float]] | None = None
+    pos_harm: tuple[float, str, str, str, np.ndarray] | None = None
     if target_db is not None:
         target = np.asarray(target_db, dtype=np.float64)
         if target.shape != np.asarray(freq_hz).shape or not np.all(np.isfinite(target)):
@@ -446,12 +449,16 @@ def validate_no_harm(
         )
         if pos_harm is None:
             return inconclusive_result("Positionspruefung: kein Pruefband von den Daten abgedeckt", n_positions)
-        lo_cov, hi_cov = pos_harm[4]
-        outside = [flt.fc for flt in [*filters_l, *filters_r] if not lo_cov <= flt.fc <= hi_cov]
+        # Review PR #143: je Filter muss ein bewerteter Gitterpunkt innerhalb eines halben
+        # 1/12-Oktav-Fensters liegen (auch bei Datenluecken, nicht nur zwischen Min und Max).
+        covered_hz = pos_harm[4]
+        max_gap_oct = 1.0 / 24.0
+        outside = [flt.fc for flt in [*filters_l, *filters_r]
+                   if flt.fc <= 0 or np.min(np.abs(np.log2(covered_hz / flt.fc))) > max_gap_oct + 1e-9]
         if outside:
             return inconclusive_result(
-                f"Positionspruefung deckt nur {lo_cov:.1f}-{hi_cov:.1f} Hz ab, Filter bei "
-                + ", ".join(f"{fc:.1f}" for fc in outside) + " Hz ungeprueft",
+                f"Positionspruefung deckt {covered_hz[0]:.1f}-{covered_hz[-1]:.1f} Hz (mit Luecken) ab, "
+                "Filter bei " + ", ".join(f"{fc:.1f}" for fc in outside) + " Hz ungeprueft",
                 n_positions,
             )
 

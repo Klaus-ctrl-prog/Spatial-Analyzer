@@ -206,6 +206,23 @@ class TestValidateNoHarm:
         assert result.max_position_dev_increase_db < 1.0
         assert result.status is NoHarmStatus.SAFE, result.reason
 
+    def test_filter_at_last_data_point_is_checked(self):
+        """Review PR #143, Befund 1: ein Filter am obersten Datenpunkt gilt als geprueft."""
+        freq = np.geomspace(20.3, 19876.0, 3000)
+        c = np.full((3, freq.size), 2.0, dtype=np.complex128)  # 6 dB ueber dem Ziel
+        cut = [PeakingFilter(type="peq", fc=float(freq[-1]), gain_db=-3.0, q=2.0)]
+        result = validate_no_harm(freq, ["p1", "p2", "p3"], c, c, cut, cut, target_db=np.zeros(freq.size))
+        assert result.status is not NoHarmStatus.INCONCLUSIVE, result.reason
+
+    def test_filter_in_data_gap_is_inconclusive(self):
+        """Review PR #143, Befund 3: Filter in einer Datenluecke ist ungeprueft."""
+        freq = np.concatenate([np.geomspace(20.0, 100.0, 300), np.geomspace(400.0, 20000.0, 1000)])
+        c = np.full((3, freq.size), 2.0, dtype=np.complex128)
+        cut = [PeakingFilter(type="peq", fc=250.0, gain_db=-3.0, q=2.0)]
+        result = validate_no_harm(freq, ["p1", "p2", "p3"], c, c, cut, cut, target_db=np.zeros(freq.size))
+        assert result.status is NoHarmStatus.INCONCLUSIVE
+        assert "ungeprueft" in result.reason
+
     def test_filter_outside_checked_range_is_inconclusive(self):
         freq = np.geomspace(20.0, 200.0, 400)
         l_complex, r_complex = _near_cancellation_setup(freq)
