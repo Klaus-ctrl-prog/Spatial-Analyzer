@@ -252,6 +252,30 @@ def render_html(report: Report) -> str:
             f"{mode_rows(report.mode_confirmations_r)}</table>"
         )
 
+    def finding_rows(findings: list[ModeFinding] | None) -> str:
+        rows = []
+        for f in findings or []:
+            decay = "unbekannt" if f.decay_confirmed is None else ("ja" if f.decay_confirmed else "nein")
+            rows.append(
+                f"<tr><td>{f.freq_hz:.1f} Hz</td><td>{f.excess_db:+.1f} dB</td><td>{e(f.classification)}</td>"
+                f"<td>{decay}</td><td>{'ja' if f.meets_cut_rules else 'nein'}</td></tr>"
+            )
+        return "\n".join(rows) or "<tr><td colspan='5'><em>keine</em></td></tr>"
+
+    bass_head = (
+        "<tr><th>Frequenz</th><th>Ueberhoehung</th><th>Klassifikation</th>"
+        "<th>Abkling-bestaetigt</th><th>erfuellt Cut-Regeln</th></tr>"
+    )
+    bass_html = (
+        '<div class="model-banner">Bass-EQ ausgesetzt (Entscheidung A, #144): Diese Befunde sind Diagnose, '
+        "kein Filtervorschlag. Die EQ-Tabellen unten enthalten keine Modenband-Filter.</div>"
+        if report.bass_eq_suspended
+        else ""
+    ) + (
+        f"<h3>L</h3><table>{bass_head}{finding_rows(report.bass_findings_l)}</table>"
+        f"<h3>R</h3><table>{bass_head}{finding_rows(report.bass_findings_r)}</table>"
+    )
+
     def proposal_rows(proposals: list[EqProposal]) -> str:
         rows = []
         for p in proposals:
@@ -341,6 +365,9 @@ Gewichtung, kein gemessener oder abgeleiteter Wert.</div>
 
 <h2>Konsistenzpruefung: L+R-Summe (dritte Pruefebene)</h2>
 {lr_html}
+
+<h2>Diagnose Bass (Modenband)</h2>
+{bass_html}
 
 <h2>Freigabestatus der EQ-Vorschlaege</h2>
 <div class="{banner_class}">{e(banner_text)}</div>

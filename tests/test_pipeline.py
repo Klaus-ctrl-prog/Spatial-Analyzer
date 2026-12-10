@@ -571,3 +571,39 @@ def test_bass_eq_suspended_by_default_reports_diagnosis(tmp_path):
     assert diag["bass_eq_ausgesetzt"] is True
     assert diag["befunde_l"] and not any(k in diag["befunde_l"][0] for k in ("gain_db", "q"))
     assert any("Bass-EQ ausgesetzt" in n for n in rep.notes)
+    html_text = (tmp_path / "out" / "report.html").read_text(encoding="utf-8")
+    assert "Diagnose Bass (Modenband)" in html_text and "Bass-EQ ausgesetzt" in html_text
+    # Breitbandfilter vorhanden -> Export normal; sonst kein "absichtlich flach"-Export.
+    kef_path = tmp_path / "out" / "filter_export_kef.json"
+    if rep.eq_proposals_l or rep.eq_proposals_r:
+        assert json.loads(kef_path.read_text("utf-8"))["intentional_flat"] is False
+    else:
+        assert not kef_path.exists()
+        assert any("nicht 'absichtlich flach'" in n for n in rep.notes)
+
+
+def test_meets_cut_rules_matches_propose_mode_cuts(tmp_path, monkeypatch):
+    """Paritaet: meets_cut_rules == es gibt einen Cut von propose_mode_cuts an dieser Frequenz."""
+    from spatial_analyzer import pipeline
+
+    monkeypatch.setattr(pipeline, "BASS_MODE_EQ_ENABLED", True)
+    _write_synthetic_input(tmp_path / "in.json")
+    rep = run_pipeline(tmp_path / "in.json", tmp_path / "out")
+    for findings, props in ((rep.bass_findings_l, rep.eq_proposals_l), (rep.bass_findings_r, rep.eq_proposals_r)):
+        cut_f = {round(p.filter.fc, 3) for p in props if p.filter.fc <= 200.0 and p.filter.gain_db < 0}
+        assert {round(f.freq_hz, 3) for f in findings if f.meets_cut_rules} == cut_f
+
+
+def test_empty_export_with_suppressed_bass_is_not_written(tmp_path):
+    """Entscheidung A: leere Filterliste + unterdrueckte Bassbefunde -> kein 'intentional_flat'-Export."""
+    from spatial_analyzer.eq_solver import inconclusive_result
+    from spatial_analyzer.pipeline import _build_filter_exports
+
+    src = tmp_path / "in.json"
+    src.write_text("{}", encoding="utf-8")
+    notes: list[str] = []
+    out = _build_filter_exports(src, inconclusive_result("test"), [], [], None, notes, suppressed_bass=True)
+    assert "filter_export_kef.json" not in out
+    assert any("nicht 'absichtlich flach'" in n for n in notes)
+    out_flat = _build_filter_exports(src, inconclusive_result("test"), [], [], None, [], suppressed_bass=False)
+    assert out_flat["filter_export_kef.json"]["intentional_flat"] is True
