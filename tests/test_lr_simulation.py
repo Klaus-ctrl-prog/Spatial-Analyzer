@@ -150,3 +150,50 @@ def test_lr_outside_reference_is_rejected():
 def test_default_import_still_ignores_block3(tmp_path):
     with pytest.raises(RewImportError, match="nur A-B-A"):
         build_pipeline_input(_manifest(_block3_entries(), **TIMING_OK), Block3Client())
+
+
+@pytest.mark.parametrize("bad", [True, float("inf"), "0.5", -1.0, 0.0])
+def test_invalid_t_e0_never_passes_even_without_validator(bad):
+    from spatial_analyzer.pipeline import _lr_verdict
+
+    assert _lr_verdict(0.0, bad)[0] == "OFFEN"
+
+
+@pytest.mark.parametrize("bad", [True, "x", -0.5, 0, float("nan")])
+def test_validator_rejects_invalid_t_e0(bad):
+    from spatial_analyzer.validator import validate_input
+
+    issues = validate_input({"positions": [], "lr_check_t_e0_db": bad})
+    assert any(i.severity == "error" and i.path == "lr_check_t_e0_db" for i in issues)
+
+
+def _ref_with_lr(lr_start_hz=15.0, nan_at_hz=None):
+    import tempfile
+    from pathlib import Path
+
+    tmp = Path(tempfile.mkdtemp())
+    data, _ = _run(tmp, Block3Client())
+    ref = data["positions"][0]
+    lr = ref["lr"]
+    freq = np.asarray(lr["freq_hz"])
+    spl = np.asarray(lr["spl_db"], dtype=float)
+    keep = freq >= lr_start_hz
+    if nan_at_hz is not None:
+        spl[np.argmin(np.abs(freq - nan_at_hz))] = np.nan
+    ref["lr"] = {"freq_hz": freq[keep].tolist(), "spl_db": spl[keep].tolist()}
+    return data["positions"]
+
+
+def test_incomplete_band_coverage_is_skipped():
+    from spatial_analyzer.pipeline import _lr_sum_consistency
+
+    with pytest.raises(ValueError, match="deckt das Pruefband"):
+        _lr_sum_consistency(_ref_with_lr(lr_start_hz=80.0), T_E0_DB)
+
+
+def test_nan_in_band_is_skipped_not_passed():
+    from spatial_analyzer.pipeline import _lr_sum_consistency
+
+    # NaN in der Quelle lehnt schon interpolate_to_grid ab; beides endet als UEBERSPRUNGEN.
+    with pytest.raises(ValueError, match="Luecke|NaN"):
+        _lr_sum_consistency(_ref_with_lr(nan_at_hz=60.0), T_E0_DB)
