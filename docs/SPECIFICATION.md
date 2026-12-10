@@ -31,6 +31,25 @@
 
   Der Analyzer berechnet nur EQ und Integration. Aufstellung und Akustik empfiehlt er nur, mit Begründung. „Keine Behandlung nötig“ ist ein gültiges Ergebnis. Einbrüche werden nie angehoben.
 
+- **Nutzen statt Messwertoptimierung (10.12.2026, Nutzer):** Ziel ist die gezielte Verbesserung der Wiedergabe, nicht die maximale Erkennung und Reduzierung von Raummoden. Prioritäten:
+  1. Beschwerden und relevante Hörpositionen bestimmen.
+  2. Ursachen mit angemessener Sicherheit diagnostizieren.
+  3. Behandelbare Probleme von harmlosen Befunden unterscheiden (Relevanz, Kontrollinstanz Abschnitt 12).
+  4. Die am wenigsten riskante wirksame Maßnahme wählen.
+  5. Den Erfolg durch neue Messungen nachweisen.
+- **„Am wenigsten riskant“** heißt, in dieser Reihenfolge:
+  1. keine Maßnahme, wenn kein behandelbares Problem vorliegt;
+  2. umkehrbare Einstellungen an vorhandenen Geräten: Pegel, Phase und Laufzeit, Trennfrequenz;
+  3. wenige, flache Absenkfilter;
+  4. Aufstellung;
+  5. Raumakustik oder Hardwarekauf.
+
+  Jede Maßnahme muss das Do-No-Harm-Gate bestehen. Wirkt eine Stufe nicht, wird die nächste vorgeschlagen.
+- **Grenze für jede Automatisierung (Planer, Auto-Loop):** Der Analyzer darf wie ein medizinisches Expertensystem Untersuchungen und mögliche Maßnahmen **vorschlagen**, mit Begründung, Erwartung und Gegenbedingung (Kontrollinstanz Abschnitt 14).
+  - Er führt **keine** Eingriffe selbst durch. Er löst keine Messung aus und schreibt keine Einstellung in Geräte oder in eine aktive Equalizer-APO-Konfiguration.
+  - Er wählt Maßnahmen **nicht allein** nach einem mathematischen Optimierungsziel aus.
+  - Stand des Codes: `ReadOnlyRewClient` ist GET-only (AGENTS.md). Exporte sind Dateien an einem vom Anwender gewählten Pfad, ohne Überschreiben ohne Erlaubnis und mit Freigabesperre. Laden und Einstellen macht immer der Anwender. Diese Eigenschaft darf nicht entfernt werden.
+- Der Analyzer optimiert nicht den Raum auf Messwerte. Er hilft dem Anwender, akustische Probleme zu verstehen und wirksam zu behandeln.
 - **Grenzen der Analogie:**
   - Eine „Diagnose“ ist hier eine belegte Hypothese mit Status (nachgewiesen, Hinweis, widerlegt, nicht beurteilbar), keine Gewissheit.
   - Was die Messung nicht beobachten kann, bleibt offen. Kein Werkzeug erzeugt fehlende physikalische Information.
