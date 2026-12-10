@@ -62,8 +62,10 @@ from spatial_analyzer.bass_resonance import (
 from spatial_analyzer.complex_response import to_complex
 from spatial_analyzer.etc import chance_presence, classify_bass_dip
 from spatial_analyzer.eq_solver import (
+    BASS_MODE_EQ_ENABLED,
     ModeConfirmation,
     NoHarmStatus,
+    describe_mode_findings,
     inconclusive_result,
     propose_broadband_correction,
     propose_mode_cuts,
@@ -482,11 +484,22 @@ def run_pipeline(input_path: str | Path, output_dir: str | Path) -> Report:
     comb_filter_freqs_l = [c.freq_hz for c in confirmations_l if c.classification == "comb_filter_candidate"]
     comb_filter_freqs_r = [c.freq_hz for c in confirmations_r if c.classification == "comb_filter_candidate"]
 
-    eq_proposals_l = propose_mode_cuts(l_data.freq_hz, averaged_l, target_l, confirmations_l)
+    # Entscheidung A (10.12.2026, #144): Modenband nur als Diagnose; Cuts nur, wenn
+    # BASS_MODE_EQ_ENABLED (Standard aus). Breitbandkorrektur und Gate unveraendert.
+    bass_findings_l = describe_mode_findings(l_data.freq_hz, averaged_l, target_l, confirmations_l)
+    bass_findings_r = describe_mode_findings(r_data.freq_hz, averaged_r, target_r, confirmations_r)
+    if BASS_MODE_EQ_ENABLED:
+        eq_proposals_l = propose_mode_cuts(l_data.freq_hz, averaged_l, target_l, confirmations_l)
+        eq_proposals_r = propose_mode_cuts(r_data.freq_hz, averaged_r, target_r, confirmations_r)
+    else:
+        eq_proposals_l, eq_proposals_r = [], []
+        notes.append(
+            "Bass-EQ ausgesetzt (Entscheidung A, #144): Modenband-Befunde stehen als Diagnose "
+            "unter diagnose_bass, nicht als Filtervorschlag."
+        )
     eq_proposals_l += propose_broadband_correction(
         l_data.freq_hz, averaged_l, target_l, excluded_freqs_hz=comb_filter_freqs_l
     )
-    eq_proposals_r = propose_mode_cuts(r_data.freq_hz, averaged_r, target_r, confirmations_r)
     eq_proposals_r += propose_broadband_correction(
         r_data.freq_hz, averaged_r, target_r, excluded_freqs_hz=comb_filter_freqs_r
     )
@@ -604,7 +617,8 @@ def run_pipeline(input_path: str | Path, output_dir: str | Path) -> Report:
         notes.append("Keine vollstaendigen Sub-Messungen fuer alle Positionen - Optimierung uebersprungen.")
 
     filter_exports = _build_filter_exports(
-        Path(input_path), do_no_harm, eq_proposals_l, eq_proposals_r, sub_result_saxx, notes
+        Path(input_path), do_no_harm, eq_proposals_l, eq_proposals_r, sub_result_saxx, notes,
+        suppressed_bass=any(f.meets_cut_rules for f in bass_findings_l + bass_findings_r),
     )
 
     report = Report(
@@ -623,6 +637,9 @@ def run_pipeline(input_path: str | Path, output_dir: str | Path) -> Report:
         mode_confirmations=confirmations_l,
         mode_confirmations_l=confirmations_l,
         mode_confirmations_r=confirmations_r,
+        bass_eq_suspended=not BASS_MODE_EQ_ENABLED,
+        bass_findings_l=bass_findings_l,
+        bass_findings_r=bass_findings_r,
         sub_optimizer_result=sub_result,
         eq_proposals_l=eq_proposals_l,
         eq_proposals_r=eq_proposals_r,
@@ -720,6 +737,7 @@ def _build_filter_exports(
     eq_proposals_r: list,
     sub_result_saxx: Any,
     notes: list[str],
+    suppressed_bass: bool = False,
 ) -> dict[str, dict[str, Any]]:
     """filter_export.json (Vertrag 1.1) fuer KEF und - falls Sub-Daten - Saxx.
 
@@ -736,18 +754,27 @@ def _build_filter_exports(
     # die KEF-Freigabe an diese Messung); ohne vollstaendige Pruefung Datei-Hash.
     measurement_set_id = getattr(do_no_harm, "checked_data_sha256", None) or input_sha256
     exports: dict[str, dict[str, Any]] = {}
-    try:
-        exports["filter_export_kef.json"] = build_filter_export(
-            run_id=run_id,
-            target_device="kef_ls50_wireless",
-            no_harm=do_no_harm,
-            measurement_set_id=measurement_set_id,
-            eq_proposals_l=eq_proposals_l,
-            eq_proposals_r=eq_proposals_r,
-            intentional_flat=not (eq_proposals_l or eq_proposals_r),
+    is_empty = not (eq_proposals_l or eq_proposals_r)
+    if is_empty and suppressed_bass:
+        # Entscheidung A: Ein leerer Export muss laut Vertrag "intentional_flat" tragen.
+        # Bei unterdrueckten Bassbefunden waere das irrefuehrend -> keine KEF-Datei.
+        notes.append(
+            "filter_export_kef.json nicht geschrieben: keine Filter, Bassbefunde nur als Diagnose "
+            "(Bass-EQ ausgesetzt, nicht 'absichtlich flach')."
         )
-    except FilterExportError as exc:
-        notes.append(f"filter_export_kef.json nicht geschrieben: {exc}")
+    else:
+        try:
+            exports["filter_export_kef.json"] = build_filter_export(
+                run_id=run_id,
+                target_device="kef_ls50_wireless",
+                no_harm=do_no_harm,
+                measurement_set_id=measurement_set_id,
+                eq_proposals_l=eq_proposals_l,
+                eq_proposals_r=eq_proposals_r,
+                intentional_flat=is_empty,
+            )
+        except FilterExportError as exc:
+            notes.append(f"filter_export_kef.json nicht geschrieben: {exc}")
     if sub_result_saxx is not None:
         try:
             exports["filter_export_saxx.json"] = build_filter_export(

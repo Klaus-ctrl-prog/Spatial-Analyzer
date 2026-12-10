@@ -254,6 +254,9 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Report geschrieben nach: {args.output_dir}")
         print(f"Modenkandidaten gefunden: {len(report.mode_confirmations)}")
         print(f"EQ-Vorschlaege L: {len(report.eq_proposals_l)}, R: {len(report.eq_proposals_r)}")
+        n_bass = len(report.bass_findings_l or []) + len(report.bass_findings_r or [])
+        if report.bass_eq_suspended:
+            print(f"Bassbefunde (Diagnose, Bass-EQ ausgesetzt): {n_bass}")
         for note in report.notes:
             print(f"Hinweis: {note}")
         return 0
