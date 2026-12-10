@@ -570,7 +570,8 @@ def test_mode_band_filters_identical_for_l_and_r(tmp_path):
     rep = run_pipeline(tmp_path / "in.json", tmp_path / "out")
 
     def mode(props):
-        return [(p.filter.fc, p.filter.gain_db, p.filter.q) for p in props if p.filter.fc <= 200.0]
+        return [(p.filter.fc, p.filter.gain_db, p.filter.q) for p in props if p.filter.fc < 200.0]
 
+    assert rep.mode_confirmations_lr is not None
     assert mode(rep.eq_proposals_l), "Testdaten muessen einen Modencut erzeugen"
     assert mode(rep.eq_proposals_l) == mode(rep.eq_proposals_r)

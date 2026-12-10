@@ -357,6 +357,18 @@ class TestJointModeCuts:
         assert len(props) == 1
         assert props[0].filter.gain_db == pytest.approx(-3.5)
 
+    def test_cut_uses_mean_when_mean_below_median(self):
+        from spatial_analyzer.eq_solver import propose_joint_mode_cuts
+
+        f = np.linspace(20.0, 200.0, 181)
+        i = int(np.argmin(np.abs(f - 60.0)))
+        rows = np.zeros((3, f.size))
+        rows[:, i] = [5.0, 6.0, 7.0]
+        mean = np.zeros_like(f)
+        mean[i] = 4.0
+        props = propose_joint_mode_cuts(f, mean, rows, np.zeros_like(f), [self._conf()])
+        assert props[0].filter.gain_db == pytest.approx(-4.0)
+
     def test_no_cut_when_median_not_above_target(self):
         from spatial_analyzer.eq_solver import propose_joint_mode_cuts
 

@@ -53,7 +53,7 @@ from typing import Any
 import numpy as np
 
 from spatial_analyzer.atomic_io import atomic_write_text, sha256_of
-from spatial_analyzer.averaging import average_variant_b, energetic_mean_db, spread_metrics
+from spatial_analyzer.averaging import align_spl, average_variant_b, energetic_mean_db, spread_metrics
 from spatial_analyzer.bass_resonance import (
     evaluate_decay_against_threshold,
     find_peak_candidates,
@@ -504,17 +504,28 @@ def run_pipeline(input_path: str | Path, output_dir: str | Path) -> Report:
     # #144 (H-a/H-b): Im Modenband gemeinsame, identische Cuts fuer L und R aus
     # dem gemeinsamen Energiemittel beider Kanaele; die Breitbandkorrektur
     # oberhalb bleibt je Kanal.
-    joint_position_db = np.vstack([
-        l_data.spl_db,
-        np.array([np.interp(l_data.freq_hz, r_data.freq_hz, row) for row in r_data.spl_db]),
-    ])
-    averaged_lr = average_variant_b(joint_position_db, l_data.freq_hz, align_band_hz=REFERENCE_BAND_HZ)
+    # Pegelbasis (Review #146): alle 2N Zeilen im Referenzband angeglichen (wie
+    # Variante B); Mittel, Median und Ziel beziehen sich auf denselben Pegel.
+    joint_position_db = align_spl(
+        np.vstack([
+            l_data.spl_db,
+            np.array([np.interp(l_data.freq_hz, r_data.freq_hz, row) for row in r_data.spl_db]),
+        ]),
+        l_data.freq_hz,
+        REFERENCE_BAND_HZ,
+    )
+    averaged_lr = energetic_mean_db(joint_position_db, axis=0)
+    target_lr = absolute_target_db(
+        l_data.freq_hz,
+        float(energetic_mean_db(averaged_lr[np.newaxis, ref_band_mask_l], axis=1)[0]),
+        target_config,
+    )
     confirmations_lr = _merge_decay_confirmations(
         _confirm_mode_candidates(l_data.freq_hz, averaged_lr, joint_position_db, room, reference_ir_l),
         _confirm_mode_candidates(l_data.freq_hz, averaged_lr, joint_position_db, room, reference_ir_r),
     )
     joint_mode_cuts = propose_joint_mode_cuts(
-        l_data.freq_hz, averaged_lr, joint_position_db, target_l, confirmations_lr
+        l_data.freq_hz, averaged_lr, joint_position_db, target_lr, confirmations_lr
     )
     eq_proposals_l = [replace(p, filter=replace(p.filter)) for p in joint_mode_cuts]
     eq_proposals_l += propose_broadband_correction(
@@ -657,6 +668,7 @@ def run_pipeline(input_path: str | Path, output_dir: str | Path) -> Report:
         mode_confirmations=confirmations_l,
         mode_confirmations_l=confirmations_l,
         mode_confirmations_r=confirmations_r,
+        mode_confirmations_lr=confirmations_lr,
         sub_optimizer_result=sub_result,
         eq_proposals_l=eq_proposals_l,
         eq_proposals_r=eq_proposals_r,

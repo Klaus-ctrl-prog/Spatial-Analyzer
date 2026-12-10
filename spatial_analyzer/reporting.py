@@ -75,6 +75,8 @@ class Report:
     # Optional channel-specific confirmations; appended to preserve positional constructor compatibility.
     mode_confirmations_l: list[ModeConfirmation] | None = None
     mode_confirmations_r: list[ModeConfirmation] | None = None
+    # #144: Bestaetigungen aus dem gemeinsamen L/R-Mittel - Quelle der Modenband-Cuts.
+    mode_confirmations_lr: list[ModeConfirmation] | None = None
     # Herkunftsangaben (Analyzer-Stand, Eingabe-Hash, REW-Metadaten aus dem
     # Import). Reine Dokumentation, beeinflusst keine Berechnung.
     provenance: dict[str, Any] | None = None
@@ -107,6 +109,13 @@ class Report:
                         for c in self.mode_confirmations_r
                     ]
                     if self.mode_confirmations_r is not None else None
+                ),
+                "mode_confirmations_lr": (
+                    [
+                        {"freq_hz": c.freq_hz, "classification": c.classification, "decay_confirmed": c.decay_confirmed, "q_factor": c.q_factor}
+                        for c in self.mode_confirmations_lr
+                    ]
+                    if self.mode_confirmations_lr is not None else None
                 ),
                 "sub_optimizer": (
                     {
