@@ -56,6 +56,13 @@
   - Widersprüche und Unsicherheiten gehören zum Ergebnis und verschwinden nicht in einer scheinbar eindeutigen Gesamtdiagnose.
   - Kausalaussagen stehen nur so stark da, wie die Belege tragen: beobachtet, durch Eingriff gestützt oder mechanistisch erklärt.
   - Verbindlich ausgearbeitet ist das in Kontrollinstanz `SPEZIFIKATION.md` Abschnitt 15 (Doku-Repo).
+- **Erfolg statt Perfektion (10.12.2026, Nutzer):**
+  - Ein Raum muss nicht jede Mode beseitigen, nicht überall denselben Frequenzgang haben und nicht mathematisch perfekt sein.
+  - Erfolg heißt, die relevanten Beschwerden mit vertretbaren Eingriffen dauerhaft zu reduzieren, ohne neue Probleme zu erzeugen.
+  - Vier Aufgaben: Diagnostik, Therapieplanung, Therapiekontrolle, Prävention.
+  - Jede Maßnahme braucht eine Akte: Ausgangszustand, Begründung, gemessener Erfolg, bei Bedarf eine spätere Stabilitätsbewertung.
+  - Jede Diagnose führt ihren Belastbarkeitsnachweis mit.
+  - Ausgearbeitet in Kontrollinstanz `SPEZIFIKATION.md` Abschnitt 16 (Doku-Repo).
 - **Grenzen der Analogie:**
   - Eine „Diagnose“ ist hier eine belegte Hypothese mit Status (nachgewiesen, Hinweis, widerlegt, nicht beurteilbar), keine Gewissheit.
   - Was die Messung nicht beobachten kann, bleibt offen. Kein Werkzeug erzeugt fehlende physikalische Information.
