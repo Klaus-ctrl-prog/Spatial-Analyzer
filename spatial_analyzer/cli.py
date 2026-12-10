@@ -88,6 +88,18 @@ def build_parser() -> argparse.ArgumentParser:
         help="Raummasse in m (optional, z. B. 5.72 3.72 2.40)",
     )
     rew_import.add_argument("--base-url", default=None, help="REW-API-Adresse (Standard: http://localhost:4735)")
+    rew_import.add_argument(
+        "--aba-zustand",
+        choices=["B"],
+        default=None,
+        help="Rev. 49: Block-3-Messungen im Zustand B importieren (B_L/B_R als l/r, B_LR an P01 als lr)",
+    )
+    rew_import.add_argument(
+        "--t-e0",
+        type=float,
+        default=None,
+        help="Wiederholstreuung T_E0 in dB fuer das Urteil der L+R-Summenpruefung (ohne: Status OFFEN)",
+    )
 
     probe = subparsers.add_parser(
         "timing-probe",
@@ -129,14 +141,21 @@ def _run_timing_probe(mdat_paths: list[str], out: str | None, base_url: str | No
     return 2 if report["verdict"] == "WIDERSPRUCH" else 0
 
 
-def _run_import_rew(manifest: str, output: str, room: list[float] | None, base_url: str | None) -> int:
+def _run_import_rew(
+    manifest: str,
+    output: str,
+    room: list[float] | None,
+    base_url: str | None,
+    aba_state: str | None = None,
+    t_e0_db: float | None = None,
+) -> int:
     from spatial_analyzer.rew_client import DEFAULT_BASE_URL, ReadOnlyRewClient, RewApiError
     from spatial_analyzer.rew_import import RewImportError, import_from_manifest, import_warnings
 
     client = ReadOnlyRewClient(base_url=base_url or DEFAULT_BASE_URL, timeout_s=60.0)
     try:
         room_dims = (float(room[0]), float(room[1]), float(room[2])) if room else None
-        result = import_from_manifest(manifest, output, client, room_dims)
+        result = import_from_manifest(manifest, output, client, room_dims, aba_state, t_e0_db)
     except (RewImportError, RewApiError) as exc:
         print(f"Import nicht moeglich: {exc}")
         return 1
@@ -148,7 +167,7 @@ def _run_import_rew(manifest: str, output: str, room: list[float] | None, base_u
     except (OSError, ValueError):
         manifest_data = {}
     # dict.fromkeys: gleiche Befunde aus Manifest und Live-Pruefung nur einmal ausgeben.
-    all_warnings = import_warnings(manifest_data) + list(result["provenance"].get("metadata_warnings", []))
+    all_warnings = import_warnings(manifest_data, aba_state) + list(result["provenance"].get("metadata_warnings", []))
     for warning in dict.fromkeys(all_warnings):
         print(f"Hinweis: {warning}")
     return 0
@@ -269,7 +288,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.command == "import-rew":
-        return _run_import_rew(args.manifest, args.output, args.room, args.base_url)
+        return _run_import_rew(args.manifest, args.output, args.room, args.base_url, args.aba_zustand, args.t_e0)
 
     if args.command == "timing-probe":
         return _run_timing_probe(args.mdat, args.out, args.base_url)

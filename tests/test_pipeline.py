@@ -412,7 +412,8 @@ class TestRunPipelineLrSumCheck:
         report = run_pipeline(tmp_path / "in.json", tmp_path / "out")
         check = report.lr_sum_check
         assert check is not None
-        assert check["band_hz"] == [20.0, 80.0]
+        assert check["band_hz"] == [30.0, 150.0]  # Rev. 49
+        assert check["status"] == "OFFEN"  # ohne T_E0 kein Urteil
         assert check["n_points"] > 5
         assert check["rmse_db"] < 0.1
         html = (tmp_path / "out" / "report.html").read_text(encoding="utf-8")
@@ -429,7 +430,8 @@ class TestRunPipelineLrSumCheck:
         del positions[0]["l"]["phase_deg"]
         _write_input(tmp_path / "in.json", positions)
         report = run_pipeline(tmp_path / "in.json", tmp_path / "out")
-        assert report.lr_sum_check is None
+        assert report.lr_sum_check["status"] == "UEBERSPRUNGEN"
+        assert "NICHT BEWERTBAR" in report.lr_sum_check["grund"]
         assert any("Summen-Konsistenzpruefung uebersprungen" in n and "Phase" in n for n in report.notes)
 
     def test_lr_on_other_position_is_ignored_with_warning(self, tmp_path):
