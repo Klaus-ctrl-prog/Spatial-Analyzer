@@ -31,7 +31,9 @@ def _no_harm(**kw):
     phase = np.deg2rad(180.0 + np.array([0.0, -5.0, 5.0]))[:, None]
     l_c = np.ones((3, freq.size), dtype=np.complex128)
     r_c = 0.5 * np.exp(1j * phase) * np.ones((3, freq.size))
-    kw.setdefault("target_db", np.full(freq.size, -10.0))  # L 0 dB, R -6 dB: beide liegen ueber dem Ziel, der Cut hilft an allen Positionen (B2)
+    # L, R und die L+R-Summe (-6 dB) liegen ueber ihren Zielen (L/R -20 dB, L+R -13,98 dB):
+    # der Cut hilft ueberall (#142; bis #142 -10 dB, die Summe lag damals unter ihrem Ziel).
+    kw.setdefault("target_db", np.full(freq.size, -20.0))
     return validate_no_harm(freq, ["p1", "p2", "p3"], l_c, r_c, FILTERS, FILTERS, **kw)
 
 
@@ -93,7 +95,7 @@ def test_default_check_is_released():
 
 @pytest.mark.parametrize("kw", [
     {"tolerance_db": 1e9},
-    {"local_tolerance_db": 1e9},
+    {"position_tolerance_db": 1e9},  # bis #142: local_tolerance_db (Kriterium entfallen)
     {"target_tolerance_db": 1e9},
     {"tolerance_db": 0.4},  # auch strenger ist "nicht Standard" -> keine Freigabe
     {"min_positions": 1},

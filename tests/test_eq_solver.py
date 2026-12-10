@@ -165,18 +165,55 @@ class TestValidateNoHarm:
         assert result.status is NoHarmStatus.SAFE
         assert result.spread_after_db == pytest.approx(result.spread_before_db, abs=1e-9)
 
-    def test_narrowband_resonance_is_caught_by_local_criterion(self):
-        # Schmalbandiger Boost auf R: der globale Mittelwert bleibt unter der
-        # globalen Toleranz, die Streuung steigt aber an EINER Frequenz stark.
+    def test_narrow_boost_is_judged_by_position_rms_not_local_spread(self):
+        """#142: Bis dahin blockierte das frequenzlokale Streuungskriterium eine schmale
+        Anhebung (+6 dB, Q 20). K3 bewertet die RMS-Zielabweichung je Position und Band;
+        so schmal bleibt sie unter der Grenze. Bewusst in Kauf genommen: propose_mode_cuts
+        hebt im Modenband nie an, die Breitbandkorrektur nur mit Q <= DEFAULT_MAX_BROADBAND_Q."""
         freq = np.geomspace(20.0, 200.0, 400)
         l_complex, r_complex = _near_cancellation_setup(freq)
         narrow = [PeakingFilter(type="peq", fc=100.0, gain_db=6.0, q=20.0)]
-        result = validate_no_harm(freq, ["p1", "p2", "p3"], l_complex, r_complex, [], narrow)
-        assert result.spread_after_db - result.spread_before_db <= 0.5  # global unauffaellig
-        assert result.max_local_spread_increase_db > 2.0
-        assert result.max_local_spread_increase_hz == pytest.approx(100.0, rel=0.1)
+        result = validate_no_harm(freq, ["p1", "p2", "p3"], l_complex, r_complex, [], narrow,
+                                  target_db=np.full(freq.size, -10.0))
+        assert result.max_local_spread_increase_db > 2.0  # wird weiter berichtet
+        assert "lokal" not in result.reason
+        assert result.max_position_dev_increase_db <= 1.0
+
+    def test_harmful_boost_is_caught_by_position_criterion(self):
+        freq = np.geomspace(20.0, 200.0, 400)
+        l_complex, r_complex = _near_cancellation_setup(freq)
+        wide = [PeakingFilter(type="peq", fc=80.0, gain_db=9.0, q=1.0)]
+        result = validate_no_harm(freq, ["p1", "p2", "p3"], l_complex, r_complex, [], wide,
+                                  target_db=np.full(freq.size, -10.0))
         assert result.status is NoHarmStatus.UNSAFE
-        assert "lokal" in result.reason
+        assert "Position" in result.reason
+        assert result.max_position_dev_increase_db > 1.0
+
+    def test_local_spread_alone_no_longer_blocks(self):
+        """#142 / ISM-Blindtest Stufe 4: ein kleiner Cut schiebt die L+R-Summe einer Position
+        in eine Ausloeschung; die Streuung je Frequenz steigt stark, die Zielabweichung der
+        Position ueber das Band kaum."""
+        freq = np.geomspace(20.0, 500.0, 2000)
+        n = 4
+        l_complex = np.ones((n, freq.size), dtype=np.complex128)
+        r_amp = np.array([1.122, 0.3, 0.3, 0.3])[:, None]  # p0: R +1 dB, gegenphasig
+        r_phase = np.deg2rad(np.array([180.0, 0.0, 10.0, -10.0]))[:, None]
+        r_complex = r_amp * np.exp(1j * r_phase) * np.ones((n, freq.size))
+        small = [PeakingFilter(type="peq", fc=100.0, gain_db=-1.0, q=8.0)]
+        result = validate_no_harm(freq, [f"p{i}" for i in range(n)], l_complex, r_complex, [], small,
+                                  target_db=np.full(freq.size, 0.0))
+        assert result.max_local_spread_increase_db > 10.0  # altes Kriterium haette blockiert
+        assert result.max_position_dev_increase_db < 1.0
+        assert result.status is NoHarmStatus.SAFE, result.reason
+
+    def test_filter_outside_checked_range_is_inconclusive(self):
+        freq = np.geomspace(20.0, 200.0, 400)
+        l_complex, r_complex = _near_cancellation_setup(freq)
+        far = [PeakingFilter(type="peq", fc=1000.0, gain_db=-3.0, q=2.0)]
+        result = validate_no_harm(freq, ["p1", "p2", "p3"], l_complex, r_complex, far, far,
+                                  target_db=np.full(freq.size, -10.0))
+        assert result.status is NoHarmStatus.INCONCLUSIVE
+        assert "ungeprueft" in result.reason
 
     def test_target_deviation_increase_is_unsafe(self):
         freq = np.linspace(50.0, 200.0, 40)
