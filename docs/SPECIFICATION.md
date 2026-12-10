@@ -63,6 +63,17 @@
   - Jede Maßnahme braucht eine Akte: Ausgangszustand, Begründung, gemessener Erfolg, bei Bedarf eine spätere Stabilitätsbewertung.
   - Jede Diagnose führt ihren Belastbarkeitsnachweis mit.
   - Ausgearbeitet in Kontrollinstanz `SPEZIFIKATION.md` Abschnitt 16 (Doku-Repo).
+- **Forschungsziel und Fehlerasymmetrie (10.12.2026, Nutzer):**
+  - Ziel ist, die Wechselwirkungen zwischen Raum, Quellen und Hörposition so weit zu verstehen, dass gezielte und überprüfbare Verbesserungen möglich werden. Den Raum anhand seiner Symptome zu korrigieren ist nicht das Ziel.
+  - Leitfrage je Problem:
+    1. Welche Systembedingungen erzeugen es?
+    2. Wodurch wird es messbar?
+    3. Welche Auswirkung hat es?
+    4. Welcher Eingriff verändert es nachweislich?
+  - Der Analyzer soll nicht möglichst viele Probleme finden. Er soll möglichst zuverlässig verhindern, dass das Falsche behandelt wird. Die erste Prüfgröße der Validierung ist deshalb die Fehlbehandlungsrate.
+  - Eine Diagnose erklärt den Ist-Zustand. Eine Prognose ist eine eingefrorene, überprüfbare Aussage über einen künftigen Zustand. Erst die Intervention mit Messung entscheidet.
+  - Wo die Modelle verlässlich sind, lernt der Analyzer nur aus eingefrorenen Prognosen. Eigene Vorhersagen sind nie Belege.
+  - Ausgearbeitet in Kontrollinstanz `SPEZIFIKATION.md` Abschnitt 17 und `MODELLREGISTER.md` (Doku-Repo).
 - **Grenzen der Analogie:**
   - Eine „Diagnose“ ist hier eine belegte Hypothese mit Status (nachgewiesen, Hinweis, widerlegt, nicht beurteilbar), keine Gewissheit.
   - Was die Messung nicht beobachten kann, bleibt offen. Kein Werkzeug erzeugt fehlende physikalische Information.
