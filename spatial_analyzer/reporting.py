@@ -19,7 +19,7 @@ from typing import Any
 import numpy as np
 
 from spatial_analyzer.atomic_io import atomic_write_text
-from spatial_analyzer.eq_solver import EqProposal, ModeConfirmation, NoHarmResult, NoHarmStatus
+from spatial_analyzer.eq_solver import EqProposal, ModeConfirmation, ModeFinding, NoHarmResult, NoHarmStatus
 from spatial_analyzer.sub_optimizer import SubOptimizerResult
 
 
@@ -75,6 +75,10 @@ class Report:
     # Optional channel-specific confirmations; appended to preserve positional constructor compatibility.
     mode_confirmations_l: list[ModeConfirmation] | None = None
     mode_confirmations_r: list[ModeConfirmation] | None = None
+    # Entscheidung A (10.12.2026): Bassbefunde als Diagnose statt EQ-Vorschlag.
+    bass_eq_suspended: bool = False
+    bass_findings_l: list[ModeFinding] | None = None
+    bass_findings_r: list[ModeFinding] | None = None
     # Herkunftsangaben (Analyzer-Stand, Eingabe-Hash, REW-Metadaten aus dem
     # Import). Reine Dokumentation, beeinflusst keine Berechnung.
     provenance: dict[str, Any] | None = None
@@ -124,6 +128,15 @@ class Report:
                 ),
             },
             "konsistenzpruefung": {"lr_summe": self.lr_sum_check},
+            "diagnose_bass": {
+                "bass_eq_ausgesetzt": self.bass_eq_suspended,
+                "hinweis": (
+                    "Diagnose, kein Filtervorschlag (Entscheidung A, #144): Ueberhoehung gegen die "
+                    "Zielkurve im Energiemittel; meets_cut_rules ist keine Freigabe und kein Nutzennachweis."
+                ),
+                "befunde_l": [_finding_to_dict(f) for f in (self.bass_findings_l or [])],
+                "befunde_r": [_finding_to_dict(f) for f in (self.bass_findings_r or [])],
+            },
             "empfehlungen": {
                 "freigabe": release_banner(self.do_no_harm)[1],
                 "freigabe_status": (
@@ -158,6 +171,17 @@ def release_banner(result: NoHarmResult | None) -> tuple[str, str]:
     if result.status is NoHarmStatus.UNSAFE:
         return "release-unsafe", "NICHT FREIGEGEBEN / UNSAFE - Schaden erkannt: " + result.reason
     return "release-inconclusive", "UNGEPRUEFT / NICHT FREIGEGEBEN (INCONCLUSIVE): " + result.reason
+
+
+def _finding_to_dict(f: ModeFinding) -> dict[str, Any]:
+    return {
+        "freq_hz": f.freq_hz,
+        "ueberhoehung_db": f.excess_db,
+        "classification": f.classification,
+        "decay_confirmed": f.decay_confirmed,
+        "meets_cut_rules": f.meets_cut_rules,
+        "meaning": f.meaning.value,
+    }
 
 
 def _proposal_to_dict(p: EqProposal) -> dict[str, Any]:

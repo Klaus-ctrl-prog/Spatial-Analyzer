@@ -30,6 +30,11 @@ from spatial_analyzer.models import FieldMeaning
 DEFAULT_MODE_BAND_HZ = (20.0, 200.0)
 DEFAULT_MAX_MODE_CUT_DB = 9.0
 DEFAULT_MAX_MODE_Q = 8.0
+# Entscheidung A (Nutzer, 10.12.2026; #144, ISM-Blindtest Stufe 5/6): Der Bass wird
+# zunaechst nur diagnostiziert. Modenband-Cuts werden nicht als EQ vorgeschlagen oder
+# exportiert, bis eine Behandlungsmethode mit nachgewiesenem Nutzen vorliegt (eigene
+# Vorab-Festlegung). Die Befunde stehen als Diagnose im Bericht (`describe_mode_findings`).
+BASS_MODE_EQ_ENABLED = False
 DEFAULT_MAX_BROADBAND_Q = 2.0
 DEFAULT_MAX_BROADBAND_GAIN_DB = 6.0
 # Externe Testdaten B3 (09.12.2026): Anhebungen nur bis 5 kHz. Darueber ist die
@@ -141,6 +146,57 @@ def propose_mode_cuts(
             )
         )
     return proposals
+
+
+@dataclass
+class ModeFinding:
+    """Diagnose (kein Filtervorschlag): bestaetigungsfaehiger Bassbefund im Modenband."""
+
+    freq_hz: float
+    excess_db: float  # Energiemittel minus Zielkurve an freq_hz
+    classification: str
+    decay_confirmed: bool | None
+    meets_cut_rules: bool  # wuerde die Regeln von propose_mode_cuts erfuellen (nur Information)
+    meaning: FieldMeaning = FieldMeaning.MODEL
+
+
+def describe_mode_findings(
+    freq_hz: np.ndarray,
+    averaged_spl_db: np.ndarray,
+    target_spl_db: np.ndarray,
+    confirmations: list[ModeConfirmation],
+    band_hz: tuple[float, float] = DEFAULT_MODE_BAND_HZ,
+) -> list[ModeFinding]:
+    """Bassbefunde im Modenband als Diagnose, ohne Gain/Q (Entscheidung A).
+
+    Enthaelt jeden Kandidaten im Band, auch unbestaetigte; `meets_cut_rules`
+    sagt nur, ob die Regeln von `propose_mode_cuts` erfuellt waeren. Das ist
+    keine Freigabe und kein Nutzennachweis.
+    """
+    freq_hz = np.asarray(freq_hz, dtype=np.float64)
+    averaged_spl_db = np.asarray(averaged_spl_db, dtype=np.float64)
+    target_spl_db = np.asarray(target_spl_db, dtype=np.float64)
+    findings: list[ModeFinding] = []
+    for conf in confirmations:
+        if not (band_hz[0] <= conf.freq_hz <= band_hz[1]):
+            continue
+        idx = int(np.argmin(np.abs(freq_hz - conf.freq_hz)))
+        excess_db = float(averaged_spl_db[idx] - target_spl_db[idx])
+        meets = (
+            conf.classification in ("mode_candidate", "mode_candidate_unmodeled")
+            and conf.decay_confirmed is True
+            and excess_db > 0
+        )
+        findings.append(
+            ModeFinding(
+                freq_hz=conf.freq_hz,
+                excess_db=excess_db,
+                classification=conf.classification,
+                decay_confirmed=conf.decay_confirmed,
+                meets_cut_rules=meets,
+            )
+        )
+    return findings
 
 
 def propose_broadband_correction(

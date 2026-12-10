@@ -70,7 +70,11 @@ class TestRunPipeline:
 
         assert report.room_dimensions_m == (5.72, 3.72, 2.40)
 
-    def test_consistent_confirmed_mode_yields_cut_proposal(self, tmp_path):
+    def test_consistent_confirmed_mode_yields_cut_proposal(self, tmp_path, monkeypatch):
+        # Prueft die Cut-Regeln bei eingeschaltetem Bass-EQ (Standard: aus, Entscheidung A).
+        from spatial_analyzer import pipeline
+
+        monkeypatch.setattr(pipeline, "BASS_MODE_EQ_ENABLED", True)
         input_path = tmp_path / "input.json"
         _write_synthetic_input(input_path)
         report = run_pipeline(input_path, tmp_path / "out")
@@ -553,3 +557,17 @@ class TestSinglePosition:
         assert data is not None
         assert not [w for w in recwarn if "Mean of empty slice" in str(w.message)]
 
+
+def test_bass_eq_suspended_by_default_reports_diagnosis(tmp_path):
+    """Entscheidung A (#144): keine Modenband-Filter in eq_proposals, Befund als Diagnose ohne Gain/Q."""
+    _write_synthetic_input(tmp_path / "in.json")
+    rep = run_pipeline(tmp_path / "in.json", tmp_path / "out")
+    assert all(p.filter.fc > 200.0 for p in rep.eq_proposals_l + rep.eq_proposals_r)
+    assert rep.bass_eq_suspended is True
+    hit = min(rep.bass_findings_l, key=lambda f: abs(f.freq_hz - 60.0))
+    assert abs(hit.freq_hz - 60.0) < 5.0 and hit.excess_db > 0 and hit.meets_cut_rules
+    data = json.loads((tmp_path / "out" / "report.json").read_text(encoding="utf-8"))
+    diag = data["diagnose_bass"]
+    assert diag["bass_eq_ausgesetzt"] is True
+    assert diag["befunde_l"] and not any(k in diag["befunde_l"][0] for k in ("gain_db", "q"))
+    assert any("Bass-EQ ausgesetzt" in n for n in rep.notes)

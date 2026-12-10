@@ -65,6 +65,8 @@ from spatial_analyzer.eq_solver import (
     ModeConfirmation,
     NoHarmStatus,
     inconclusive_result,
+    BASS_MODE_EQ_ENABLED,
+    describe_mode_findings,
     propose_broadband_correction,
     propose_mode_cuts,
     validate_no_harm,
@@ -482,11 +484,22 @@ def run_pipeline(input_path: str | Path, output_dir: str | Path) -> Report:
     comb_filter_freqs_l = [c.freq_hz for c in confirmations_l if c.classification == "comb_filter_candidate"]
     comb_filter_freqs_r = [c.freq_hz for c in confirmations_r if c.classification == "comb_filter_candidate"]
 
-    eq_proposals_l = propose_mode_cuts(l_data.freq_hz, averaged_l, target_l, confirmations_l)
+    # Entscheidung A (10.12.2026, #144): Modenband nur als Diagnose; Cuts nur, wenn
+    # BASS_MODE_EQ_ENABLED (Standard aus). Breitbandkorrektur und Gate unveraendert.
+    bass_findings_l = describe_mode_findings(l_data.freq_hz, averaged_l, target_l, confirmations_l)
+    bass_findings_r = describe_mode_findings(r_data.freq_hz, averaged_r, target_r, confirmations_r)
+    if BASS_MODE_EQ_ENABLED:
+        eq_proposals_l = propose_mode_cuts(l_data.freq_hz, averaged_l, target_l, confirmations_l)
+        eq_proposals_r = propose_mode_cuts(r_data.freq_hz, averaged_r, target_r, confirmations_r)
+    else:
+        eq_proposals_l, eq_proposals_r = [], []
+        notes.append(
+            "Bass-EQ ausgesetzt (Entscheidung A, #144): Modenband-Befunde stehen als Diagnose "
+            "unter diagnose_bass, nicht als Filtervorschlag."
+        )
     eq_proposals_l += propose_broadband_correction(
         l_data.freq_hz, averaged_l, target_l, excluded_freqs_hz=comb_filter_freqs_l
     )
-    eq_proposals_r = propose_mode_cuts(r_data.freq_hz, averaged_r, target_r, confirmations_r)
     eq_proposals_r += propose_broadband_correction(
         r_data.freq_hz, averaged_r, target_r, excluded_freqs_hz=comb_filter_freqs_r
     )
@@ -623,6 +636,9 @@ def run_pipeline(input_path: str | Path, output_dir: str | Path) -> Report:
         mode_confirmations=confirmations_l,
         mode_confirmations_l=confirmations_l,
         mode_confirmations_r=confirmations_r,
+        bass_eq_suspended=not BASS_MODE_EQ_ENABLED,
+        bass_findings_l=bass_findings_l,
+        bass_findings_r=bass_findings_r,
         sub_optimizer_result=sub_result,
         eq_proposals_l=eq_proposals_l,
         eq_proposals_r=eq_proposals_r,
