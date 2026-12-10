@@ -143,6 +143,66 @@ def propose_mode_cuts(
     return proposals
 
 
+def propose_joint_mode_cuts(
+    freq_hz: np.ndarray,
+    joint_averaged_spl_db: np.ndarray,
+    joint_position_spl_db: np.ndarray,
+    target_spl_db: np.ndarray,
+    confirmations: list[ModeConfirmation],
+    band_hz: tuple[float, float] = DEFAULT_MODE_BAND_HZ,
+    max_cut_db: float = DEFAULT_MAX_MODE_CUT_DB,
+    max_q: float = DEFAULT_MAX_MODE_Q,
+    default_q: float = 4.0,
+) -> list[EqProposal]:
+    """Gemeinsame L/R-Cuts im Modenband (Spatial-Analyzer #144, Hypothesen H-a/H-b).
+
+    H-a: Die Vorschlaege gelten fuer L UND R identisch; abgeleitet aus dem
+    gemeinsamen Energiemittel beider Kanaele ueber alle Positionen
+    (`joint_averaged_spl_db`). Identische Filter wirken auf L, R und L+R gleich
+    und lassen das Phasenverhaeltnis der Kanaele in der Summe unveraendert
+    (ISM-Blindtest Stufe 5: getrennte L/R-Filter verletzten K3 meist erst in L+R).
+
+    H-b: Cut-Hoehe = -min(Ueberhoehung im Energiemittel; Median der
+    Einzel-Ueberhoehungen aller Positionszeilen (L und R); max_cut_db).
+    Ist der Median <= 0 (die Spitze traegt nur an wenigen Positionen), entfaellt
+    der Cut. Bestaetigungsregeln wie `propose_mode_cuts`.
+    """
+    freq_hz = np.asarray(freq_hz, dtype=np.float64)
+    joint_averaged_spl_db = np.asarray(joint_averaged_spl_db, dtype=np.float64)
+    joint_position_spl_db = np.atleast_2d(np.asarray(joint_position_spl_db, dtype=np.float64))
+    target_spl_db = np.asarray(target_spl_db, dtype=np.float64)
+
+    proposals: list[EqProposal] = []
+    for conf in confirmations:
+        if not (band_hz[0] <= conf.freq_hz <= band_hz[1]):
+            continue
+        if conf.classification not in ("mode_candidate", "mode_candidate_unmodeled"):
+            continue
+        if conf.decay_confirmed is not True:
+            continue
+
+        idx = int(np.argmin(np.abs(freq_hz - conf.freq_hz)))
+        excess_mean_db = float(joint_averaged_spl_db[idx] - target_spl_db[idx])
+        excess_median_db = float(np.median(joint_position_spl_db[:, idx] - target_spl_db[idx]))
+        excess_db = min(excess_mean_db, excess_median_db)
+        if excess_db <= 0:
+            continue
+
+        gain_db = -min(excess_db, max_cut_db)
+        q = min(conf.q_factor, max_q) if conf.q_factor else default_q
+        proposals.append(
+            EqProposal(
+                filter=PeakingFilter(type="peq", fc=conf.freq_hz, gain_db=gain_db, q=q),
+                reason=(
+                    f"Raeumlich konsistente, abklingbestaetigte Mode bei {conf.freq_hz:.1f} Hz "
+                    f"(gemeinsames L/R-Mittel {excess_mean_db:.1f} dB, Median der Positionen "
+                    f"{excess_median_db:.1f} dB ueber Zielkurve) - Cut-only, identisch fuer L und R."
+                ),
+            )
+        )
+    return proposals
+
+
 def propose_broadband_correction(
     freq_hz: np.ndarray,
     averaged_spl_db: np.ndarray,

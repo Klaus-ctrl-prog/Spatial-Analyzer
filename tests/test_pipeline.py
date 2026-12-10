@@ -528,9 +528,9 @@ def test_pipeline_uses_each_channels_own_reference_impulse_response(tmp_path, mo
     _write_input(tmp_path / "in.json", positions)
     pipeline.run_pipeline(tmp_path / "in.json", tmp_path / "out")
 
-    assert len(seen) == 2
-    assert seen[0]["samples"] == [0.0, 1.0, 0.0]
-    assert seen[1]["samples"] == [0.0, 2.0, 0.0]
+    # je Kanal (L, R) und fuer das gemeinsame L/R-Mittel (#144) je einmal mit der IR von L und von R
+    assert len(seen) == 4
+    assert [s["samples"] for s in seen] == [[0.0, 1.0, 0.0], [0.0, 2.0, 0.0]] * 2
 
 
 class TestSinglePosition:
@@ -553,3 +553,24 @@ class TestSinglePosition:
         assert data is not None
         assert not [w for w in recwarn if "Mean of empty slice" in str(w.message)]
 
+
+def test_mode_band_filters_identical_for_l_and_r(tmp_path):
+    """#144 (H-a): Im Modenband stehen in eq_proposals_l und _r dieselben Filter,
+    auch wenn die Spitzen der Kanaele verschieden hoch sind (getrennt je Kanal
+    ergaeben sich verschiedene Cut-Hoehen)."""
+    freq = np.linspace(20.0, 2000.0, 400)
+    positions = []
+    for k in range(4):
+        pos = _synthetic_position("sofa_mitte" if k == 0 else f"p{k}", with_ir=(k == 0))
+        pos["r"]["spl_db"] = (70.0 + 4.0 / (1.0 + ((freq - 60.0) / 3.0) ** 2)).tolist()
+        if k == 0:
+            pos["r"]["impulse_response"] = pos["l"]["impulse_response"]
+        positions.append(pos)
+    _write_input(tmp_path / "in.json", positions)
+    rep = run_pipeline(tmp_path / "in.json", tmp_path / "out")
+
+    def mode(props):
+        return [(p.filter.fc, p.filter.gain_db, p.filter.q) for p in props if p.filter.fc <= 200.0]
+
+    assert mode(rep.eq_proposals_l), "Testdaten muessen einen Modencut erzeugen"
+    assert mode(rep.eq_proposals_l) == mode(rep.eq_proposals_r)

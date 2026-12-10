@@ -332,3 +332,61 @@ class TestNoHarmBinding:
             result.checked_scope = CHECKED_SCOPE_NONE
         with pytest.raises(dataclasses.FrozenInstanceError):
             result.status = NoHarmStatus.UNSAFE
+
+
+class TestJointModeCuts:
+    """#144 (H-a/H-b): gemeinsame, identische L/R-Cuts im Modenband."""
+
+    @staticmethod
+    def _conf(freq=60.0, decay=True):
+        from spatial_analyzer.eq_solver import ModeConfirmation
+
+        return ModeConfirmation(freq_hz=freq, classification="mode_candidate", decay_confirmed=decay, q_factor=5.0)
+
+    def test_cut_is_min_of_mean_and_median_excess(self):
+        from spatial_analyzer.eq_solver import propose_joint_mode_cuts
+
+        f = np.linspace(20.0, 200.0, 181)
+        target = np.zeros_like(f)
+        i = int(np.argmin(np.abs(f - 60.0)))
+        rows = np.zeros((4, f.size))
+        rows[:, i] = [2.0, 3.0, 4.0, 12.0]  # Median 3,5 dB, Mittel hoeher
+        mean = np.zeros_like(f)
+        mean[i] = 8.0
+        props = propose_joint_mode_cuts(f, mean, rows, target, [self._conf()])
+        assert len(props) == 1
+        assert props[0].filter.gain_db == pytest.approx(-3.5)
+
+    def test_no_cut_when_median_not_above_target(self):
+        from spatial_analyzer.eq_solver import propose_joint_mode_cuts
+
+        f = np.linspace(20.0, 200.0, 181)
+        i = int(np.argmin(np.abs(f - 60.0)))
+        rows = np.zeros((5, f.size))
+        rows[:, i] = [-2.0, -1.0, 0.0, 9.0, 12.0]  # Spitze nur an zwei Positionen
+        mean = np.zeros_like(f)
+        mean[i] = 6.0
+        assert propose_joint_mode_cuts(f, mean, rows, np.zeros_like(f), [self._conf()]) == []
+
+    def test_respects_confirmation_rules_and_max_cut(self):
+        from spatial_analyzer.eq_solver import DEFAULT_MAX_MODE_CUT_DB, propose_joint_mode_cuts
+
+        f = np.linspace(20.0, 200.0, 181)
+        i = int(np.argmin(np.abs(f - 60.0)))
+        rows = np.zeros((3, f.size))
+        rows[:, i] = 20.0
+        mean = rows[0].copy()
+        assert propose_joint_mode_cuts(f, mean, rows, np.zeros_like(f), [self._conf(decay=None)]) == []
+        props = propose_joint_mode_cuts(f, mean, rows, np.zeros_like(f), [self._conf()])
+        assert props[0].filter.gain_db == pytest.approx(-DEFAULT_MAX_MODE_CUT_DB)
+
+
+def test_merge_decay_confirmations():
+    from spatial_analyzer.eq_solver import ModeConfirmation
+    from spatial_analyzer.pipeline import _merge_decay_confirmations
+
+    def c(d):
+        return ModeConfirmation(freq_hz=50.0, classification="mode_candidate", decay_confirmed=d)
+
+    got = _merge_decay_confirmations([c(True), c(False), c(None), c(None)], [c(None), c(None), c(False), c(None)])
+    assert [g.decay_confirmed for g in got] == [True, False, False, None]

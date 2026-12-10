@@ -45,7 +45,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -66,7 +66,7 @@ from spatial_analyzer.eq_solver import (
     NoHarmStatus,
     inconclusive_result,
     propose_broadband_correction,
-    propose_mode_cuts,
+    propose_joint_mode_cuts,
     validate_no_harm,
 )
 from spatial_analyzer.exporters import export_kefplayer_json, export_rew_generic_eq_txt
@@ -330,6 +330,25 @@ def _confirm_mode_candidates(
     return confirmations
 
 
+def _merge_decay_confirmations(
+    via_l: list[ModeConfirmation], via_r: list[ModeConfirmation]
+) -> list[ModeConfirmation]:
+    """Gemeinsame Kandidaten (#144): Kandidaten und Klassifikation stammen aus
+    demselben gemeinsamen L/R-Mittel; abklingbestaetigt, wenn die
+    Referenz-IR von L ODER R die Mode bestaetigt (None nur, wenn beide None)."""
+    merged: list[ModeConfirmation] = []
+    for a, b in zip(via_l, via_r, strict=True):
+        decays = (a.decay_confirmed, b.decay_confirmed)
+        if True in decays:
+            decay: bool | None = True
+        elif False in decays:
+            decay = False
+        else:
+            decay = None
+        merged.append(replace(a, decay_confirmed=decay))
+    return merged
+
+
 def _collect_measurement_notes(positions: list[dict[str, Any]]) -> list[MeasurementNote]:
     """Liest das optionale `notes`-Feld pro Position und pro Kanal
     (`l`/`r`/`sub`) aus der Eingabe-JSON ein - der vom Nutzer in REW
@@ -482,11 +501,26 @@ def run_pipeline(input_path: str | Path, output_dir: str | Path) -> Report:
     comb_filter_freqs_l = [c.freq_hz for c in confirmations_l if c.classification == "comb_filter_candidate"]
     comb_filter_freqs_r = [c.freq_hz for c in confirmations_r if c.classification == "comb_filter_candidate"]
 
-    eq_proposals_l = propose_mode_cuts(l_data.freq_hz, averaged_l, target_l, confirmations_l)
+    # #144 (H-a/H-b): Im Modenband gemeinsame, identische Cuts fuer L und R aus
+    # dem gemeinsamen Energiemittel beider Kanaele; die Breitbandkorrektur
+    # oberhalb bleibt je Kanal.
+    joint_position_db = np.vstack([
+        l_data.spl_db,
+        np.array([np.interp(l_data.freq_hz, r_data.freq_hz, row) for row in r_data.spl_db]),
+    ])
+    averaged_lr = average_variant_b(joint_position_db, l_data.freq_hz, align_band_hz=REFERENCE_BAND_HZ)
+    confirmations_lr = _merge_decay_confirmations(
+        _confirm_mode_candidates(l_data.freq_hz, averaged_lr, joint_position_db, room, reference_ir_l),
+        _confirm_mode_candidates(l_data.freq_hz, averaged_lr, joint_position_db, room, reference_ir_r),
+    )
+    joint_mode_cuts = propose_joint_mode_cuts(
+        l_data.freq_hz, averaged_lr, joint_position_db, target_l, confirmations_lr
+    )
+    eq_proposals_l = [replace(p, filter=replace(p.filter)) for p in joint_mode_cuts]
     eq_proposals_l += propose_broadband_correction(
         l_data.freq_hz, averaged_l, target_l, excluded_freqs_hz=comb_filter_freqs_l
     )
-    eq_proposals_r = propose_mode_cuts(r_data.freq_hz, averaged_r, target_r, confirmations_r)
+    eq_proposals_r = [replace(p, filter=replace(p.filter)) for p in joint_mode_cuts]
     eq_proposals_r += propose_broadband_correction(
         r_data.freq_hz, averaged_r, target_r, excluded_freqs_hz=comb_filter_freqs_r
     )
