@@ -314,6 +314,12 @@ class BlockSpec:
     port_state: str
     sweep_hint: str
     description: str
+    # Kanalkonfiguration (raum_akustik.md Rev. 49/49b, Punkt 20): Kanal der A-B-A-Folge,
+    # zusaetzliche Kanaele nur fuer Zustand B, und Positionen mit L+R-Kontrollsweep.
+    aba_channels: tuple[str, ...] = ()
+    b_extra_channels: tuple[str, ...] = ()
+    lr_control_positions: tuple[str, ...] = ()
+    start_notes: tuple[str, ...] = ()
 
 
 BLOCKS: dict[int, BlockSpec] = {
@@ -330,6 +336,13 @@ BLOCKS: dict[int, BlockSpec] = {
         "stopfen_ein",
         "15 Hz - 2.000 Hz (Rev. 33)",
         "A1/B/A2: A = KEF mit aktivem Hochpass, Saxx gemutet; B = KEF + Saxx aktiv; Stopfen drin",
+        aba_channels=("L",),
+        start_notes=(
+            "Kanalkonfiguration (Rev. 49): A-B-A mit Testsignal nur auf L.",
+            "Pegelfindung (Rev. 49b) VOR dem ersten Sweep: an P01 im Zustand B einen L+R-Testsweep so "
+            "einstellen, dass hoechstens 82 dB SPL am Mikrofon anliegen. Dieser Generatorpegel gilt "
+            "unveraendert fuer Block 2, Block 3 und Session 2 Teil b.",
+        ),
     ),
     3: BlockSpec(
         3,
@@ -337,6 +350,15 @@ BLOCKS: dict[int, BlockSpec] = {
         "offen",
         "15 Hz - 2.000 Hz (Rev. 33)",
         "A1/B/A2 wie Block 2, Stopfen entfernt (nach einmaligem Stopfen-Ziehen), gleiche Kombination wie Block 2",
+        aba_channels=("L",),
+        b_extra_channels=("R",),
+        lr_control_positions=("P01",),
+        start_notes=(
+            "Kanalkonfiguration (Rev. 49): A-B-A ueber L; Zustand B zusaetzlich ueber R (Mikrofon nicht "
+            "bewegen); an P01 zusaetzlich der L+R-Kontrollsweep B_LR.",
+            "Generatorpegel unveraendert aus der Pegelfindung von Block 2 (Rev. 49b). Jeder Sweep mit "
+            "akustischer Timing-Referenz (linker Hochtoener).",
+        ),
     ),
     4: BlockSpec(
         4,
@@ -386,6 +408,13 @@ def build_measurement_name(
             raise ValueError(f"Profil {profile.name!r} unterstuetzt keine A-B-A-Folge")
         if aba_state not in ("A1", "B", "A2"):
             raise ValueError(f"Unbekannter A-B-A-Zustand {aba_state!r} (erwartet A1/B/A2)")
+        if channel is not None:
+            # Rev. 49: Kanal je A-B-A-Zustand; "LR" = L+R-Kontrollsweep (nur Zustand B).
+            if channel != "LR" and channel not in profile.channels:
+                raise ValueError(f"Kanal {channel!r} nicht in Profil {profile.name!r} vorgesehen")
+            if channel == "LR" and aba_state != "B":
+                raise ValueError("Der L+R-Kontrollsweep gibt es nur im Zustand B")
+            return f"{profile.aba_prefix}{aba_state}_{channel}_{position_id}"
         return f"{profile.aba_prefix}{aba_state}_{position_id}"
     if channel is not None:
         if channel not in profile.channels:
@@ -394,9 +423,30 @@ def build_measurement_name(
     return position_id
 
 
-def build_plan(profile: SessionProfile, use_aba: bool) -> list[SessionStep]:
+def aba_channel_hint(step: SessionStep) -> str | None:
+    """Ansage zur Kanalkonfiguration eines A-B-A-Schritts (Rev. 49/49b)."""
+    if step.aba_state is None or step.channel is None:
+        return None
+    if step.channel == "LR":
+        return (
+            "L+R-Kontrollsweep: Testsignal auf L UND R gleichzeitig, gleicher Generatorpegel wie B_L/B_R "
+            "(Rev. 49b), Mikrofon nicht bewegen. Ueber 85 dB SPL: Rueckfallregel (Generator nur fuer diesen "
+            "Sweep -6 dB, danach B_L beim gesenkten Pegel wiederholen, im Notes-Feld vermerken)."
+        )
+    if step.channel == "R":
+        return "Testsignal nur auf R, Mikrofon seit B_L nicht bewegt, gleicher Generatorpegel."
+    return f"Testsignal nur auf {step.channel}."
+
+
+def build_plan(
+    profile: SessionProfile, use_aba: bool, block_spec: BlockSpec | None = None
+) -> list[SessionStep]:
     """Erzeugt die geordnete Liste erwarteter Schritte für eine volle
-    Kampagne über alle Positionen des Profils."""
+    Kampagne über alle Positionen des Profils.
+
+    Mit `block_spec` und dessen `aba_channels` (Rev. 49) je Position:
+    A1, B und A2 je A-B-A-Kanal, direkt nach B die `b_extra_channels`
+    und an `lr_control_positions` der L+R-Kontrollsweep (Kanal "LR")."""
     if use_aba and not profile.supports_aba:
         raise ValueError(f"Profil {profile.name!r} unterstuetzt keine A-B-A-Folge")
 
@@ -405,6 +455,16 @@ def build_plan(profile: SessionProfile, use_aba: bool) -> list[SessionStep]:
         if not use_aba and not profile.channels:
             # Profil ohne Kanalliste: genau eine Messung je Position (Summe).
             steps.append(SessionStep(position_id, None, None))
+        elif use_aba and block_spec is not None and block_spec.aba_channels:
+            for ch in block_spec.aba_channels:
+                steps.append(SessionStep(position_id, ch, "A1"))
+                steps.append(SessionStep(position_id, ch, "B"))
+            for ch in block_spec.b_extra_channels:
+                steps.append(SessionStep(position_id, ch, "B"))
+            if position_id in block_spec.lr_control_positions:
+                steps.append(SessionStep(position_id, "LR", "B"))
+            for ch in block_spec.aba_channels:
+                steps.append(SessionStep(position_id, ch, "A2"))
         elif use_aba:
             for state in ("A1", "B", "A2"):
                 steps.append(SessionStep(position_id, None, state))
@@ -2354,7 +2414,7 @@ def run_guided_session(
                 f"Block {block} verlangt use_aba={block_spec.use_aba} und port_state={block_spec.port_state!r} "
                 f"(erhalten: use_aba={use_aba}, port_state={port_state!r})"
             )
-    plan = build_plan(profile, use_aba)
+    plan = build_plan(profile, use_aba, block_spec)
 
     if resume_manifest is not None and resume_manifest.is_legacy:
         # Legacy: das Vorgaenger-Manifest bleibt unangetastet; die Fortsetzung
@@ -2478,6 +2538,8 @@ def run_guided_session(
             print_fn(f"Block {block_spec.number}: {block_spec.description}")
             print_fn(f"REW-Sweep-Hinweis: {block_spec.sweep_hint} (nur Hinweis, wird nicht geprueft)")
             print_fn(f"Portzustand: {block_spec.port_state}")
+            for line in block_spec.start_notes:
+                print_fn(line)
         if manifest.setup_notes:
             print_fn(f"Setup-Notiz: {manifest.setup_notes}")
         print_start_checklist(print_fn, profile.start_checklist or None)
@@ -2513,6 +2575,9 @@ def run_guided_session(
             hint = profile.hint_for(step.position_id)
             if hint:
                 print_fn(hint)
+            channel_hint = aba_channel_hint(step)
+            if channel_hint:
+                print_fn(channel_hint)
 
             action = UserAction.REPEAT
             discarded = -1  # erster Durchlauf ist kein verworfener Versuch
