@@ -3159,8 +3159,26 @@ class TestKanalkonfigurationRev49:
 
     def test_import_ignores_aba_entries_including_lr(self):
         """B_LR darf nie in Mittelung/EQ gelangen: rew_import ueberspringt A-B-A-Eintraege."""
-        import inspect
+        from spatial_analyzer.rew_import import (
+            REFERENCE_SOURCE_POSITION,
+            SUPPORTED_MANIFEST_VERSION,
+            SUPPORTED_PROFILE,
+            _select_entries,
+        )
 
-        from spatial_analyzer import rew_import
-
-        assert 'entry.get("aba_state") is not None' in inspect.getsource(rew_import)
+        pos = REFERENCE_SOURCE_POSITION
+        entries = [
+            {"measurement_name": f"{pos}_L", "position_id": pos, "channel": "L", "uuid": "u-l"},
+            {"measurement_name": f"{pos}_R", "position_id": pos, "channel": "R", "uuid": "u-r"},
+        ] + [
+            {"measurement_name": f"ABA_{st}_{ch}_{pos}", "position_id": pos, "channel": ch, "aba_state": st, "uuid": f"a-{st}-{ch}"}
+            for st, ch in (("A1", "L"), ("B", "L"), ("B", "R"), ("B", "LR"), ("A2", "L"))
+        ]
+        manifest = {
+            "manifest_version": SUPPORTED_MANIFEST_VERSION,
+            "profile": SUPPORTED_PROFILE,
+            "dry_run": False,
+            "entries": entries,
+        }
+        selected = _select_entries(manifest)
+        assert {e["uuid"] for ch in selected.values() for e in ch.values()} == {"u-l", "u-r"}
