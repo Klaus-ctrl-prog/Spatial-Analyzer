@@ -3153,7 +3153,8 @@ class TestKanalkonfigurationRev49:
         )
         lr = [e for e in manifest.entries if e.measurement_name == "ABA_B_LR_P01"]
         assert len(lr) == 1 and lr[0].channel == "LR" and lr[0].aba_state == "B"
-        assert any("L+R-Kontrollsweep" in m and "Rueckfallregel" in m for m in messages)
+        assert any("L+R-Kontrollsweep" in m and "NICHT separat absenken" in m for m in messages)
+        assert not any("-6 dB" in m for m in messages)  # Rev. 49c: keine Rueckfallregel
         assert any("Pegelfindung von Block 2" in m for m in messages)
         assert "Kanal: LR" in lr[0].notes_text
 

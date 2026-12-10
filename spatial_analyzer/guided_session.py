@@ -430,8 +430,8 @@ def aba_channel_hint(step: SessionStep) -> str | None:
     if step.channel == "LR":
         return (
             "L+R-Kontrollsweep: Testsignal auf L UND R gleichzeitig, gleicher Generatorpegel wie B_L/B_R "
-            "(Rev. 49b), Mikrofon nicht bewegen. Ueber 85 dB SPL: Rueckfallregel (Generator nur fuer diesen "
-            "Sweep -6 dB, danach B_L beim gesenkten Pegel wiederholen, im Notes-Feld vermerken)."
+            "(Rev. 49b), Mikrofon nicht bewegen. Ueber 85 dB SPL: Sweep abbrechen, NICHT separat absenken - "
+            "L+R gilt dann als nicht bewertbar, im Notes-Feld vermerken (Rev. 49c)."
         )
     if step.channel == "R":
         return "Testsignal nur auf R, Mikrofon seit B_L nicht bewegt, gleicher Generatorpegel."
