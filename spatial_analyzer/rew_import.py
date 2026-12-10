@@ -61,6 +61,10 @@ from spatial_analyzer.rew_client import RewApiError
 REFERENCE_SOURCE_POSITION = "P01"
 REFERENCE_POSITION_ID = "sofa_mitte"
 CHANNEL_MAP = {"L": "l", "R": "r", "SAXX": "sub", "SUB": "sub"}
+# Rev. 49 (raum_akustik.md 16.5): Block 3 im Zustand B -> B_L/B_R als l/r, B_LR (nur P01)
+# als lr; lr geht nicht in Mittelung/EQ, nur in die Summenpruefung (pipeline).
+ABA_IMPORT_STATES = ("B",)
+ABA_CHANNEL_MAP = {"L": "l", "R": "r", "LR": "lr"}
 SUPPORTED_PROFILE = "wohnzimmer"
 SUPPORTED_MANIFEST_VERSION = 2
 # Arbeitswerte: Fenster der Referenz-IR um t=0 (Bass-Abklingen < 3 s).
@@ -86,8 +90,23 @@ class _RewClient(Protocol):
     def get_measurement_meta(self, uuid: str) -> dict[str, Any]: ...
 
 
-def _select_entries(manifest: dict[str, Any]) -> dict[str, dict[str, dict[str, Any]]]:
-    """Gibt {position_id: {kanal: eintrag}} der verwertbaren Messungen zurueck."""
+def _uses_entry(entry: dict[str, Any], aba_state: str | None) -> bool:
+    if entry.get("status", "completed") != "completed":
+        return False
+    return entry.get("aba_state") == aba_state
+
+
+def _select_entries(
+    manifest: dict[str, Any], aba_state: str | None = None
+) -> dict[str, dict[str, dict[str, Any]]]:
+    """Gibt {position_id: {kanal: eintrag}} der verwertbaren Messungen zurueck.
+
+    `aba_state=None`: nur Positionsmessungen (ohne A-B-A-Zustand). `aba_state="B"`
+    (Rev. 49): nur Messungen im Zustand B; Kanal LR (B_LR) nur an der
+    Referenzposition und als `lr`."""
+    if aba_state is not None and aba_state not in ABA_IMPORT_STATES:
+        raise RewImportError(f"A-B-A-Zustand {aba_state!r} nicht importierbar (erlaubt: {', '.join(ABA_IMPORT_STATES)})")
+    channel_map = CHANNEL_MAP if aba_state is None else ABA_CHANNEL_MAP
     if manifest.get("manifest_version") != SUPPORTED_MANIFEST_VERSION:
         raise RewImportError(
             f"manifest_version {manifest.get('manifest_version')!r} nicht unterstuetzt "
@@ -100,13 +119,17 @@ def _select_entries(manifest: dict[str, Any]) -> dict[str, dict[str, dict[str, A
 
     selected: dict[str, dict[str, dict[str, Any]]] = {}
     for entry in manifest.get("entries", []):
-        if entry.get("status", "completed") != "completed" or entry.get("aba_state") is not None:
+        if not _uses_entry(entry, aba_state):
             continue
-        channel = CHANNEL_MAP.get(str(entry.get("channel", "")).upper())
+        channel = channel_map.get(str(entry.get("channel", "")).upper())
         if channel is None:
             raise RewImportError(
                 f"{entry.get('measurement_name')!r}: Kanal {entry.get('channel')!r} unbekannt "
-                f"(erlaubt: {', '.join(CHANNEL_MAP)})"
+                f"(erlaubt: {', '.join(channel_map)})"
+            )
+        if channel == "lr" and str(entry.get("position_id", "")) != REFERENCE_SOURCE_POSITION:
+            raise RewImportError(
+                f"{entry.get('measurement_name')!r}: L+R-Kontrollsweep nur an {REFERENCE_SOURCE_POSITION} vorgesehen"
             )
         if not entry.get("uuid"):
             raise RewImportError(f"{entry.get('measurement_name')!r}: abgeschlossen, aber ohne REW-UUID")
@@ -122,6 +145,8 @@ def _select_entries(manifest: dict[str, Any]) -> dict[str, dict[str, dict[str, A
         slot[channel] = entry
 
     if not selected:
+        if aba_state is not None:
+            raise RewImportError(f"Manifest enthaelt keine abgeschlossenen Messungen im Zustand {aba_state}")
         if any(e.get("aba_state") is not None for e in manifest.get("entries", [])):
             raise RewImportError(
                 "Manifest enthaelt nur A-B-A-Messungen (Vergleichsfolge) - keine Positionsmessungen"
@@ -305,9 +330,12 @@ def build_pipeline_input(
     manifest: dict[str, Any],
     client: _RewClient,
     room_dimensions_m: tuple[float, float, float] | None = None,
+    aba_state: str | None = None,
 ) -> dict[str, Any]:
-    """Baut das Pipeline-Eingabe-Dict (Format siehe `pipeline.py`)."""
-    selected = _select_entries(manifest)
+    """Baut das Pipeline-Eingabe-Dict (Format siehe `pipeline.py`).
+
+    `aba_state="B"`: Block 3 nach Rev. 49 (siehe `_select_entries`)."""
+    selected = _select_entries(manifest, aba_state)
     with_phase = timing_ok(manifest)
     positions: list[dict[str, Any]] = []
     provenance_rows: list[dict[str, Any]] = []
@@ -379,6 +407,7 @@ def build_pipeline_input(
             "tool": "spatial_analyzer import-rew",
             "analyzer_version": __version__,
             "manifest_run_id": manifest.get("run_id"),
+            "aba_state": aba_state,
             "timing_qc": manifest.get("timing_qc"),
             "rew_versions": manifest.get("rew_versions"),
             "rew_settings": manifest.get("rew_settings"),
@@ -392,7 +421,7 @@ def build_pipeline_input(
     return result
 
 
-def import_warnings(manifest: dict[str, Any]) -> list[str]:
+def import_warnings(manifest: dict[str, Any], aba_state: str | None = None) -> list[str]:
     """Hinweise, die der Import nicht in die Pipeline-JSON uebernimmt:
     fehlende Timing-Freigabe (Phase verworfen) und QC-/Metadaten-Warnungen
     der verwendeten Messungen aus der guided session."""
@@ -405,7 +434,7 @@ def import_warnings(manifest: dict[str, Any]) -> list[str]:
             "Exporte bleiben gesperrt"
         )
     for entry in manifest.get("entries", []):
-        if entry.get("status", "completed") != "completed" or entry.get("aba_state") is not None:
+        if not _uses_entry(entry, aba_state):
             continue
         name = entry.get("measurement_name")
         for finding in entry.get("qc_findings") or []:
@@ -422,15 +451,21 @@ def import_from_manifest(
     output_path: str | Path,
     client: _RewClient,
     room_dimensions_m: tuple[float, float, float] | None = None,
+    aba_state: str | None = None,
+    t_e0_db: float | None = None,
 ) -> dict[str, Any]:
-    """Liest das Manifest, holt die Messungen aus REW und schreibt das JSON."""
+    """Liest das Manifest, holt die Messungen aus REW und schreibt das JSON.
+
+    `t_e0_db`: Wiederholstreuung fuer das Urteil der L+R-Summenpruefung (Rev. 49)."""
     try:
         manifest = json.loads(Path(manifest_path).read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
         raise RewImportError(f"Manifest nicht lesbar: {exc}") from exc
     if not isinstance(manifest, dict):
         raise RewImportError("Manifest-Wurzel ist kein Objekt")
-    result = build_pipeline_input(manifest, client, room_dimensions_m)
+    result = build_pipeline_input(manifest, client, room_dimensions_m, aba_state)
     result["provenance"]["manifest_sha256"] = file_sha256(manifest_path)
+    if t_e0_db is not None:
+        result["lr_check_t_e0_db"] = float(t_e0_db)
     atomic_write_text(output_path, json.dumps(result))
     return result

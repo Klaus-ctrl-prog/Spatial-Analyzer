@@ -310,15 +310,19 @@ def render_html(report: Report) -> str:
 
     banner_class, banner_text = release_banner(report.do_no_harm)
     lr = report.lr_sum_check
-    lr_html = (
-        f"<p>Band {lr['band_hz'][0]:.0f}-{lr['band_hz'][1]:.0f} Hz, {lr['n_points']} Rasterpunkte: "
-        f"RMSE {lr['rmse_db']:.2f} dB, max. |Differenz| {lr['max_abs_diff_db']:.2f} dB "
-        f"(Vorhersage minus Messung).<br><strong>Hinweis:</strong> reiner Konsistenz-Check ohne "
-        f"automatisches Urteil - grosse Abweichungen deuten auf verletzte Zeitbasis oder "
-        f"Nichtlinearitaeten hin, nicht automatisch auf einen Messfehler.</p>"
-        if lr is not None
-        else "<p><em>Keine reale L+R-Summenmessung (<code>lr</code> an sofa_mitte) mitgegeben.</em></p>"
-    )
+    if lr is None:
+        lr_html = "<p><em>Keine reale L+R-Summenmessung (<code>lr</code> an sofa_mitte) mitgegeben.</em></p>"
+    elif "band_hz" not in lr:
+        lr_html = f"<p><strong>Status: {e(str(lr.get('status')))}</strong> - {e(str(lr.get('grund', '')))}</p>"
+    else:
+        lr_html = (
+            f"<p><strong>Status: {e(str(lr.get('status')))}</strong> - {e(str(lr.get('grund', '')))}<br>"
+            f"Band {lr['band_hz'][0]:.0f}-{lr['band_hz'][1]:.0f} Hz (Rev. 49), {lr['n_points']} Rasterpunkte: "
+            f"RMSE {lr['rmse_db']:.2f} dB, max. |Differenz| {lr['max_abs_diff_db']:.2f} dB "
+            f"(Vorhersage minus Messung).<br><strong>Hinweis:</strong> Konsistenz-Check - grosse Abweichungen "
+            f"deuten auf verletzte Zeitbasis oder Nichtlinearitaeten (z. B. Limiter) hin, nicht automatisch auf "
+            f"einen Messfehler.</p>"
+        )
     notes_html = "".join(f"<li>{e(n)}</li>" for n in report.notes) or "<li><em>keine</em></li>"
 
     return f"""<!DOCTYPE html>

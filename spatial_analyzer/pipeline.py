@@ -368,7 +368,25 @@ def _collect_measurement_notes(positions: list[dict[str, Any]]) -> list[Measurem
     return collected
 
 
-def _lr_sum_consistency(positions: list[dict[str, Any]]) -> dict[str, Any] | None:
+# Rev. 49 (raum_akustik.md 16.5): Kontrollband der Summenpruefung B_LR gegen B_L + B_R.
+LR_CHECK_BAND_HZ = (30.0, 150.0)
+
+
+def _lr_verdict(max_abs_diff_db: float, t_e0_db: float | None) -> tuple[str, str]:
+    """Urteil nach Rev. 49: max |B_LR - (B_L+B_R)| im Band <= T_E0. Ohne T_E0 kein Urteil."""
+    if t_e0_db is None:
+        return "OFFEN", "T_E0 (Wiederholstreuung) nicht angegeben - kein Urteil"
+    if np.isfinite(max_abs_diff_db) and max_abs_diff_db <= t_e0_db:
+        return "BESTANDEN", f"max. |Differenz| {max_abs_diff_db:.2f} dB <= T_E0 {t_e0_db:.2f} dB"
+    return (
+        "NICHT_BESTANDEN",
+        f"max. |Differenz| {max_abs_diff_db:.2f} dB > T_E0 {t_e0_db:.2f} dB - L+R NICHT BEWERTBAR",
+    )
+
+
+def _lr_sum_consistency(
+    positions: list[dict[str, Any]], t_e0_db: float | None = None
+) -> dict[str, Any] | None:
     """Dritte Pruefebene: reale L+R-Summenmessung an `sofa_mitte` gegen die
     phasenrichtige komplexe Summe aus L und R (lr_sum.py). Gibt None zurueck,
     wenn keine `lr`-Messung an sofa_mitte vorliegt (abwaertskompatibel);
@@ -398,14 +416,19 @@ def _lr_sum_consistency(positions: list[dict[str, Any]]) -> dict[str, Any] | Non
         on_grid(l_entry, "spl_db"), on_grid(l_entry, "phase_deg", True),
         on_grid(r_entry, "spl_db"), on_grid(r_entry, "phase_deg", True),
     )
-    cmp = compare_predicted_vs_measured(grid, predicted, on_grid(lr_entry, "spl_db"))
+    cmp = compare_predicted_vs_measured(grid, predicted, on_grid(lr_entry, "spl_db"), band_hz=LR_CHECK_BAND_HZ)
     band_mask = (grid >= cmp.band_hz[0]) & (grid <= cmp.band_hz[1])
+    max_abs = float(np.nanmax(np.abs(cmp.diff_db[band_mask])))
+    status, reason = _lr_verdict(max_abs, t_e0_db)
     return {
+        "status": status,
+        "grund": reason,
         "band_hz": list(cmp.band_hz),
         "n_points": int(np.count_nonzero(band_mask)),
         "rmse_db": cmp.rmse_db,
-        "max_abs_diff_db": float(np.nanmax(np.abs(cmp.diff_db[band_mask]))),
-        "meaning": "Konsistenz-Check (Vorhersage minus Messung), kein automatisches Urteil",
+        "max_abs_diff_db": max_abs,
+        "t_e0_db": t_e0_db,
+        "meaning": "Summenpruefung Rev. 49: Vorhersage (L+R komplex) minus Messung B_LR",
     }
 
 
@@ -539,9 +562,11 @@ def run_pipeline(input_path: str | Path, output_dir: str | Path) -> Report:
 
     lr_sum_check = None
     try:
-        lr_sum_check = _lr_sum_consistency(positions)
+        lr_sum_check = _lr_sum_consistency(positions, data.get("lr_check_t_e0_db"))
     except ValueError as exc:
         notes.append(f"L+R-Summen-Konsistenzpruefung uebersprungen: {exc}.")
+        # Rev. 49: fehlt der Nachweis (z. B. Phase ohne Timing-Freigabe), ist L+R nicht bewertbar.
+        lr_sum_check = {"status": "UEBERSPRUNGEN", "grund": f"{exc} - L+R NICHT BEWERTBAR"}
 
     sub_result = None
     sub_result_saxx = None

@@ -220,6 +220,11 @@ def validate_input(data: Any) -> list[ValidationIssue]:
     if not isinstance(data, dict):
         return [ValidationIssue("error", "<root>", "Eingabe muss ein JSON-Objekt sein")]
 
+    t_e0 = data.get("lr_check_t_e0_db")
+    if t_e0 is not None and (
+        isinstance(t_e0, bool) or not isinstance(t_e0, (int, float)) or not math.isfinite(t_e0) or t_e0 <= 0
+    ):
+        issues.append(ValidationIssue("error", "lr_check_t_e0_db", "muss eine positive, endliche Zahl (dB) sein"))
     room_dims = data.get("room_dimensions_m")
     if room_dims is not None:
         if not isinstance(room_dims, list) or len(room_dims) != 3:
