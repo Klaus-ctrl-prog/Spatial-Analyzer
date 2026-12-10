@@ -952,8 +952,9 @@ class TestResume:
 
 _BLOCK_EXPECTED = {
     1: {"steps": 14, "aba": False, "port": "stopfen_ein", "sweep": "20 Hz - 20.000 Hz", "first": "P01_L"},
-    2: {"steps": 21, "aba": True, "port": "stopfen_ein", "sweep": "15 Hz - 2.000 Hz (Rev. 33)", "first": "ABA_A1_P01"},
-    3: {"steps": 21, "aba": True, "port": "offen", "sweep": "15 Hz - 2.000 Hz (Rev. 33)", "first": "ABA_A1_P01"},
+    # Rev. 49: A-B-A ueber L; Block 3 zusaetzlich B_R je Position und B_LR an P01 (7 x 4 + 1).
+    2: {"steps": 21, "aba": True, "port": "stopfen_ein", "sweep": "15 Hz - 2.000 Hz (Rev. 33)", "first": "ABA_A1_L_P01"},
+    3: {"steps": 29, "aba": True, "port": "offen", "sweep": "15 Hz - 2.000 Hz (Rev. 33)", "first": "ABA_A1_L_P01"},
     4: {"steps": 14, "aba": False, "port": "offen", "sweep": "20 Hz - 20.000 Hz", "first": "P01_L"},
 }
 
@@ -1102,7 +1103,7 @@ class TestSetupNotes:
         data = json.loads(path.read_text(encoding="utf-8"))
         assert data["setup_notes"] == note
         assert f"Setup-Notiz: {note}" in data["entries"][0]["notes_text"]
-        sidecar = (tmp_path / "n" / "ABA_A1_P01.txt").read_text(encoding="utf-8")
+        sidecar = (tmp_path / "n" / "ABA_A1_L_P01.txt").read_text(encoding="utf-8")  # Rev. 49: Kanal im Namen
         assert f"Setup-Notiz: {note}" in sidecar
 
     def test_interactive_start_asks_once_and_enter_skips(self, tmp_path):
@@ -1163,7 +1164,7 @@ class TestSetupNotes:
         loaded = load_manifest(path)
         assert loaded.block == 3 and loaded.setup_notes == "Stand 1"
         assert loaded.port_state == "offen" and loaded.use_aba is True
-        assert len(loaded.entries) == 21
+        assert len(loaded.entries) == 29  # Rev. 49: Block 3 mit B_R je Position und B_LR an P01
         assert "Block: 3" in loaded.entries[0].notes_text
         assert "Setup-Notiz: Stand 1" in loaded.entries[0].notes_text
         assert "REW-Sweep-Hinweis: 15 Hz - 2.000 Hz (Rev. 33)" in capsys.readouterr().out
@@ -3101,3 +3102,83 @@ class TestProvenienzErgaenzungen:
         path.write_text(json.dumps(data), encoding="utf-8")
         with pytest.raises(ManifestReadError):
             load_manifest(path)
+
+
+class TestKanalkonfigurationRev49:
+    """raum_akustik.md Rev. 49/49b (Issue #147)."""
+
+    def _names(self, block):
+        profile = PROFILES["wohnzimmer"]
+        return [
+            build_measurement_name(profile, s.position_id, s.channel, s.aba_state)
+            for s in build_plan(profile, True, BLOCKS[block])
+        ]
+
+    def test_block3_order_at_p01_and_p02(self):
+        names = self._names(3)
+        assert names[:5] == ["ABA_A1_L_P01", "ABA_B_L_P01", "ABA_B_R_P01", "ABA_B_LR_P01", "ABA_A2_L_P01"]
+        assert names[5:9] == ["ABA_A1_L_P02", "ABA_B_L_P02", "ABA_B_R_P02", "ABA_A2_L_P02"]
+        assert sum(n.startswith("ABA_B_LR_") for n in names) == 1
+
+    def test_block2_only_left_channel(self):
+        names = self._names(2)
+        assert all("_L_" in n for n in names) and not any("_R_" in n or "_LR_" in n for n in names)
+
+    def test_lr_only_in_state_b(self):
+        profile = PROFILES["wohnzimmer"]
+        with pytest.raises(ValueError):
+            build_measurement_name(profile, "P01", "LR", "A1")
+        with pytest.raises(ValueError):
+            build_measurement_name(profile, "P01", "X", "B")
+
+    def test_plan_without_block_unchanged(self):
+        profile = PROFILES["wohnzimmer"]
+        plan = build_plan(profile, use_aba=True)
+        assert build_measurement_name(profile, plan[0].position_id, plan[0].channel, plan[0].aba_state) == "ABA_A1_P01"
+
+    def test_run_block3_prints_level_and_lr_hints(self, tmp_path):
+        messages = []
+        manifest = run_guided_session(
+            PROFILES["wohnzimmer"],
+            use_aba=True,
+            client=_FakeClient(measurements=[]),
+            manifest_path=tmp_path / "m.json",
+            notes_dir=tmp_path / "notes",
+            kef_host=None,
+            dry_run=True,
+            port_state="offen",
+            block=3,
+            input_fn=lambda _: "",
+            print_fn=messages.append,
+        )
+        lr = [e for e in manifest.entries if e.measurement_name == "ABA_B_LR_P01"]
+        assert len(lr) == 1 and lr[0].channel == "LR" and lr[0].aba_state == "B"
+        assert any("L+R-Kontrollsweep" in m and "Rueckfallregel" in m for m in messages)
+        assert any("Pegelfindung von Block 2" in m for m in messages)
+        assert "Kanal: LR" in lr[0].notes_text
+
+    def test_import_ignores_aba_entries_including_lr(self):
+        """B_LR darf nie in Mittelung/EQ gelangen: rew_import ueberspringt A-B-A-Eintraege."""
+        from spatial_analyzer.rew_import import (
+            REFERENCE_SOURCE_POSITION,
+            SUPPORTED_MANIFEST_VERSION,
+            SUPPORTED_PROFILE,
+            _select_entries,
+        )
+
+        pos = REFERENCE_SOURCE_POSITION
+        entries = [
+            {"measurement_name": f"{pos}_L", "position_id": pos, "channel": "L", "uuid": "u-l"},
+            {"measurement_name": f"{pos}_R", "position_id": pos, "channel": "R", "uuid": "u-r"},
+        ] + [
+            {"measurement_name": f"ABA_{st}_{ch}_{pos}", "position_id": pos, "channel": ch, "aba_state": st, "uuid": f"a-{st}-{ch}"}
+            for st, ch in (("A1", "L"), ("B", "L"), ("B", "R"), ("B", "LR"), ("A2", "L"))
+        ]
+        manifest = {
+            "manifest_version": SUPPORTED_MANIFEST_VERSION,
+            "profile": SUPPORTED_PROFILE,
+            "dry_run": False,
+            "entries": entries,
+        }
+        selected = _select_entries(manifest)
+        assert {e["uuid"] for ch in selected.values() for e in ch.values()} == {"u-l", "u-r"}
