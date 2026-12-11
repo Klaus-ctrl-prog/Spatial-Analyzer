@@ -89,6 +89,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     rew_import.add_argument("--base-url", default=None, help="REW-API-Adresse (Standard: http://localhost:4735)")
     rew_import.add_argument(
+        "--mic-seriennummer",
+        default=None,
+        help="Seriennummer des Messmikrofons (z. B. 702-9991); Kalibrierdatei einer anderen Seriennummer sperrt "
+        "den Import, ohne Angabe nur Hinweis 'nicht geprueft' (#153)",
+    )
+    rew_import.add_argument(
         "--aba-zustand",
         choices=["B"],
         default=None,
@@ -148,6 +154,7 @@ def _run_import_rew(
     base_url: str | None,
     aba_state: str | None = None,
     t_e0_db: float | None = None,
+    mic_serial: str | None = None,
 ) -> int:
     from spatial_analyzer.rew_client import DEFAULT_BASE_URL, ReadOnlyRewClient, RewApiError
     from spatial_analyzer.rew_import import RewImportError, import_from_manifest, import_warnings
@@ -155,7 +162,7 @@ def _run_import_rew(
     client = ReadOnlyRewClient(base_url=base_url or DEFAULT_BASE_URL, timeout_s=60.0)
     try:
         room_dims = (float(room[0]), float(room[1]), float(room[2])) if room else None
-        result = import_from_manifest(manifest, output, client, room_dims, aba_state, t_e0_db)
+        result = import_from_manifest(manifest, output, client, room_dims, aba_state, t_e0_db, mic_serial)
     except (RewImportError, RewApiError) as exc:
         print(f"Import nicht moeglich: {exc}")
         return 1
@@ -170,6 +177,12 @@ def _run_import_rew(
     all_warnings = import_warnings(manifest_data, aba_state) + list(result["provenance"].get("metadata_warnings", []))
     for warning in dict.fromkeys(all_warnings):
         print(f"Hinweis: {warning}")
+    # #153: Status je Messung sichtbar machen; ein eingeschraenkter Import ist kein gueltiger.
+    rows = result["provenance"].get("measurements", [])
+    limited = [r["measurement_name"] for r in rows if r.get("import_status") != "GUELTIG"]
+    print(f"Importstatus: {result['provenance'].get('import_status')} ({len(limited)} von {len(rows)} Messungen eingeschraenkt)")
+    for name in limited:
+        print(f"  eingeschraenkt: {name}")
     return 0
 
 
@@ -288,7 +301,9 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.command == "import-rew":
-        return _run_import_rew(args.manifest, args.output, args.room, args.base_url, args.aba_zustand, args.t_e0)
+        return _run_import_rew(
+            args.manifest, args.output, args.room, args.base_url, args.aba_zustand, args.t_e0, args.mic_seriennummer
+        )
 
     if args.command == "timing-probe":
         return _run_timing_probe(args.mdat, args.out, args.base_url)

@@ -46,7 +46,9 @@ Abklinganalyse) und auf ein Fenster um t=0 begrenzt
 
 from __future__ import annotations
 
+import hashlib
 import json
+import re
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Protocol
@@ -119,6 +121,7 @@ def _select_entries(
         raise RewImportError("Dry-Run-Manifest enthaelt keine echten Messungen")
 
     selected: dict[str, dict[str, dict[str, Any]]] = {}
+    seen_uuids: dict[Any, Any] = {}
     for entry in manifest.get("entries", []):
         if not _uses_entry(entry, aba_state):
             continue
@@ -134,6 +137,12 @@ def _select_entries(
             )
         if not entry.get("uuid"):
             raise RewImportError(f"{entry.get('measurement_name')!r}: abgeschlossen, aber ohne REW-UUID")
+        if entry["uuid"] in seen_uuids:
+            raise RewImportError(
+                f"{entry.get('measurement_name')!r}: REW-UUID bereits fuer {seen_uuids[entry['uuid']]!r} verwendet "
+                "- Zuordnung nicht eindeutig"
+            )
+        seen_uuids[entry["uuid"]] = entry.get("measurement_name")
         position = str(entry.get("position_id", ""))
         if not position:
             raise RewImportError(f"{entry.get('measurement_name')!r}: position_id fehlt")
@@ -482,21 +491,201 @@ def _check_metadata(
         raise RewImportError(f"Messungen mit unterschiedlicher Samplerate: {listed}")
 
 
+# #153 (Fehlerinjektion Durchlauf 1, 11.12.2026): Pruefungen fuer JEDE importierte
+# Messung, nicht nur fuer das L+R-Tripel. Schwellen aus bestehenden Projektregeln.
+# Relative Abweichung IR-Abtastrate gegen sampleRate, ab der die Daten nicht zu den Angaben passen.
+SAMPLE_RATE_REL_TOL = 1e-3
+_CAL_SERIAL_RE = re.compile(r"(\d{3})-?(\d{4})(?!\d)")
+
+
+def _cal_serial(mic_cal_path: Any) -> str | None:
+    """Seriennummer aus dem Dateinamen der Kalibrierdatei (miniDSP: 7-stellig, z. B. 7029991_90deg.txt)."""
+    if not isinstance(mic_cal_path, str):
+        return None
+    match = _CAL_SERIAL_RE.match(re.split(r"[\\/]", mic_cal_path)[-1])
+    return match.group(1) + match.group(2) if match else None
+
+
+def normalize_mic_serial(value: str | None) -> str | None:
+    if value is None:
+        return None
+    digits = re.sub(r"[\s-]", "", str(value))
+    if not re.fullmatch(r"\d{7}", digits):
+        raise RewImportError(f"Mikrofon-Seriennummer {value!r} ungueltig (erwartet 7 Ziffern, z. B. 702-9991)")
+    return digits
+
+
+_SERNO_RE = re.compile(r"SERNO:\s*(\d{3})-?(\d{4})(?!\d)", re.IGNORECASE)
+CAL_HEADER_MAX_BYTES = 4096
+
+
+def _cal_file_serial(mic_cal_path: Any) -> tuple[str | None, str | None]:
+    """Seriennummer aus dem INHALT der Kalibrierdatei (miniDSP-Kopfzeile
+    `"Sens Factor =...dB, SERNO: 7029991"`) und SHA-256 der Datei. (None, None), wenn
+    die Datei hier nicht lesbar ist (z. B. REW auf anderem Rechner)."""
+    if not isinstance(mic_cal_path, str) or not mic_cal_path.strip():
+        return None, None
+    path = Path(mic_cal_path)
+    # Nur absolute Pfade: ein relativer Pfad wuerde gegen das Arbeitsverzeichnis aufgeloest
+    # und koennte eine fremde Datei gleichen Namens treffen (REW und Import auf demselben Rechner).
+    if not path.is_absolute():
+        return None, None
+    try:
+        raw = path.read_bytes()
+    except OSError:
+        return None, None
+    # SERNO und Pruefsumme aus demselben Lesevorgang (keine Abweichung durch spaetere Aenderung).
+    match = _SERNO_RE.search(raw[:CAL_HEADER_MAX_BYTES].decode("latin-1"))
+    return (match.group(1) + match.group(2) if match else None), hashlib.sha256(raw).hexdigest()
+
+
+def _check_calibration_identity(
+    meta: dict[str, Any], name: str, expected: str | None, warnings: list[str]
+) -> dict[str, Any]:
+    """R4 (#153): Kalibrierdatei muss nachweislich zum verwendeten Mikrofon gehoeren.
+    BESTAETIGT nur ueber die Seriennummer im Dateiinhalt. Widerspruch (Inhalt oder Name)
+    sperrt. Nur der Dateiname passt, Inhalt nicht lesbar: NICHT_VERIFIZIERBAR (Hinweis).
+    Ohne erwartete Seriennummer: NICHT_GEPRUEFT (Hinweis einmal je Import)."""
+    path = meta.get("micCalPath")
+    content_serial, digest = _cal_file_serial(path)
+    name_serial = _cal_serial(path)
+    info: dict[str, Any] = {"cal_serial_inhalt": content_serial, "cal_serial_name": name_serial, "cal_sha256": digest}
+    if expected is None:
+        info["cal_identitaet"] = "NICHT_GEPRUEFT"
+        return info
+    for label, found in (("Dateiinhalt", content_serial), ("Dateiname", name_serial)):
+        if found is not None and found != expected:
+            raise RewImportError(
+                f"{name}: Kalibrierdatei gehoert nicht zum erwarteten Mikrofon ({label}: Seriennummer {found}, "
+                f"erwartet {expected}) - richtige Kalibrierdatei in REW laden"
+            )
+    if content_serial == expected:
+        info["cal_identitaet"] = "BESTAETIGT"
+    elif name_serial == expected:
+        info["cal_identitaet"] = "NICHT_VERIFIZIERBAR"
+        warnings.append(
+            f"{name}: Kalibrierdatei nur per Dateiname dem Mikrofon {expected} zugeordnet "
+            "(Inhalt nicht lesbar oder ohne SERNO) - Identitaet nicht verifizierbar"
+        )
+    else:
+        raise RewImportError(
+            f"{name}: Seriennummer der Kalibrierdatei weder aus Inhalt noch aus Namen lesbar - "
+            f"Zuordnung zum Mikrofon {expected} nicht moeglich"
+        )
+    return info
+
+
+def _check_assignment(meta: dict[str, Any], entry: dict[str, Any], name: str, warnings: list[str]) -> str:
+    """Herkunft (#153): Gehoert die REW-Messung hinter der UUID zu diesem Manifest-Eintrag?
+    Die Session setzt den REW-Namen auf den Messungsnamen (`rew_write == "ok"`). Ein
+    Pruefsummen-Nachweis des Manifests belegt das nicht."""
+    title = meta.get("title")
+    if isinstance(title, str) and title == name:
+        return "BESTAETIGT"
+    if isinstance(title, str) and title and entry.get("rew_write") == "ok":
+        raise RewImportError(
+            f"{name}: REW-Messung hinter der UUID heisst {title!r} - Zuordnung zum Manifest widerspruechlich"
+        )
+    warnings.append(f"{name}: Zuordnung REW-Messung/Manifest nicht verifizierbar (REW-Name {title!r})")
+    return "NICHT_VERIFIZIERBAR"
+
+
+def _check_ir_quality(ir: dict[str, Any], meta: dict[str, Any], name: str, warnings: list[str]) -> None:
+    """R5 (Sperre): IR-Abtastrate passt zu sampleRate. R6 (Hinweis): Pre-Trigger-SNR wie
+    in der Session-QC und REW-`signalToNoisedB` gegen dieselbe Schwelle."""
+    from spatial_analyzer.guided_session import PRETRIGGER_GUARD_S, QcThresholds, check_pretrigger_noise
+
+    dt = float(ir["sample_interval_s"])
+    rate = float(meta["sampleRate"])
+    if not (np.isfinite(dt) and dt > 0) or abs(1.0 / dt - rate) > SAMPLE_RATE_REL_TOL * rate:
+        raise RewImportError(
+            f"{name}: Abtastrate der Impulsantwort ({1.0 / dt if dt > 0 else float('nan'):g} Hz) passt nicht zu "
+            f"sampleRate {rate:g} Hz - Messung veraltet oder falsch zugeordnet"
+        )
+    thresholds = QcThresholds()
+    samples = np.asarray(ir["samples"], dtype=np.float64)
+    t0 = int(round(-float(ir["start_time_s"]) / dt))
+    finding = check_pretrigger_noise(samples, thresholds, pretrigger_end=t0 - int(round(PRETRIGGER_GUARD_S / dt)))
+    if finding.severity != "ok":
+        # Peak gegen RMS des gesamten Vorlaufs: breitbandiges Rauschen und schmalbandige
+        # Stoerer (Brummen) fliessen gemeinsam ein und werden NICHT getrennt bewertet.
+        warnings.append(f"{name}: Pre-Trigger-SNR (nicht nach schmal-/breitbandig getrennt) {finding.message}")
+    snr = meta.get("signalToNoisedB")
+    if isinstance(snr, (int, float)) and not isinstance(snr, bool) and snr < thresholds.min_pretrigger_snr_db:
+        warnings.append(
+            f"{name}: REW signalToNoisedB {snr:g} dB unter {thresholds.min_pretrigger_snr_db:g} dB "
+            "(Schwelle der Session-QC; Definition von REW nicht belegt)"
+        )
+
+
+def _check_data_coverage(fr: dict[str, Any], name: str, warnings: list[str]) -> None:
+    """R7: Abdeckung aus den gelieferten Daten, nicht nur aus den Metadaten."""
+    from spatial_analyzer.guided_session import REQUIRED_COVERAGE_HZ
+
+    freq = np.asarray(fr["freq_hz"], dtype=np.float64)
+    low, high = REQUIRED_COVERAGE_HZ
+    if freq.size == 0 or not np.all(np.isfinite(freq)) or freq[0] > low or freq[-1] < high:
+        span = f"{freq[0]:g}-{freq[-1]:g} Hz" if freq.size else "leer"
+        warnings.append(f"{name}: Frequenzgang deckt {low:g} Hz-{high:g} Hz nicht ab (Daten: {span})")
+
+
+def _state_warnings(used: list[tuple[str, dict[str, Any]]]) -> list[str]:
+    """R1/R2: Zustand je Messung belegt und zwischen den Messungen gleich (#147-Logik
+    fuer alle Messungen: fehlend ist nie Uebereinstimmung)."""
+    from spatial_analyzer.guided_session import _CHAIN_COMPARE_KEYS, KEF_EXPECTED_KEYS, chain_field_status
+
+    warnings: list[str] = []
+    chains: list[tuple[str, dict[str, Any]]] = []
+    kefs: list[tuple[str, dict[str, Any]]] = []
+    for name, entry in used:
+        chain = entry.get("rew_chain")
+        status = chain_field_status(chain if isinstance(chain, dict) else None)
+        if status["fehlend"]:
+            warnings.append(f"{name}: Zustand nicht belegt (REW-Messkette: {', '.join(status['fehlend'])})")
+        if isinstance(chain, dict):
+            chains.append((name, chain))
+        kef = entry.get("kef_snapshot")
+        missing = [k for k in KEF_EXPECTED_KEYS if not isinstance(kef, dict) or kef.get(k) is None]
+        if missing:
+            warnings.append(f"{name}: Zustand nicht belegt (KEF: {', '.join(missing)})")
+        if isinstance(kef, dict):
+            kefs.append((name, kef))
+
+    def differing(label: str, rows: list[tuple[str, dict[str, Any]]], keys: tuple[str, ...]) -> None:
+        for key in keys:
+            values = {json.dumps(r.get(key), sort_keys=True, default=str) for _, r in rows if r.get(key) is not None}
+            if len(values) > 1:
+                warnings.append(f"Zustand zwischen den Messungen verschieden: {label} {key}")
+
+    differing("REW", chains, _CHAIN_COMPARE_KEYS)
+    differing("KEF", kefs, tuple(sorted({k for _, r in kefs for k in r})))
+    return warnings
+
+
 def build_pipeline_input(
     manifest: dict[str, Any],
     client: _RewClient,
     room_dimensions_m: tuple[float, float, float] | None = None,
     aba_state: str | None = None,
     manifest_path: str | Path | None = None,
+    expected_mic_serial: str | None = None,
 ) -> dict[str, Any]:
     """Baut das Pipeline-Eingabe-Dict (Format siehe `pipeline.py`).
 
-    `aba_state="B"`: Block 3 nach Rev. 49 (siehe `_select_entries`)."""
+    `aba_state="B"`: Block 3 nach Rev. 49 (siehe `_select_entries`).
+    `expected_mic_serial`: Seriennummer des verwendeten Mikrofons (7 Ziffern); ohne
+    Angabe wird die Kalibrierdatei nicht dem Mikrofon zugeordnet (Hinweis, #153)."""
+    expected_mic_serial = normalize_mic_serial(expected_mic_serial)
     selected = _select_entries(manifest, aba_state)
     with_phase = timing_ok(manifest)
     positions: list[dict[str, Any]] = []
     provenance_rows: list[dict[str, Any]] = []
     metadata_warnings: list[str] = []
+    if expected_mic_serial is None:
+        metadata_warnings.append(
+            "Kalibrierdatei nicht gegen die Mikrofon-Seriennummer geprueft (--mic-seriennummer fehlt)"
+        )
+    used_entries: list[tuple[str, dict[str, Any]]] = []
     sample_rates: dict[float, str] = {}
     window_signatures: dict[tuple[Any, ...], str] = {}
     # Referenzposition zuerst, dann P02.. in fester Reihenfolge.
@@ -506,8 +695,13 @@ def build_pipeline_input(
         position: dict[str, Any] = {"id": REFERENCE_POSITION_ID if is_reference else source_id}
         for channel, entry in sorted(selected[source_id].items()):
             name = str(entry.get("measurement_name") or f"{source_id}_{channel}")
+            n_before = len(metadata_warnings)
             meta = _measurement_meta(client, entry["uuid"])
             _check_metadata(meta, name, sample_rates, metadata_warnings)
+            assert meta is not None  # _check_metadata sperrt sonst
+            cal_info = _check_calibration_identity(meta, name, expected_mic_serial, metadata_warnings)
+            assignment = _check_assignment(meta, entry, name, metadata_warnings)
+            used_entries.append((name, entry))
             try:
                 windows = client.get_ir_windows(entry["uuid"])
                 _require_plain_windows(windows, name)
@@ -528,16 +722,20 @@ def build_pipeline_input(
                         "Messungen mit unterschiedlicher REW-IR-Fensterung (Frequenzgaenge nicht vergleichbar): "
                         + listed
                     )
-                data = _resample_channel(client.get_frequency_response(entry["uuid"]), name, with_phase)
+                fr = client.get_frequency_response(entry["uuid"])
+                _check_data_coverage(fr, name, metadata_warnings)
+                data = _resample_channel(fr, name, with_phase)
                 ir_normalised = None
+                # #153: IR jeder Messung pruefen (Abtastrate gegen Angaben, Rauschabstand).
+                ir = client.get_impulse_response(entry["uuid"])
+                _check_ir_quality(ir, meta, name, metadata_warnings)
                 if is_reference and channel in ("l", "r"):
-                    ir = client.get_impulse_response(entry["uuid"])
                     data["impulse_response"] = _windowed_ir(ir, name, metadata_warnings)
                     # REW normiert ohne ausdrueckliche Angabe auf Peak 1,0 (belegt 09.12.2026).
                     ir_normalised = ir.get("normalised")
             except RewImportError:
                 raise
-            except (KeyError, TypeError, ValueError, IndexError) as exc:
+            except (KeyError, TypeError, ValueError, IndexError, ArithmeticError) as exc:
                 raise RewImportError(f"{name}: REW-Daten nicht verwertbar ({exc})") from exc
             notes = entry.get("notes_text")
             if notes:
@@ -550,10 +748,33 @@ def build_pipeline_input(
                     "uuid": entry["uuid"],
                     "measurement_name": name,
                     **measurement_provenance(meta, windows.get("raw")),
+                    **cal_info,
+                    "zuordnung": assignment,
+                    "_n_warn": (n_before, len(metadata_warnings)),
                     **({"ir_normalised": ir_normalised} if ir_normalised is not None else {}),
                 }
             )
         positions.append(position)
+
+    state_warnings = _state_warnings(used_entries)
+    metadata_warnings += state_warnings
+    integrity = manifest_integrity(manifest_path, manifest)
+    global_reasons: list[str] = []
+    if integrity["status"] != INTEGRITY_UNCHANGED:
+        global_reasons.append(f"Manifest-Integritaet {integrity['status']}: {integrity['grund']}")
+    if expected_mic_serial is None:
+        global_reasons.append("Kalibrierdatei nicht gegen die Mikrofon-Seriennummer geprueft")
+    global_reasons += [w for w in state_warnings if w.startswith("Zustand zwischen")]
+    metadata_warnings += [r for r in global_reasons if r.startswith("Manifest-Integritaet")]
+    # Statusfortpflanzung (#153): jede Messung traegt ihren eigenen Status; Gruende des
+    # ganzen Imports gelten fuer alle Messungen. Der Gesamtstatus ist der schlechteste.
+    for row in provenance_rows:
+        lo, hi = row.pop("_n_warn")
+        own = metadata_warnings[lo:hi] + [w for w in state_warnings if w.startswith(f"{row['measurement_name']}:")]
+        reasons = own + global_reasons
+        row["import_status"] = "EINGESCHRAENKT" if reasons else "GUELTIG"
+        row["import_gruende"] = reasons
+    import_status = "EINGESCHRAENKT" if any(r["import_status"] != "GUELTIG" for r in provenance_rows) else "GUELTIG"
 
     result: dict[str, Any] = {
         "positions": positions,
@@ -571,6 +792,9 @@ def build_pipeline_input(
             "phase_imported": with_phase,
             "measurements": provenance_rows,
             "metadata_warnings": metadata_warnings,
+            "manifest_integritaet": integrity,
+            "import_status": import_status,
+            "mic_serial_expected": expected_mic_serial,
         },
     }
     if room_dimensions_m is not None:
@@ -613,6 +837,7 @@ def import_from_manifest(
     room_dimensions_m: tuple[float, float, float] | None = None,
     aba_state: str | None = None,
     t_e0_db: float | None = None,
+    expected_mic_serial: str | None = None,
 ) -> dict[str, Any]:
     """Liest das Manifest, holt die Messungen aus REW und schreibt das JSON.
 
@@ -623,7 +848,7 @@ def import_from_manifest(
         raise RewImportError(f"Manifest nicht lesbar: {exc}") from exc
     if not isinstance(manifest, dict):
         raise RewImportError("Manifest-Wurzel ist kein Objekt")
-    result = build_pipeline_input(manifest, client, room_dimensions_m, aba_state, manifest_path)
+    result = build_pipeline_input(manifest, client, room_dimensions_m, aba_state, manifest_path, expected_mic_serial)
     result["provenance"]["manifest_sha256"] = file_sha256(manifest_path)
     if t_e0_db is not None:
         result["lr_check_t_e0_db"] = float(t_e0_db)

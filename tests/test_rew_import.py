@@ -93,21 +93,27 @@ class FakeRewClient:
     def get_measurement_meta(self, uuid):
         if self.meta_error is not None:
             raise self.meta_error
-        return {"uuid": uuid, "rewVersion": "5.40", "sampleRate": self.sample_rate, "micCalPath": self.mic_cal_path}
+        return {
+            "uuid": uuid, "title": uuid.replace("-", "_"), "rewVersion": "5.40",
+            "sampleRate": self.sample_rate, "micCalPath": self.mic_cal_path,
+        }
 
     def get_impulse_response(self, uuid):
         self.ir_calls.append(uuid)
-        n = int(5 * FS)
-        t0 = int(1.0 * FS)
+        # IR in der von REW gemeldeten Abtastrate (#153 prueft IR-Rate gegen sampleRate).
+        fs = float(self.sample_rate) if isinstance(self.sample_rate, (int, float)) and not isinstance(
+            self.sample_rate, bool) and np.isfinite(self.sample_rate) and 0 < self.sample_rate < 1e6 else FS
+        n = int(5 * fs)
+        t0 = int(1.0 * fs)
         rng = np.random.default_rng(0)
         samples = rng.normal(0.0, 1e-5, n)
-        t = np.arange(n - t0) / FS
+        t = np.arange(n - t0) / fs
         samples[t0:] += np.exp(-t / 0.3) * np.sin(2 * np.pi * 46.0 * t)
         return {
             "samples": samples,
-            "sample_interval_s": 1.0 / FS,
+            "sample_interval_s": 1.0 / fs,
             "start_time_s": -1.0,
-            "sample_rate_hz": FS,
+            "sample_rate_hz": fs,
             "timing_reference": "Keine Timing-Referenz",
             "unit": "percent",
         }
@@ -123,9 +129,10 @@ class TestBuildPipelineInput:
         ref = result["positions"][0]
         assert set(ref) == {"id", "l", "r"}
         assert ref["l"]["notes"] == "KEF-Lautstaerke: 40"
-        # IR nur an der Referenzposition L/R abgerufen.
-        assert sorted(client.ir_calls) == ["P01-L", "P01-R"]
+        # #153: IR jeder Messung wird geprueft, uebernommen wird sie nur an der Referenzposition L/R.
+        assert sorted(client.ir_calls) == sorted(f"{p}-{c}" for p in ("P01", "P02", "P03") for c in "LR")
         assert "impulse_response" not in result["positions"][1]["l"]
+        assert "impulse_response" in result["positions"][0]["l"]
 
     def test_frequency_grid_contains_full_r160_lattice(self):
         result = build_pipeline_input(_manifest(_lr_entries(), **TIMING_OK), FakeRewClient())
@@ -324,9 +331,10 @@ class TestIrWindowsAllowList:
 
 
 class TestImportMetadataCheck:
-    def test_valid_metadata_imports_without_warnings(self):
+    def test_valid_metadata_imports_without_metadata_warnings(self):
+        # Ohne Zustand, Begleitdatei und Seriennummer bleiben nur die #153-Hinweise.
         result = build_pipeline_input(_manifest(_lr_entries()), FakeRewClient())
-        assert result["provenance"]["metadata_warnings"] == []
+        assert not [w for w in result["provenance"]["metadata_warnings"] if "Metadaten" in w]
 
     @pytest.mark.parametrize("cal", [None, "", "   ", 5])
     def test_missing_or_invalid_calibration_blocks_import(self, cal):
@@ -354,7 +362,8 @@ class TestImportMetadataCheck:
         client.sample_rate = 44100
         result = build_pipeline_input(_manifest(_lr_entries()), client)
         warnings = result["provenance"]["metadata_warnings"]
-        assert len(warnings) == 6 and all("44100 Hz statt 48000 Hz" in w for w in warnings)
+        rate_warnings = [w for w in warnings if "Metadaten sampleRate" in w]
+        assert len(rate_warnings) == 6 and all("44100 Hz statt 48000 Hz" in w for w in rate_warnings)
 
     def test_mixed_sample_rates_block_import(self):
         client = FakeRewClient()
