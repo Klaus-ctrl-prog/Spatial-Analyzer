@@ -590,7 +590,7 @@ def run_pipeline(input_path: str | Path, output_dir: str | Path) -> Report:
         joint_lr = _build_joint_lr_data(positions)
     except ValueError as exc:
         do_no_harm = inconclusive_result(str(exc))
-        notes.append(f"Do-No-Harm-Check uebersprungen: {exc}.")
+        notes.append(f"Do-No-Harm-Check uebersprungen: {exc} - Exporte UNGEPRUEFT / NICHT FREIGEGEBEN.")
     else:
         l_complex = to_complex(joint_lr.l_spl_db, joint_lr.l_phase_deg)
         r_complex = to_complex(joint_lr.r_spl_db, joint_lr.r_phase_deg)
@@ -625,7 +625,9 @@ def run_pipeline(input_path: str | Path, output_dir: str | Path) -> Report:
                 f"{import_status or 'fehlt'}); Freigabe nur bei {IMPORT_STATUS_VALID}",
                 do_no_harm.n_positions,
             )
-            notes.append(f"Freigabe gesperrt: {do_no_harm.reason}.")
+            # Issue #164: die SAFE-Notiz des Gates darf nicht ohne Sperrvermerk stehen bleiben.
+            notes[:] = [n for n in notes if not n.startswith("Do-No-Harm-Check bestanden (SAFE)")]
+            notes.append(f"Do-No-Harm-Vorhersage SAFE, aber NICHT FREIGEGEBEN: {do_no_harm.reason}.")
 
     lr_sum_check = None
     gate = data.get("lr_check_gate")

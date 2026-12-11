@@ -164,13 +164,20 @@ class Report:
         atomic_write_text(path, render_html(self))
 
 
+RELEASED_TEXT = (
+    "FREIGEGEBEN (SAFE) - Do-No-Harm-Pruefung bestanden; Vorhersage aus Messdaten, "
+    "nicht am Geraet bestaetigt"
+)
+
+
 def release_banner(result: NoHarmResult | None) -> tuple[str, str]:
     """(CSS-Klasse, Klartext) fuer den Freigabestatus. Alles ausser SAFE
     ist deutlich als NICHT FREIGEGEBEN gekennzeichnet."""
     if result is None:
         return "release-inconclusive", "UNGEPRUEFT / NICHT FREIGEGEBEN (Do-No-Harm-Pruefung nicht durchgefuehrt)"
     if result.status is NoHarmStatus.SAFE:
-        return "release-safe", "SAFE - Do-No-Harm-Pruefung bestanden"
+        # Issue #164: Freigabe ist eine Vorhersage aus Messdaten, keine Geraetebestaetigung.
+        return "release-safe", RELEASED_TEXT
     if result.status is NoHarmStatus.UNSAFE:
         return "release-unsafe", "NICHT FREIGEGEBEN / UNSAFE - Schaden erkannt: " + result.reason
     return "release-inconclusive", "UNGEPRUEFT / NICHT FREIGEGEBEN (INCONCLUSIVE): " + result.reason
