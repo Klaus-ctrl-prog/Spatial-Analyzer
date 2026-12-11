@@ -46,6 +46,7 @@ Abklinganalyse) und auf ein Fenster um t=0 begrenzt
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from datetime import datetime
@@ -120,6 +121,7 @@ def _select_entries(
         raise RewImportError("Dry-Run-Manifest enthaelt keine echten Messungen")
 
     selected: dict[str, dict[str, dict[str, Any]]] = {}
+    seen_uuids: dict[Any, Any] = {}
     for entry in manifest.get("entries", []):
         if not _uses_entry(entry, aba_state):
             continue
@@ -135,6 +137,12 @@ def _select_entries(
             )
         if not entry.get("uuid"):
             raise RewImportError(f"{entry.get('measurement_name')!r}: abgeschlossen, aber ohne REW-UUID")
+        if entry["uuid"] in seen_uuids:
+            raise RewImportError(
+                f"{entry.get('measurement_name')!r}: REW-UUID bereits fuer {seen_uuids[entry['uuid']]!r} verwendet "
+                "- Zuordnung nicht eindeutig"
+            )
+        seen_uuids[entry["uuid"]] = entry.get("measurement_name")
         position = str(entry.get("position_id", ""))
         if not position:
             raise RewImportError(f"{entry.get('measurement_name')!r}: position_id fehlt")
@@ -517,15 +525,18 @@ def _cal_file_serial(mic_cal_path: Any) -> tuple[str | None, str | None]:
     die Datei hier nicht lesbar ist (z. B. REW auf anderem Rechner)."""
     if not isinstance(mic_cal_path, str) or not mic_cal_path.strip():
         return None, None
+    path = Path(mic_cal_path)
+    # Nur absolute Pfade: ein relativer Pfad wuerde gegen das Arbeitsverzeichnis aufgeloest
+    # und koennte eine fremde Datei gleichen Namens treffen (REW und Import auf demselben Rechner).
+    if not path.is_absolute():
+        return None, None
     try:
-        path = Path(mic_cal_path)
-        with path.open("rb") as fh:
-            head = fh.read(CAL_HEADER_MAX_BYTES)
-        digest = file_sha256(path)
+        raw = path.read_bytes()
     except OSError:
         return None, None
-    match = _SERNO_RE.search(head.decode("latin-1"))
-    return (match.group(1) + match.group(2) if match else None), digest
+    # SERNO und Pruefsumme aus demselben Lesevorgang (keine Abweichung durch spaetere Aenderung).
+    match = _SERNO_RE.search(raw[:CAL_HEADER_MAX_BYTES].decode("latin-1"))
+    return (match.group(1) + match.group(2) if match else None), hashlib.sha256(raw).hexdigest()
 
 
 def _check_calibration_identity(
@@ -596,9 +607,9 @@ def _check_ir_quality(ir: dict[str, Any], meta: dict[str, Any], name: str, warni
     t0 = int(round(-float(ir["start_time_s"]) / dt))
     finding = check_pretrigger_noise(samples, thresholds, pretrigger_end=t0 - int(round(PRETRIGGER_GUARD_S / dt)))
     if finding.severity != "ok":
-        # Breitbandiger Rauschabstand (Peak gegen RMS des Vorlaufs). Schmalbandige Stoerer
-        # (Brummen) werden hier NICHT getrennt bewertet (Durchlauf 3).
-        warnings.append(f"{name}: Rauschabstand (breitbandig, Vorlauf) {finding.message}")
+        # Peak gegen RMS des gesamten Vorlaufs: breitbandiges Rauschen und schmalbandige
+        # Stoerer (Brummen) fliessen gemeinsam ein und werden NICHT getrennt bewertet.
+        warnings.append(f"{name}: Pre-Trigger-SNR (nicht nach schmal-/breitbandig getrennt) {finding.message}")
     snr = meta.get("signalToNoisedB")
     if isinstance(snr, (int, float)) and not isinstance(snr, bool) and snr < thresholds.min_pretrigger_snr_db:
         warnings.append(
@@ -613,7 +624,7 @@ def _check_data_coverage(fr: dict[str, Any], name: str, warnings: list[str]) -> 
 
     freq = np.asarray(fr["freq_hz"], dtype=np.float64)
     low, high = REQUIRED_COVERAGE_HZ
-    if freq.size == 0 or freq[0] > low or freq[-1] < high:
+    if freq.size == 0 or not np.all(np.isfinite(freq)) or freq[0] > low or freq[-1] < high:
         span = f"{freq[0]:g}-{freq[-1]:g} Hz" if freq.size else "leer"
         warnings.append(f"{name}: Frequenzgang deckt {low:g} Hz-{high:g} Hz nicht ab (Daten: {span})")
 
@@ -724,7 +735,7 @@ def build_pipeline_input(
                     ir_normalised = ir.get("normalised")
             except RewImportError:
                 raise
-            except (KeyError, TypeError, ValueError, IndexError) as exc:
+            except (KeyError, TypeError, ValueError, IndexError, ArithmeticError) as exc:
                 raise RewImportError(f"{name}: REW-Daten nicht verwertbar ({exc})") from exc
             notes = entry.get("notes_text")
             if notes:

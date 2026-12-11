@@ -177,6 +177,12 @@ def _run_import_rew(
     all_warnings = import_warnings(manifest_data, aba_state) + list(result["provenance"].get("metadata_warnings", []))
     for warning in dict.fromkeys(all_warnings):
         print(f"Hinweis: {warning}")
+    # #153: Status je Messung sichtbar machen; ein eingeschraenkter Import ist kein gueltiger.
+    rows = result["provenance"].get("measurements", [])
+    limited = [r["measurement_name"] for r in rows if r.get("import_status") != "GUELTIG"]
+    print(f"Importstatus: {result['provenance'].get('import_status')} ({len(limited)} von {len(rows)} Messungen eingeschraenkt)")
+    for name in limited:
+        print(f"  eingeschraenkt: {name}")
     return 0
 
 

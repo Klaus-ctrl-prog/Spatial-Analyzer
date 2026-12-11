@@ -216,7 +216,7 @@ class TestDataQuality:
         client.get_impulse_response = ir
         result = _import(tmp_path, _manifest(_proven_entries(), run_id="r1"), client)
         assert [n for n, s in _status(result).items() if s != "GUELTIG"] == ["P02_R"]
-        assert any("P02_R: Rauschabstand" in w for w in result["provenance"]["metadata_warnings"])
+        assert any("P02_R: Pre-Trigger-SNR" in w for w in result["provenance"]["metadata_warnings"])
 
     def test_low_rew_snr_restricts_measurement(self, tmp_path, cal_file):
         client = _client(cal_file)
@@ -259,3 +259,83 @@ def test_cli_passes_mic_serial(tmp_path, cal_file, monkeypatch, capsys):
 def test_build_without_path_reports_integrity_unprovable(cal_file):
     result = build_pipeline_input(_manifest(_proven_entries(), run_id="r1"), _client(cal_file), expected_mic_serial=SERIAL)
     assert result["provenance"]["manifest_integritaet"]["status"] == "NICHT_NACHWEISBAR"
+
+
+def test_readable_cal_without_serno_is_not_verifiable(tmp_path):
+    path = tmp_path / "7029991_90deg.txt"
+    path.write_text("10.0\t-5.4\n", encoding="utf-8")
+    result = _import(tmp_path, _manifest(_proven_entries(), run_id="r1"), _client(path))
+    assert {r["cal_identitaet"] for r in result["provenance"]["measurements"]} == {"NICHT_VERIFIZIERBAR"}
+
+
+def test_relative_cal_path_is_not_read(tmp_path, cal_file, monkeypatch):
+    monkeypatch.chdir(cal_file.parent)
+    result = _import(tmp_path, _manifest(_proven_entries(), run_id="r1"), _client(cal_file.name))
+    assert {r["cal_identitaet"] for r in result["provenance"]["measurements"]} == {"NICHT_VERIFIZIERBAR"}
+
+
+def test_hum_is_not_labelled_broadband(tmp_path, cal_file):
+    client = _client(cal_file)
+    original = client.get_impulse_response
+
+    def ir(uuid):
+        data = original(uuid)
+        if uuid == "P02-L":
+            t = np.arange(data["samples"].size) * data["sample_interval_s"]
+            data["samples"] = data["samples"] + 0.3 * np.sin(2 * np.pi * 50.0 * t)
+        return data
+
+    client.get_impulse_response = ir
+    result = _import(tmp_path, _manifest(_proven_entries(), run_id="r1"), client)
+    hits = [w for w in result["provenance"]["metadata_warnings"] if w.startswith("P02_L:")]
+    assert hits and all("nicht nach schmal-/breitbandig getrennt" in w for w in hits)
+    assert not any("breitbandig," in w for w in hits)
+
+
+def test_short_reference_ir_restricts_its_row(tmp_path, cal_file):
+    client = _client(cal_file)
+    original = client.get_impulse_response
+
+    def ir(uuid):
+        data = original(uuid)
+        if uuid == "P01-R":
+            data["samples"] = data["samples"][: int(2.0 * 48000)]  # nur 1 s nach t=0
+        return data
+
+    client.get_impulse_response = ir
+    result = _import(tmp_path, _manifest(_proven_entries(), run_id="r1"), client)
+    assert [n for n, s in _status(result).items() if s != "GUELTIG"] == ["P01_R"]
+
+
+def test_duplicate_uuid_blocks(tmp_path, cal_file):
+    entries = _proven_entries()
+    entries[3]["uuid"] = entries[2]["uuid"]
+    with pytest.raises(RewImportError, match="bereits fuer"):
+        _import(tmp_path, _manifest(entries, run_id="r1"), _client(cal_file))
+
+
+def test_nan_frequency_is_not_coverage(tmp_path, cal_file):
+    client = _client(cal_file)
+    original = client.get_frequency_response
+
+    def fr(uuid):
+        data = original(uuid)
+        if uuid == "P02-R":
+            data["freq_hz"] = data["freq_hz"].copy()
+            data["freq_hz"][-1] = np.nan
+        return data
+
+    client.get_frequency_response = fr
+    try:
+        result = _import(tmp_path, _manifest(_proven_entries(), run_id="r1"), client)
+    except RewImportError:
+        return  # spaeter gesperrt ist ebenfalls zulaessig
+    assert any("P02_R: Frequenzgang deckt" in w for w in result["provenance"]["metadata_warnings"])
+
+
+def test_cli_prints_import_status(tmp_path, cal_file, monkeypatch, capsys):
+    monkeypatch.setattr("spatial_analyzer.rew_client.ReadOnlyRewClient", lambda **kw: _client(cal_file))
+    path = _write(tmp_path, _manifest(_proven_entries(), run_id="r1"))
+    assert cli.main(["import-rew", str(path), str(tmp_path / "x.json")]) == 0
+    out = capsys.readouterr().out
+    assert "Importstatus: EINGESCHRAENKT (6 von 6 Messungen eingeschraenkt)" in out
