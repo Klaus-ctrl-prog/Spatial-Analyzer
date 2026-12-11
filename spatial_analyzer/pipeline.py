@@ -397,7 +397,7 @@ def _lr_verdict(max_abs_diff_db: float, t_e0_db: Any) -> tuple[str, str]:
 
 
 def _lr_sum_consistency(
-    positions: list[dict[str, Any]], t_e0_db: float | None = None
+    positions: list[dict[str, Any]], t_e0_db: float | None = None, gate: Any = None
 ) -> dict[str, Any] | None:
     """Dritte Pruefebene: reale L+R-Summenmessung an `sofa_mitte` gegen die
     phasenrichtige komplexe Summe aus L und R (lr_sum.py). Verglichen wird der
@@ -444,7 +444,10 @@ def _lr_sum_consistency(
     if not np.all(np.isfinite(band_diff)):
         raise ValueError("Luecke (NaN/Inf) in Vorhersage oder B_LR im Pruefband")
     max_abs = float(np.max(np.abs(band_diff)))
-    status, reason = _lr_verdict(max_abs, t_e0_db)
+    if not isinstance(gate, dict):
+        status, reason = "OFFEN", "kein Zustandsnachweis (Eingabe nicht aus import-rew --aba-zustand B) - kein Urteil"
+    else:
+        status, reason = _lr_verdict(max_abs, t_e0_db)
     return {
         "status": status,
         "grund": reason,
@@ -453,6 +456,7 @@ def _lr_sum_consistency(
         "rmse_db": cmp.rmse_db,
         "max_abs_diff_db": max_abs,
         "t_e0_db": t_e0_db,
+        "zustandsnachweis": gate if isinstance(gate, dict) else None,
         "meaning": "Summenpruefung Rev. 49: Vorhersage (L+R komplex) minus Messung B_LR",
     }
 
@@ -586,12 +590,20 @@ def run_pipeline(input_path: str | Path, output_dir: str | Path) -> Report:
             )
 
     lr_sum_check = None
+    gate = data.get("lr_check_gate")
     try:
-        lr_sum_check = _lr_sum_consistency(positions, data.get("lr_check_t_e0_db"))
+        if isinstance(gate, dict) and gate.get("zulaessig") is not True:
+            # #147: Zustand von B_L/B_R/B_LR nicht belegt -> nur L+R gesperrt, L/R bleiben nutzbar.
+            raise ValueError("Zustandsnachweis fehlt: " + "; ".join(map(str, gate.get("gruende") or ["unbekannt"])))
+        lr_sum_check = _lr_sum_consistency(positions, data.get("lr_check_t_e0_db"), gate)
     except ValueError as exc:
         notes.append(f"L+R-Summen-Konsistenzpruefung uebersprungen: {exc}.")
         # Rev. 49: fehlt der Nachweis (z. B. Phase ohne Timing-Freigabe), ist L+R nicht bewertbar.
-        lr_sum_check = {"status": "UEBERSPRUNGEN", "grund": f"{exc} - L+R NICHT BEWERTBAR"}
+        lr_sum_check = {
+            "status": "UEBERSPRUNGEN",
+            "grund": f"{exc} - L+R NICHT BEWERTBAR",
+            "zustandsnachweis": gate if isinstance(gate, dict) else None,
+        }
 
     sub_result = None
     sub_result_saxx = None

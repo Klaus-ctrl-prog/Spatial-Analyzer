@@ -13,10 +13,17 @@ import pytest
 
 from spatial_analyzer.pipeline import run_pipeline
 from spatial_analyzer.rew_import import RewImportError, build_pipeline_input, import_from_manifest
+from tests.test_guided_session import _CHAIN as _FULL_CHAIN
 from tests.test_rew_import import TIMING_OK, FakeRewClient, _manifest
 
 POSITIONS = ("P01", "P02", "P03", "P04")
 T_E0_DB = 0.5  # Arbeitswert nur fuer die Simulation
+
+
+CHAIN = dict(_FULL_CHAIN)  # vollstaendige Java-Kette, ASIO-Felder None = nicht anwendbar
+KEF = {"volume": 0.4, "desk_mode": "0dB", "wall_mode": "0dB", "phase_correction": True, "high_pass": "90Hz",
+       "sub_polarity": "+", "bass_extension": "Standard"}
+_CLOCK = iter(range(10_000))
 
 
 def _aba_entry(position, state, channel):
@@ -28,10 +35,15 @@ def _aba_entry(position, state, channel):
         "uuid": f"{state}-{channel}-{position}",
         "status": "completed",
         "notes_text": f"Block: 3\nKanal: {channel}",
+        "timestamp": f"2027-03-10T10:{next(_CLOCK) % 60:02d}:00+00:00",
+        "rew_chain": dict(CHAIN),
+        "kef_snapshot": dict(KEF),
     }
 
 
 def _block3_entries():
+    global _CLOCK
+    _CLOCK = iter(range(10_000))  # Zeitstempel je Aufruf aufsteigend (P01: 10:00 ... 10:04)
     entries = []
     for p in POSITIONS:
         entries.append(_aba_entry(p, "A1", "L"))
@@ -77,10 +89,24 @@ class Block3Client(FakeRewClient):
         return {"freq_hz": freq, "spl_db": spl, "phase_deg": phase, "smoothing": "None", "unit": "SPL"}
 
 
-def _run(tmp_path, client, timing_ok=True, t_e0=T_E0_DB):
-    manifest = _manifest(_block3_entries(), **(TIMING_OK if timing_ok else {}))
+def _write_manifest(tmp_path, manifest, sidecar=True):
+    from spatial_analyzer.guided_session import write_integrity_sidecar
+
     mpath = tmp_path / "session_manifest.json"
-    mpath.write_text(json.dumps(manifest), encoding="utf-8")
+    payload = json.dumps(manifest).encode("utf-8")
+    mpath.write_bytes(payload)
+    if sidecar:
+        write_integrity_sidecar(mpath, payload, manifest.get("run_id"), len(manifest["entries"]))
+    return mpath
+
+
+def _run(tmp_path, client, timing_ok=True, t_e0=T_E0_DB, mutate=None, sidecar=True, after_write=None):
+    manifest = _manifest(_block3_entries(), run_id="sim-run", **(TIMING_OK if timing_ok else {}))
+    if mutate is not None:
+        mutate(manifest)
+    mpath = _write_manifest(tmp_path, manifest, sidecar)
+    if after_write is not None:
+        after_write(mpath)
     inp = tmp_path / "input.json"
     data = import_from_manifest(mpath, inp, client, (5.72, 3.72, 2.40), aba_state="B", t_e0_db=t_e0)
     report = run_pipeline(inp, tmp_path / "out")
@@ -197,3 +223,184 @@ def test_nan_in_band_is_skipped_not_passed():
     # NaN in der Quelle lehnt schon interpolate_to_grid ab; beides endet als UEBERSPRUNGEN.
     with pytest.raises(ValueError, match="Luecke|NaN"):
         _lr_sum_consistency(_ref_with_lr(nan_at_hz=60.0), T_E0_DB)
+
+
+# --- Zustandsnachweis (#147): falsch zugeordnete oder zustandsfremde Daten --------
+
+
+def _p01(manifest, channel):
+    return next(
+        e for e in manifest["entries"]
+        if e["position_id"] == "P01" and e["aba_state"] == "B" and e["channel"] == channel
+    )
+
+
+def _assert_lr_blocked(report, fragment):
+    check = report.lr_sum_check
+    assert check["status"] == "UEBERSPRUNGEN", check
+    assert "NICHT BEWERTBAR" in check["grund"] and fragment in check["grund"], check["grund"]
+    # L und R bleiben einzeln verwendbar: Analyse laeuft, Bassdiagnose/Moden vorhanden.
+    assert report.mode_confirmations_l is not None and report.mode_confirmations_r is not None
+
+
+def test_state_gate_open_for_consistent_states(tmp_path):
+    data, report = _run(tmp_path, Block3Client())
+    gate = data["lr_check_gate"]
+    assert gate["zulaessig"] is True and gate["gruende"] == []
+    assert gate["manifest_integritaet"]["status"] == "UNVERAENDERT"
+    assert report.lr_sum_check["status"] == "BESTANDEN"
+    assert "UNVERAENDERT" in (tmp_path / "out" / "report.html").read_text(encoding="utf-8")
+
+
+def test_generator_level_differs_blocks_lr(tmp_path):
+    def mutate(m):
+        _p01(m, "LR")["rew_chain"]["level"] = {"value": -18.0, "unit": "dBFS"}
+
+    _, report = _run(tmp_path, Block3Client(), mutate=mutate)
+    _assert_lr_blocked(report, "REW level: verschieden")
+
+
+def test_kef_volume_differs_blocks_lr(tmp_path):
+    def mutate(m):
+        _p01(m, "R")["kef_snapshot"]["volume"] = 0.5
+
+    _, report = _run(tmp_path, Block3Client(), mutate=mutate)
+    _assert_lr_blocked(report, "KEF volume: verschieden")
+
+
+@pytest.mark.parametrize(
+    "mutate, fragment",
+    [
+        (lambda m: _p01(m, "LR").update(kef_snapshot=None), "KEF-Zustand nicht bei allen"),
+        (lambda m: _p01(m, "L")["kef_snapshot"].update(volume=None), "KEF-Lautstaerke nicht"),
+        (lambda m: _p01(m, "R").update(rew_chain=None), "REW-Messkette nicht bei allen"),
+        (lambda m: _p01(m, "R")["rew_chain"].update(level=None), "REW level: nicht bei allen"),
+    ],
+    ids=["kef-fehlt", "lautstaerke-fehlt", "kette-fehlt", "pegel-fehlt"],
+)
+def test_missing_state_blocks_lr(tmp_path, mutate, fragment):
+    _, report = _run(tmp_path, Block3Client(), mutate=mutate)
+    _assert_lr_blocked(report, fragment)
+
+
+def test_field_missing_everywhere_is_not_a_blocker(tmp_path):
+    # asio_device ist beim Java-Treiber immer None: kein Mangel.
+    data, _ = _run(tmp_path, Block3Client())
+    assert not any("asio" in g for g in data["lr_check_gate"]["gruende"])
+
+
+def test_resume_between_b_l_and_b_lr_blocks_lr(tmp_path):
+    def mutate(m):
+        stamps = sorted(_p01(m, c)["timestamp"] for c in ("L", "R", "LR"))
+        m["resume_events"] = [stamps[1]]  # Fortsetzung zwischen B_L und B_LR
+
+    _, report = _run(tmp_path, Block3Client(), mutate=mutate)
+    _assert_lr_blocked(report, "Fortsetzung der Session")
+
+
+def test_resume_outside_triple_is_fine(tmp_path):
+    def mutate(m):
+        m["resume_events"] = ["2027-03-10T11:30:00+00:00"]
+
+    data, _ = _run(tmp_path, Block3Client(), mutate=mutate)
+    assert data["lr_check_gate"]["zulaessig"] is True
+
+
+def test_manifest_changed_after_session(tmp_path):
+    def tamper(mpath):
+        mpath.write_bytes(mpath.read_bytes() + b"\n")
+
+    data, report = _run(tmp_path, Block3Client(), after_write=tamper)
+    assert data["lr_check_gate"]["manifest_integritaet"]["status"] == "VERAENDERT"
+    _assert_lr_blocked(report, "VERAENDERT")
+
+
+def test_missing_sidecar_is_not_proof(tmp_path):
+    data, report = _run(tmp_path, Block3Client(), sidecar=False)
+    assert data["lr_check_gate"]["manifest_integritaet"]["status"] == "NICHT_NACHWEISBAR"
+    _assert_lr_blocked(report, "NICHT_NACHWEISBAR")
+
+
+def test_sidecar_of_other_session_is_not_proof(tmp_path):
+    def foreign(mpath):
+        from spatial_analyzer.guided_session import integrity_sidecar_path
+
+        side = integrity_sidecar_path(mpath)
+        doc = json.loads(side.read_text(encoding="utf-8"))
+        doc["run_id"] = "andere-session"
+        side.write_text(json.dumps(doc), encoding="utf-8")
+
+    data, report = _run(tmp_path, Block3Client(), after_write=foreign)
+    integ = data["lr_check_gate"]["manifest_integritaet"]
+    assert integ["status"] == "NICHT_NACHWEISBAR" and "andere" not in integ["grund"]
+    assert "gehoert nicht zu dieser Session" in integ["grund"]
+    _assert_lr_blocked(report, "NICHT_NACHWEISBAR")
+
+
+def test_pipeline_input_without_gate_gives_no_verdict(tmp_path):
+    """Eingabe ohne Zustandsnachweis (nicht aus import-rew): Zahlen ja, Urteil nie."""
+    data, _ = _run(tmp_path, Block3Client())
+    del data["lr_check_gate"]
+    inp = tmp_path / "ohne_gate.json"
+    inp.write_text(json.dumps(data), encoding="utf-8")
+    report = run_pipeline(inp, tmp_path / "out2")
+    assert report.lr_sum_check["status"] == "OFFEN"
+
+
+# --- #147 Nachtrag: nicht anwendbar != fehlend, ungeprueft ausdruecklich ---
+
+
+@pytest.mark.parametrize("key", ["level", "sample_rate", "java_input_device", "timing_reference"])
+def test_expected_field_missing_everywhere_blocks_lr(tmp_path, key):
+    """Fehlt eine erwartete Angabe bei ALLEN drei Messungen, ist das keine Uebereinstimmung."""
+
+    def mutate(m):
+        for c in ("L", "R", "LR"):
+            _p01(m, c)["rew_chain"][key] = None
+
+    _, report = _run(tmp_path, Block3Client(), mutate=mutate)
+    _assert_lr_blocked(report, "erwartete Angaben fehlen")
+
+
+def test_failed_query_listed_in_nicht_abrufbar_blocks_lr(tmp_path):
+    def mutate(m):
+        _p01(m, "LR")["rew_chain"]["nicht_abrufbar"] = ["level"]
+
+    _, report = _run(tmp_path, Block3Client(), mutate=mutate)
+    _assert_lr_blocked(report, "B_LR: erwartete Angaben fehlen (level)")
+
+
+def test_kef_mode_field_missing_everywhere_blocks_lr(tmp_path):
+    def mutate(m):
+        for c in ("L", "R", "LR"):
+            _p01(m, c)["kef_snapshot"]["wall_mode"] = None
+
+    _, report = _run(tmp_path, Block3Client(), mutate=mutate)
+    _assert_lr_blocked(report, "KEF-Zustand nicht bei allen drei Messungen belegt (wall_mode)")
+
+
+def test_gate_lists_not_applicable_and_unverified(tmp_path):
+    data, _ = _run(tmp_path, Block3Client())
+    gate = data["lr_check_gate"]
+    assert gate["zulaessig"] is True
+    assert "asio_device" in gate["nicht_anwendbar"]
+    assert any(u.startswith("Saxx-Zustand") for u in gate["ungeprueft"])
+    assert any(u.startswith("L/R-Kanalzuordnung") for u in gate["ungeprueft"])
+    assert "positionsbezogen" in gate["geltung"]
+
+
+@pytest.mark.parametrize(
+    "events, fragment",
+    [
+        ("2027-03-10T10:01:00+00:00", "resume_events) ungueltig"),
+        (["2027-03-10T10:01:00Z"], "keinen gueltigen Zeitpunkt"),
+        (["unbekannt: Manifest vor #147, fruehere Fortsetzungen nicht protokolliert"], "keinen gueltigen Zeitpunkt"),
+    ],
+    ids=["text-statt-liste", "fremdes-format", "altbestand"],
+)
+def test_invalid_resume_protocol_blocks_lr(tmp_path, events, fragment):
+    def mutate(m):
+        m["resume_events"] = events
+
+    _, report = _run(tmp_path, Block3Client(), mutate=mutate)
+    _assert_lr_blocked(report, fragment)

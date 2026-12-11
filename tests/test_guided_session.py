@@ -343,8 +343,12 @@ class TestReadKefSnapshot:
             async def get_mode(self):
                 return _Mode()
 
+            async def get_volume(self):
+                return 0.4
+
         snapshot = read_kef_snapshot("192.168.1.50", client_factory=lambda host: _FakeSpeaker())
         assert snapshot == {
+            "volume": 0.4,  # #147: Lautstaerke gehoert zum Zustand
             "desk_mode": "0dB",
             "wall_mode": "0dB",
             "phase_correction": True,

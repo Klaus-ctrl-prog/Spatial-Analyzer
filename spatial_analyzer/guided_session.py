@@ -842,6 +842,55 @@ def chain_changes(previous: dict[str, Any] | None, current: dict[str, Any] | Non
     ]
 
 
+# #147: Welche Messketten-Angaben fuer einen belegten Zustand vorliegen MUESSEN. Fehlt
+# eine davon (Abruf gescheitert oder leer), ist der Zustand nicht belegt - das zaehlt nie
+# als Uebereinstimmung. Treiberabhaengige Felder des jeweils anderen Treibers sind
+# "nicht anwendbar" (REW liefert dort HTTP 400), keine fehlende Angabe.
+CHAIN_REQUIRED_KEYS: tuple[str, ...] = ("driver", "sample_rate", "input_cal", "sweep", "level", "timing_reference")
+_CHAIN_DRIVER_KEYS: dict[str, tuple[str, ...]] = {
+    "JAVA": ("java_input_device", "java_output_device", "java_input_channel", "java_output_channel"),
+    "ASIO": ("asio_device", "asio_input", "asio_output"),
+}
+_CHAIN_DRIVER_OPTIONAL: dict[str, tuple[str, ...]] = {"ASIO": ("asio_ref_input",)}
+
+
+def _chain_driver(chain: dict[str, Any]) -> str | None:
+    value = chain.get("driver")
+    if isinstance(value, dict):
+        value = value.get("driver")
+    return value.strip().upper() if isinstance(value, str) and value.strip() else None
+
+
+def chain_field_status(chain: dict[str, Any] | None) -> dict[str, list[str]]:
+    """Ordnet die verglichenen Messketten-Felder ein (#147):
+    `fehlend` = erwartet, aber nicht belegt (sperrt), `nicht_anwendbar` = gehoert zum
+    anderen Treiber, `ungeprueft` = optionale Angabe nicht abrufbar (wird genannt, sperrt
+    nicht). Ohne Kette ist alles Erwartete fehlend."""
+    if not isinstance(chain, dict):
+        return {"fehlend": list(CHAIN_REQUIRED_KEYS), "nicht_anwendbar": [], "ungeprueft": []}
+    failed = set(chain.get("nicht_abrufbar") or [])
+
+    def present(key: str) -> bool:
+        value = chain.get(key)
+        return value not in (None, "", {}, []) and key not in failed
+
+    driver = _chain_driver(chain) if present("driver") else None
+    required = list(CHAIN_REQUIRED_KEYS) + list(_CHAIN_DRIVER_KEYS.get(driver or "", ()))
+    if driver in _CHAIN_DRIVER_KEYS:
+        own = set(_CHAIN_DRIVER_KEYS[driver]) | set(_CHAIN_DRIVER_OPTIONAL.get(driver, ()))
+        other = {k for keys in (*_CHAIN_DRIVER_KEYS.values(), *_CHAIN_DRIVER_OPTIONAL.values()) for k in keys}
+        not_applicable = sorted(other - own)
+    else:
+        not_applicable = []
+    return {
+        "fehlend": [k for k in required if not present(k)],
+        "nicht_anwendbar": not_applicable,
+        "ungeprueft": [
+            k for k in _CHAIN_COMPARE_KEYS if k not in required and k not in not_applicable and not present(k)
+        ],
+    }
+
+
 def _short(value: Any) -> str:
     if isinstance(value, dict):
         if set(value) == {"value", "unit"}:
@@ -1203,7 +1252,15 @@ def read_kef_snapshot(
         async def _read() -> dict[str, Any]:
             speaker = factory(host)
             mode = await speaker.get_mode()
+            # Lautstaerke (#147): wirkt auf den Pegel wie der Generator. Fehlt die
+            # Abfrage (aeltere Fakes/Bibliothek), bleibt sie None = nicht belegt.
+            get_volume: Any = getattr(speaker, "get_volume", None)
+            volume: Any = None
+            if callable(get_volume):
+                coro: Any = get_volume()
+                volume = await coro
             return {
+                "volume": volume,
                 "desk_mode": getattr(mode, "desk_mode", None),
                 "wall_mode": getattr(mode, "wall_mode", None),
                 "phase_correction": getattr(mode, "phase_correction", None),
@@ -1607,6 +1664,33 @@ def _operating_from_dict(data: dict[str, Any] | None) -> OperatingState | None:
         return None
 
 
+# Bewusst ohne ".json"-Endung: Manifest-Suchen (*.json, *_manifest.json) finden sie nicht.
+INTEGRITY_SUFFIX = ".integritaet"
+RESUME_EVENTS_UNKNOWN = "unbekannt: Manifest vor #147, fruehere Fortsetzungen nicht protokolliert"
+
+
+def integrity_sidecar_path(manifest_path: str | Path) -> Path:
+    p = Path(manifest_path)
+    return p.with_name(p.name + INTEGRITY_SUFFIX)
+
+
+def write_integrity_sidecar(manifest_path: Path, payload: bytes, run_id: str | None, n_entries: int) -> None:
+    """Begleitdatei zur Integritaetspruefung (#147): bei JEDEM Speichern neu, gebunden an
+    run_id, Dateiname, SHA-256 und Eintragszahl. Belegt nur, dass das Manifest seit dem
+    letzten Speichern durch die Session unveraendert ist - kein Schutz gegen Absicht."""
+    doc = {
+        "run_id": run_id,
+        "manifest_name": manifest_path.name,
+        "sha256": hashlib.sha256(payload).hexdigest(),
+        "n_entries": n_entries,
+        "written_at": _now_iso(),
+    }
+    side = integrity_sidecar_path(manifest_path)
+    tmp = side.with_name(side.name + ".tmp")
+    tmp.write_text(json.dumps(doc, indent=2), encoding="utf-8")
+    tmp.replace(side)
+
+
 @dataclass
 class SessionManifestEntry:
     measurement_name: str
@@ -1684,6 +1768,9 @@ class SessionManifest:
     # Eingelesene Geraete-Dateien (device_files.capture_device_settings),
     # chronologisch; je Geraet gilt der letzte Eintrag. Optional in Version 2.
     device_captures: list[dict[str, Any]] = field(default_factory=list)
+    # Zeitpunkte jeder Fortsetzung (--resume) dieser Session (#147). Eine Fortsetzung
+    # zwischen B_L und B_LR macht die L+R-Pruefung nicht bewertbar. Optional in Version 2.
+    resume_events: list[str] = field(default_factory=list)
 
     @property
     def is_legacy(self) -> bool:
@@ -1712,6 +1799,7 @@ class SessionManifest:
             "rew_settings": self.rew_settings,
             "device_settings": self.device_settings,
             "device_captures": self.device_captures,
+            "resume_events": self.resume_events,
             "entries": [e.to_dict() for e in self.entries],
         }
 
@@ -1723,8 +1811,10 @@ class SessionManifest:
         target = Path(path)
         target.parent.mkdir(parents=True, exist_ok=True)
         tmp_path = target.with_name(target.name + ".tmp")
-        tmp_path.write_text(json.dumps(self.to_dict(), indent=2, ensure_ascii=False), encoding="utf-8")
+        payload = json.dumps(self.to_dict(), indent=2, ensure_ascii=False).encode("utf-8")
+        tmp_path.write_bytes(payload)
         tmp_path.replace(target)
+        write_integrity_sidecar(target, payload, self.run_id, len(self.entries))
 
 
 def _validate_manifest_schema(data: dict[str, Any], raw_entries: list[dict[str, Any]]) -> None:
@@ -1833,7 +1923,7 @@ def _validate_manifest_schema(data: dict[str, Any], raw_entries: list[dict[str, 
         # Das gilt insbesondere fuer `operating_state`: Legacy-Manifeste lehnen den Schluessel
         # ab, auch wenn sein Wert null ist (Befund I).
         for key in ("run_id", "operating_state", "timing_qc", "predecessor", "nachtraege", "rew_versions", "rew_settings",
-                    "device_settings", "device_captures"):
+                    "device_settings", "device_captures", "resume_events"):
             if key in data:
                 bad(key, "nur in Version 2 zulaessig")
 
@@ -1885,6 +1975,10 @@ def _validate_manifest_schema(data: dict[str, Any], raw_entries: list[dict[str, 
             or pred["entries_inherited"] < 0
         ):
             bad("predecessor.entries_inherited", "muss nichtnegative Ganzzahl sein")
+
+    resume_events = data.get("resume_events", [])
+    if not isinstance(resume_events, list) or not all(isinstance(t, str) and t.strip() for t in resume_events):
+        bad("resume_events", "muss Liste von Zeitpunkten (Text) sein")
 
     rew_versions = data.get("rew_versions", [])
     list_of_dicts("rew_versions", rew_versions)
@@ -2038,6 +2132,10 @@ def load_manifest(path: str | Path) -> SessionManifest:
         rew_settings=data.get("rew_settings", []),
         device_settings=data.get("device_settings"),
         device_captures=data.get("device_captures", []),
+        # Version-2-Manifest aus der Zeit vor #147: fruehere Fortsetzungen wurden nicht
+        # protokolliert. Der Platzhalter macht das dauerhaft sichtbar (L+R nicht bewertbar).
+        resume_events=data["resume_events"] if "resume_events" in data
+        else ([] if version == LEGACY_MANIFEST_VERSION else [RESUME_EVENTS_UNKNOWN]),
     )
 
 
@@ -2253,6 +2351,64 @@ EXPECTED_WARNING_CHECKS: tuple[str, ...] = ("clipping", "aba_drift")
 
 KEEP_OR_DISCARD_PROMPT = "[Enter]=uebernehmen  [w]=verwerfen und Sweep wiederholen > "
 
+# #147: Was read_kef_snapshot liefern muss, damit der KEF-Zustand als belegt gilt.
+KEF_EXPECTED_KEYS: tuple[str, ...] = (
+    "volume", "desk_mode", "wall_mode", "phase_correction", "high_pass", "sub_polarity", "bass_extension",
+)
+# Zustandsangaben, die die Session NICHT automatisch belegen kann. Sie werden im
+# Zustandsnachweis ausdruecklich als ungeprueft genannt, nie als uebereinstimmend.
+NOT_AUTOMATICALLY_VERIFIED: tuple[str, ...] = (
+    "KEF-Feinparameter (dB-/Hz-Werte zu Desk/Wall/Hoehen, Hochpass- und Sub-Frequenz, Sub-Pegel): "
+    "aiokef liefert laut Doku nur Schalterstellungen (unverifiziert)",
+    "Saxx-Zustand: nur dokumentarische Angabe, kein ausgelesener Hardware-Nachweis",
+    "Mikrofonposition: nicht automatisch verifizierbar",
+    "L/R-Kanalzuordnung: eine Vertauschung bleibt in der symmetrischen Summenpruefung unentdeckt",
+)
+
+
+def state_change_reasons(
+    rew_chain_changed: list[str],
+    kef_before: dict[str, Any] | None,
+    kef_after: dict[str, Any] | None,
+    *,
+    kef_expected: bool,
+    chain_before: dict[str, Any] | None = None,
+    chain_after: dict[str, Any] | None = None,
+    chain_expected: bool = False,
+) -> list[str]:
+    """Gruende, eine Messung wegen unbestimmten Betriebszustands NICHT zu uebernehmen
+    (#147, Regel 19): REW-Messkette oder KEF-Zustand vor und nach dem Sweep verschieden,
+    oder eine erwartete Abfrage (REW-Kette, KEF) ist ausgefallen bzw. unvollstaendig.
+    Der Sweep lief dann in keinem belegten Zustand; auch als einzelne L-/R-Messung nicht
+    verwendbar. Eine fehlende erwartete Angabe gilt nie als Uebereinstimmung."""
+    reasons: list[str] = []
+    if rew_chain_changed:
+        reasons.append(
+            "REW-Messkette vor/nach dem Sweep verschieden (" + ", ".join(rew_chain_changed) + ") - Zustand unbestimmt"
+        )
+    if chain_expected:
+        for label, chain in (("vor", chain_before), ("nach", chain_after)):
+            missing = chain_field_status(chain)["fehlend"]
+            if chain is None:
+                reasons.append(f"REW-Messkette {label} dem Sweep nicht abrufbar - Zustand nicht belegt")
+            elif missing:
+                reasons.append(
+                    f"REW-Messkette {label} dem Sweep unvollstaendig (fehlt: {', '.join(missing)}) - Zustand nicht belegt"
+                )
+    if kef_expected:
+        if kef_before is None or kef_after is None:
+            reasons.append(
+                "KEF-Zustand vor oder nach dem Sweep nicht abrufbar - Zustand nicht belegt "
+                "(ohne --kef-host neu starten, wenn die KEF dauerhaft nicht erreichbar ist)"
+            )
+        elif any(kef_before.get(k) is None or kef_after.get(k) is None for k in KEF_EXPECTED_KEYS):
+            missing = sorted(k for k in KEF_EXPECTED_KEYS if kef_before.get(k) is None or kef_after.get(k) is None)
+            reasons.append(f"KEF-Zustand unvollstaendig (fehlt: {', '.join(missing)}) - Zustand nicht belegt")
+        elif kef_before != kef_after:
+            diff = sorted(k for k in set(kef_before) | set(kef_after) if kef_before.get(k) != kef_after.get(k))
+            reasons.append(f"KEF-Zustand vor/nach dem Sweep verschieden ({', '.join(diff)}) - Zustand unbestimmt")
+    return reasons
+
 
 def discard_reasons(
     id_result: IdDetectionResult,
@@ -2442,6 +2598,8 @@ def run_guided_session(
 
     if resume_manifest is not None:
         manifest = resume_manifest
+        if not dry_run:
+            manifest.resume_events.append(_now_iso())
         manifest.dry_run = dry_run
         manifest.use_aba = use_aba
         manifest.port_state = port_state
@@ -2586,6 +2744,12 @@ def run_guided_session(
                 # Messkette auch VOR dem Sweep: so faellt eine Aenderung waehrend des
                 # Schritts auf (der Stand nach dem Sweep allein belegt den Messzustand nicht).
                 chain_before = None if dry_run else read_rew_chain(client, lambda _msg: None)
+                # KEF-Zustand auch VOR dem Sweep (#147): Unterschied vorher/nachher = Messung ungueltig.
+                kef_before = (
+                    read_kef_snapshot(kef_host, kef_client_factory, print_fn)
+                    if profile.name == "wohnzimmer" and kef_host and not dry_run
+                    else None
+                )
                 action = UserAction.CONFIRM if dry_run else prompt_user_action(input_fn, print_fn)
                 if dry_run:
                     print_fn("(--dry-run: Bestaetigung wird simuliert)")
@@ -2664,8 +2828,7 @@ def run_guided_session(
                         "REW-Messkette hat sich waehrend des Schritts geaendert "
                         f"({', '.join(changed_during)}) - lief der Sweep mit den gespeicherten Einstellungen?",
                     )
-                    print_fn(str(finding))
-                    qc_findings.append(finding)
+                    print_fn(str(finding))  # harter Verwerfungsgrund ueber state_change_reasons (#147)
                 changed_blocks = chain_changes(previous_chain, rew_chain)
                 if changed_blocks:
                     print_fn(
@@ -2680,11 +2843,26 @@ def run_guided_session(
                     for finding in metadata_findings:
                         print_fn(f"METADATEN {finding.problem.upper()}: {finding.message}")
 
+                kef_snapshot = None
+                if profile.name == "wohnzimmer" and kef_host and not dry_run:
+                    kef_snapshot = read_kef_snapshot(kef_host, kef_client_factory, print_fn)
+                state_reasons = state_change_reasons(
+                    changed_during, kef_before, kef_snapshot, kef_expected=bool(
+                        profile.name == "wohnzimmer" and kef_host and not dry_run
+                    ),
+                    chain_before=chain_before,
+                    chain_after=rew_chain,
+                    # Nur wenn der Client die Kette ueberhaupt liefern kann (echter RewClient immer).
+                    chain_expected=not dry_run and callable(getattr(client, "get_chain_settings", None)),
+                )
+
                 if not dry_run:
-                    reasons = discard_reasons(id_result, qc_findings, metadata_findings, qc_data)
+                    reasons = state_reasons + discard_reasons(id_result, qc_findings, metadata_findings, qc_data)
                     # Ohne eindeutige UUID bricht import-rew spaeter ab; der Schritt darf deshalb
                     # nicht als "completed" ins Manifest (sonst ueberspringt --resume ihn).
-                    if id_result.status != "ok":
+                    # Zustandsaenderung waehrend des Schritts (#147): in welchem Zustand der
+                    # Sweep lief, ist unbestimmt -> nie uebernehmen, nur wiederholen/ueberspringen.
+                    if id_result.status != "ok" or state_reasons:
                         print_fn("Achtung, diese Messung kann nicht uebernommen werden:")
                         for reason in reasons:
                             print_fn(f"  - {reason}")
@@ -2701,10 +2879,7 @@ def run_guided_session(
                         action = UserAction.REPEAT
                         continue
 
-                kef_snapshot = None
                 smart453_preset = None
-                if profile.name == "wohnzimmer" and kef_host and not dry_run:
-                    kef_snapshot = read_kef_snapshot(kef_host, kef_client_factory, print_fn)
                 if profile.name == "smart453" and not dry_run:
                     smart453_preset = prompt_smart453_preset(input_fn)
 
