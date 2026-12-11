@@ -5,6 +5,8 @@ import pytest
 
 from spatial_analyzer.exporters import BLOCKED_PROFILE_KEY
 
+VALID_IMPORT = {"import_status": "GUELTIG"}
+
 from spatial_analyzer.pipeline import (
     _build_id_index_map,
     _build_joint_lr_data,
@@ -38,10 +40,12 @@ def _synthetic_position(position_id, with_ir=False, ir_tau_60db=1.0):
     return {"id": position_id, "l": l_entry, "r": r_entry}
 
 
-def _write_synthetic_input(path):
+def _write_synthetic_input(path, provenance=None):
     positions = [_synthetic_position("sofa_mitte", with_ir=True)]
     positions += [_synthetic_position(f"wander_{i}") for i in range(3)]
     data = {"room_dimensions_m": [5.72, 3.72, 2.40], "positions": positions}
+    if provenance is not None:
+        data["provenance"] = provenance
     path.write_text(json.dumps(data), encoding="utf-8")
 
 
@@ -378,8 +382,10 @@ class TestRunPipelineJointLrHardening:
         )
 
 
-def _write_input(path, positions):
+def _write_input(path, positions, provenance=None):
     data = {"room_dimensions_m": [5.72, 3.72, 2.40], "positions": positions}
+    if provenance is not None:
+        data["provenance"] = provenance
     path.write_text(json.dumps(data), encoding="utf-8")
 
 
@@ -454,13 +460,13 @@ class TestRunPipelineLrSumCheck:
 
 
 class TestRunPipelineReleaseMarking:
-    def _run(self, tmp_path, monkeypatch, result):
+    def _run(self, tmp_path, monkeypatch, result, provenance=VALID_IMPORT):
         from spatial_analyzer import pipeline
 
         monkeypatch.setattr(pipeline, "validate_no_harm", lambda *a, **k: result)
         positions = [_synthetic_position("sofa_mitte", with_ir=True)]
         positions += [_synthetic_position(f"wander_{i}") for i in range(3)]
-        _write_input(tmp_path / "in.json", positions)
+        _write_input(tmp_path / "in.json", positions, provenance)
         return run_pipeline(tmp_path / "in.json", tmp_path / "out"), tmp_path / "out"
 
     def test_safe_exports_are_unmarked(self, tmp_path, monkeypatch):
@@ -499,6 +505,20 @@ class TestRunPipelineReleaseMarking:
         assert "NICHT FREIGEGEBEN" in data["empfehlungen"]["freigabe"]
         html = (out / "report.html").read_text(encoding="utf-8")
         assert "NICHT FREIGEGEBEN" in html and "Testgrund" in html
+
+    @pytest.mark.parametrize("provenance", [None, {"import_status": "EINGESCHRAENKT"}, {"import_status": "gueltig"}])
+    def test_safe_without_valid_import_is_not_released(self, tmp_path, monkeypatch, provenance):
+        """Issue #160: Freigabe nur mit provenance.import_status == GUELTIG (fail-closed)."""
+        from spatial_analyzer.eq_solver import NoHarmResult, NoHarmStatus
+
+        report, out = self._run(tmp_path, monkeypatch, NoHarmResult(NoHarmStatus.SAFE, "ok", 4), provenance)
+        assert report.do_no_harm.status is NoHarmStatus.INCONCLUSIVE
+        assert "Importnachweis" in report.do_no_harm.reason
+        assert (out / "NICHT_FREIGEGEBEN.txt").exists()
+        profile = json.loads((out / "kefplayer_profile.json").read_text(encoding="utf-8"))
+        assert BLOCKED_PROFILE_KEY in profile
+        data = json.loads((out / "report.json").read_text(encoding="utf-8"))
+        assert data["empfehlungen"]["freigabe_status"] == "INCONCLUSIVE"
 
     def test_two_positions_real_run_is_never_released_with_filters(self, tmp_path):
         positions = [_synthetic_position("sofa_mitte", with_ir=True), _synthetic_position("wander_0")]

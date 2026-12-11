@@ -79,7 +79,7 @@ def test_pipeline_kef_export_binds_measurement(tmp_path, monkeypatch):
     from tests.test_pipeline import _write_synthetic_input
 
     monkeypatch.setattr(pipeline, "BASS_MODE_EQ_ENABLED", True)  # braucht Filter (Entscheidung A: Standard aus)
-    _write_synthetic_input(tmp_path / "in.json")  # konsistente 60-Hz-Mode -> Cut-Vorschlag
+    _write_synthetic_input(tmp_path / "in.json", {"import_status": "GUELTIG"})  # 60-Hz-Mode -> Cut, gueltiger Import (#160)
     report = run_pipeline(tmp_path / "in.json", tmp_path / "out")
     assert report.eq_proposals_l or report.eq_proposals_r
     digest = report.do_no_harm.checked_data_sha256
