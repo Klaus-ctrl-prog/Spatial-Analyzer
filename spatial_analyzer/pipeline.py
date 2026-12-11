@@ -56,7 +56,7 @@ import numpy as np
 
 from spatial_analyzer import spatial_coverage
 from spatial_analyzer.atomic_io import atomic_write_text, sha256_of
-from spatial_analyzer.averaging import average_variant_b, energetic_mean_db, spread_metrics
+from spatial_analyzer.averaging import align_spl, average_variant_b, energetic_mean_db, spread_metrics
 from spatial_analyzer.bass_resonance import (
     evaluate_decay_against_threshold,
     find_peak_candidates,
@@ -70,7 +70,7 @@ from spatial_analyzer.eq_solver import (
     NoHarmStatus,
     describe_mode_findings,
     inconclusive_result,
-    propose_broadband_correction,
+    propose_consensus_broadband_correction,
     propose_mode_cuts,
     validate_no_harm,
 )
@@ -571,11 +571,15 @@ def run_pipeline(input_path: str | Path, output_dir: str | Path) -> Report:
             "Bass-EQ ausgesetzt (Entscheidung A, #144): Modenband-Befunde stehen als Diagnose "
             "unter diagnose_bass, nicht als Filtervorschlag."
         )
-    eq_proposals_l += propose_broadband_correction(
-        l_data.freq_hz, averaged_l, target_l, excluded_freqs_hz=comb_filter_freqs_l
+    # Issue #157: Breitbandvorschlag aus dem Konsens aller (pegelangeglichenen) Positionen statt
+    # aus dem ungeglaetteten Mittel.
+    eq_proposals_l += propose_consensus_broadband_correction(
+        l_data.freq_hz, align_spl(l_data.spl_db, l_data.freq_hz, REFERENCE_BAND_HZ), target_l,
+        excluded_freqs_hz=comb_filter_freqs_l,
     )
-    eq_proposals_r += propose_broadband_correction(
-        r_data.freq_hz, averaged_r, target_r, excluded_freqs_hz=comb_filter_freqs_r
+    eq_proposals_r += propose_consensus_broadband_correction(
+        r_data.freq_hz, align_spl(r_data.spl_db, r_data.freq_hz, REFERENCE_BAND_HZ), target_r,
+        excluded_freqs_hz=comb_filter_freqs_r,
     )
 
     filters_l = [p.filter for p in eq_proposals_l]

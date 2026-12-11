@@ -17,8 +17,10 @@ Artefakte deutlich als NICHT FREIGEGEBEN.
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 from dataclasses import dataclass, field
+from typing import Any
 from enum import Enum
 
 import numpy as np
@@ -42,6 +44,12 @@ DEFAULT_MAX_BROADBAND_GAIN_DB = 6.0
 # gepraegt, ein Boost kostet Hochton-Headroom. Absenkungen bleiben erlaubt.
 DEFAULT_MAX_BOOST_FC_HZ = 5000.0
 DEFAULT_MIN_FC_SPACING_OCT = 0.5
+# Issue #157: Breitbandvorschlag nur aus dem Konsens aller Positionen (Vorzeichen ueberall gleich,
+# kleinster Betrag), 1/3 Oktave geglaettet und davon nur der Anteil BROADBAND_CONSENSUS_SHRINK.
+# Das ungeglaettete Mittel fuehrte zu Filtern auf Zufallsspitzen, die an den meisten Raumpunkten
+# schadeten (Entwicklung explorativ; Abnahme mit frischen Daten vorab festgelegt).
+BROADBAND_SMOOTHING_FRAC = 3
+BROADBAND_CONSENSUS_SHRINK = 0.5
 DEFAULT_SPATIAL_HARM_TOLERANCE_DB = 0.5
 DEFAULT_TARGET_HARM_TOLERANCE_DB = 0.5  # Arbeitswert: max. Zunahme der RMS-Zielabweichung
 MIN_POSITIONS_FOR_NO_HARM = 3  # Arbeitswert: darunter keine belastbare raeumliche Aussage
@@ -269,6 +277,67 @@ def propose_broadband_correction(
         working[exclude_mask] = np.nan
 
     return proposals
+
+
+def smooth_power_db(freq_hz: np.ndarray, values_db: np.ndarray, fraction: int) -> np.ndarray:
+    """Leistungsglaettung ueber +-1/(2*fraction) Oktave je Frequenzpunkt (letzte Achse).
+
+    Nicht-positive Frequenzen bleiben ungeglaettet. Laufzeit O(n log n) ueber kumulierte Summen.
+    """
+    freq_hz = np.asarray(freq_hz, dtype=np.float64)
+    values_db = np.asarray(values_db, dtype=np.float64)
+    order = np.argsort(freq_hz)
+    f = freq_hz[order]
+    p = 10.0 ** (values_db[..., order] / 10.0)
+    csum = np.concatenate([np.zeros(p.shape[:-1] + (1,)), np.cumsum(p, axis=-1)], axis=-1)
+    half = 2.0 ** (1.0 / (2 * fraction))
+    lo = np.searchsorted(f, f / half, side="left")
+    hi = np.searchsorted(f, f * half, side="right")
+    hi = np.maximum(hi, lo + 1)
+    mean = (np.take(csum, hi, axis=-1) - np.take(csum, lo, axis=-1)) / (hi - lo)
+    out_sorted = np.where(f > 0, 10.0 * np.log10(mean), values_db[..., order])
+    out = np.empty_like(out_sorted)
+    out[..., order] = out_sorted
+    return out
+
+
+def consensus_deviation_db(
+    freq_hz: np.ndarray,
+    per_position_db: np.ndarray,
+    target_spl_db: np.ndarray,
+    smoothing_fraction: int = BROADBAND_SMOOTHING_FRAC,
+) -> np.ndarray:
+    """Abweichung zur Zielkurve, die ALLE Positionen teilen (Issue #157).
+
+    Je Frequenz: haben alle (geglaetteten, pegelangeglichenen) Positionen dasselbe Vorzeichen,
+    gilt die betragskleinste Abweichung, sonst 0.
+    """
+    dev = smooth_power_db(freq_hz, per_position_db, smoothing_fraction) - np.asarray(target_spl_db, dtype=np.float64)
+    pos = np.all(dev > 0, axis=0)
+    neg = np.all(dev < 0, axis=0)
+    return np.where(pos, np.min(dev, axis=0), np.where(neg, np.max(dev, axis=0), 0.0))
+
+
+def propose_consensus_broadband_correction(
+    freq_hz: np.ndarray,
+    per_position_db: np.ndarray,
+    target_spl_db: np.ndarray,
+    shrink: float = BROADBAND_CONSENSUS_SHRINK,
+    **kwargs: Any,
+) -> list[EqProposal]:
+    """Breitbandvorschlag aus dem Positionskonsens (Issue #157).
+
+    `per_position_db`: (n_pos, n_freq), pegelangeglichen (z. B. averaging.align_spl). Korrigiert wird
+    nur `shrink` x Konsensabweichung; sonst wie `propose_broadband_correction` (Grenzen, Abstand,
+    Kammfilter-Ausschluss ueber kwargs).
+    """
+    target = np.asarray(target_spl_db, dtype=np.float64)
+    cons = consensus_deviation_db(freq_hz, per_position_db, target)
+    proposals = propose_broadband_correction(freq_hz, target + shrink * cons, target, **kwargs)
+    return [
+        dataclasses.replace(p, reason=p.reason.replace("Groesste Abweichung", "Groesste gemeinsame Abweichung aller Positionen (Konsens, anteilig)"))
+        for p in proposals
+    ]
 
 
 class NoHarmStatus(str, Enum):
