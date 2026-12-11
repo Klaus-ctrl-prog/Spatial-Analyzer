@@ -3,6 +3,8 @@ import json
 import numpy as np
 import pytest
 
+from spatial_analyzer.exporters import BLOCKED_PROFILE_KEY
+
 from spatial_analyzer.pipeline import (
     _build_id_index_map,
     _build_joint_lr_data,
@@ -468,7 +470,9 @@ class TestRunPipelineReleaseMarking:
         assert not (out / "NICHT_FREIGEGEBEN.txt").exists()
         profile = json.loads((out / "kefplayer_profile.json").read_text(encoding="utf-8"))
         assert profile["name"] == "spatial_analyzer"
+        assert BLOCKED_PROFILE_KEY not in profile
         assert not (out / "rew_eq_L.txt").read_text(encoding="utf-8").startswith("#")
+        assert ": OFF " not in (out / "rew_eq_L.txt").read_text(encoding="utf-8")
 
     @pytest.mark.parametrize("status_name,marker", [("UNSAFE", "UNSAFE - NICHT FREIGEGEBEN"),
                                                     ("INCONCLUSIVE", "UNGEPRUEFT - NICHT FREIGEGEBEN")])
@@ -480,10 +484,16 @@ class TestRunPipelineReleaseMarking:
         assert marker in (out / "NICHT_FREIGEGEBEN.txt").read_text(encoding="utf-8")
         profile = json.loads((out / "kefplayer_profile.json").read_text(encoding="utf-8"))
         assert marker in profile["name"]
-        # Schema bleibt fuer KEFplayer ladbar (gleiche Schluessel wie freigegeben).
-        assert {"name", "preamp_db", "filters", "channels"} <= set(profile)
+        # Issue #158: nicht freigegeben = nicht wirksam ladbar. Das Sperrfeld ist fuer
+        # KEFplayer ein unbekanntes Profilfeld (Profile.from_dict lehnt ab); die Werte
+        # bleiben zur Sichtung lesbar.
+        assert marker in profile[BLOCKED_PROFILE_KEY]
+        assert set(profile) - {"name", "description", "preamp_db", "filters", "channels"} == {BLOCKED_PROFILE_KEY}
         for side in ("L", "R"):
-            assert (out / f"rew_eq_{side}.txt").read_text(encoding="utf-8").startswith(f"# {marker}")
+            text = (out / f"rew_eq_{side}.txt").read_text(encoding="utf-8")
+            assert text.startswith(f"# {marker}")
+            filter_lines = [ln for ln in text.splitlines() if ln.startswith("Filter")]
+            assert all(": OFF " in ln for ln in filter_lines)
         data = json.loads((out / "report.json").read_text(encoding="utf-8"))
         assert data["empfehlungen"]["freigabe_status"] == status_name
         assert "NICHT FREIGEGEBEN" in data["empfehlungen"]["freigabe"]

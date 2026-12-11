@@ -41,6 +41,11 @@ _REW_TYPE_CODE = {
 }
 
 
+
+# Issue #158: Sperrfeld nicht freigegebener KEFplayer-Profile. KEFplayer lehnt
+# unbekannte Profilfelder ab, ein so markiertes Profil ist dort nicht ladbar.
+BLOCKED_PROFILE_KEY = "NICHT_FREIGEGEBEN"
+
 def filter_to_kefplayer_dict(f: PeakingFilter) -> dict:
     """Identisch zu KEFplayer `Filter.to_dict()`: gain_db wird bei
     lowpass/highpass weggelassen."""
@@ -87,12 +92,18 @@ def build_kefplayer_profile(
     delay_l_ms: float = 0.0,
     delay_r_ms: float = 0.0,
     fs: float = DEFAULT_FS_HZ,
+    blocked_reason: str | None = None,
 ) -> dict:
     """Baut ein KEFplayer-kompatibles Profil-Dict (Schema identisch zu
     `Profile.to_dict()` in kefplayer/dsp.py).
 
     `preamp_db=None` bedeutet "auto" (automatische Headroom-Berechnung via
     `auto_preamp_db()`, wie in KEFplayer selbst).
+
+    `blocked_reason` (Issue #158, nicht freigegebene Laeufe): setzt das Sperrfeld
+    `BLOCKED_PROFILE_KEY`. KEFplayer `Profile.from_dict` verwirft unbekannte Felder,
+    die Datei ist dort also nicht ladbar (wie die Sperrzeile im APO-Export); die
+    Werte bleiben zur Sichtung lesbar. Ohne Sperrgrund bleibt das Schema unveraendert.
     """
     resolved_preamp: float | str
     if preamp_db is None:
@@ -100,7 +111,7 @@ def build_kefplayer_profile(
     else:
         resolved_preamp = preamp_db
 
-    return {
+    profile: dict = {
         "name": name,
         "preamp_db": resolved_preamp,
         "filters": [],  # keine globalen (beide-Kanaele-)Filter, alles kanalgetrennt
@@ -117,6 +128,9 @@ def build_kefplayer_profile(
             },
         },
     }
+    if blocked_reason is not None:
+        profile[BLOCKED_PROFILE_KEY] = blocked_reason
+    return profile
 
 
 def export_kefplayer_json(
@@ -130,6 +144,7 @@ def export_kefplayer_json(
     delay_l_ms: float = 0.0,
     delay_r_ms: float = 0.0,
     fs: float = DEFAULT_FS_HZ,
+    blocked_reason: str | None = None,
 ) -> dict:
     """Schreibt das KEFplayer-Profil als JSON-Datei und gibt das Dict zurueck.
 
@@ -145,29 +160,30 @@ def export_kefplayer_json(
     profile = build_kefplayer_profile(
         filters_l, filters_r, name=name, preamp_db=resolved_preamp,
         gain_l_db=gain_l_db, gain_r_db=gain_r_db,
-        delay_l_ms=delay_l_ms, delay_r_ms=delay_r_ms, fs=fs,
+        delay_l_ms=delay_l_ms, delay_r_ms=delay_r_ms, fs=fs, blocked_reason=blocked_reason,
     )
     atomic_write_text(path, json.dumps(profile, indent=2, ensure_ascii=False))
     return profile
 
 
-def _rew_filter_line(index: int, f: PeakingFilter) -> str:
+def _rew_filter_line(index: int, f: PeakingFilter, enabled: bool = True) -> str:
     code = _REW_TYPE_CODE[f.type]
-    parts = [f"Filter {index}: ON {code} Fc {f.fc:.2f} Hz"]
+    parts = [f"Filter {index}: {'ON' if enabled else 'OFF'} {code} Fc {f.fc:.2f} Hz"]
     if f.type not in ("lowpass", "highpass"):
         parts.append(f"Gain {f.gain_db:.2f} dB")
     parts.append(f"Q {f.q:.3f}")
     return " ".join(parts)
 
 
-def build_rew_generic_eq_text(filters: list[PeakingFilter], preamp_db: float = 0.0) -> str:
+def build_rew_generic_eq_text(filters: list[PeakingFilter], preamp_db: float = 0.0, enabled: bool = True) -> str:
     """Erzeugt REW-Generic-EQ-Textinhalt. Siehe Modul-Docstring zur
-    Verlaesslichkeit der einzelnen Filtertyp-Zeilenformate."""
+    Verlaesslichkeit der einzelnen Filtertyp-Zeilenformate. `enabled=False`
+    schreibt alle Filterzeilen als OFF (nicht freigegeben, Issue #158)."""
     lines = [f"Preamp: {preamp_db:.2f} dB", ""]
     for i, f in enumerate(filters, start=1):
         if f.type not in _REW_TYPE_CODE:
             raise ValueError(f"Unbekannter Filtertyp fuer REW-Export: {f.type}")
-        lines.append(_rew_filter_line(i, f))
+        lines.append(_rew_filter_line(i, f, enabled))
     return "\n".join(lines) + "\n"
 
 
@@ -176,6 +192,7 @@ def export_rew_generic_eq_txt(
     filters: list[PeakingFilter],
     preamp_db: float | None = None,
     header_comment: str | None = None,
+    enabled: bool = True,
 ) -> str:
     """`header_comment` (z. B. "NICHT FREIGEGEBEN / UNSAFE ...") wird als
     "#"-Kommentarzeilen vorangestellt. Ob REW "#"-Zeilen beim Import
@@ -183,10 +200,13 @@ def export_rew_generic_eq_txt(
     nicht freigegebene Exporte gesetzt (freigegebene Dateien bleiben
     byte-identisch zum bisherigen Format); scheitert ein Import wegen der
     Kommentarzeile, ist das fuer ein nicht freigegebenes Artefakt
-    ausdruecklich akzeptabel."""
+    ausdruecklich akzeptabel.
+
+    `enabled=False` (nicht freigegeben, Issue #158): alle Filterzeilen OFF, damit
+    ein Import die Filter nicht wirksam uebernimmt; der Kommentar allein sperrt nicht."""
     if preamp_db is None:
         preamp_db = auto_preamp_db(filters, [])
-    text = build_rew_generic_eq_text(filters, preamp_db=preamp_db)
+    text = build_rew_generic_eq_text(filters, preamp_db=preamp_db, enabled=enabled)
     if header_comment:
         header = "".join(f"# {line}\n" for line in header_comment.splitlines())
         text = header + text
