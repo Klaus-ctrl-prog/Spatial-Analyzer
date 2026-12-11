@@ -151,7 +151,12 @@ class TestReportProvenance:
             path.write_text(json.dumps(payload), encoding="utf-8")
             report = run_pipeline(path, tmp_path / f"out_{name}")
             d = report.to_dict()
-            results.append((d["empfehlungen"], d["modellannahmen"], d["messwerte"]))
+            emp = dict(d["empfehlungen"])
+            # Seit #160 nennt der Begruendungstext den Importstatus (gewollt); Status, Gate und
+            # Filter muessen trotzdem identisch sein. Ohne gueltigen Import nie freigegeben.
+            grund = emp.pop("freigabe_grund"), emp.pop("freigabe")
+            assert emp["freigabe_status"] != "SAFE", grund
+            results.append((emp, report.do_no_harm.status, d["modellannahmen"], d["messwerte"]))
         assert results[0] == results[1]
 
     def test_input_without_provenance_gives_none(self, tmp_path):

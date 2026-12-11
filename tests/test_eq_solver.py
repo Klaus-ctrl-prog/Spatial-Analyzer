@@ -332,3 +332,52 @@ class TestNoHarmBinding:
             result.checked_scope = CHECKED_SCOPE_NONE
         with pytest.raises(dataclasses.FrozenInstanceError):
             result.status = NoHarmStatus.UNSAFE
+
+
+class TestConsensusBroadband:
+    """Issue #157: Breitbandvorschlag nur aus dem Positionskonsens, anteilig, geglaettet."""
+
+    freq = np.geomspace(20.0, 20000.0, 2000)
+
+    def _bump(self, fc, gain, width_oct=0.5):
+        return gain * np.exp(-0.5 * (np.log2(self.freq / fc) / width_oct) ** 2)
+
+    def test_shared_deviation_gives_half_cut(self):
+        from spatial_analyzer.eq_solver import propose_consensus_broadband_correction
+
+        target = np.full_like(self.freq, 80.0)
+        pos = np.array([target + self._bump(1000.0, g) for g in (4.0, 5.0, 6.0)])
+        props = propose_consensus_broadband_correction(self.freq, pos, target)
+        assert props and all(p.filter.gain_db < 0 for p in props)
+        assert abs(props[0].filter.fc - 1000.0) / 1000.0 < 0.05
+        assert -2.2 < props[0].filter.gain_db < -1.6  # 0,5 x kleinster gemeinsamer Betrag (~4 dB, geglaettet)
+        assert "Konsens" in props[0].reason
+
+    def test_opposite_signs_give_no_filter(self):
+        from spatial_analyzer.eq_solver import propose_consensus_broadband_correction
+
+        target = np.full_like(self.freq, 80.0)
+        pos = np.array([target + self._bump(1000.0, 6.0), target + self._bump(1000.0, -6.0), target])
+        assert propose_consensus_broadband_correction(self.freq, pos, target) == []
+
+    def test_single_position_spike_is_ignored(self):
+        from spatial_analyzer.eq_solver import propose_broadband_correction, propose_consensus_broadband_correction
+
+        target = np.full_like(self.freq, 80.0)
+        spike = target + self._bump(700.0, 12.0, width_oct=0.02)
+        pos = np.array([spike, target + 0.2, target - 0.2])
+        assert propose_consensus_broadband_correction(self.freq, pos, target) == []
+        # alte Mittelwert-Logik haette darauf einen Filter gesetzt
+        assert propose_broadband_correction(self.freq, np.mean(pos, axis=0), target)
+
+    def test_smoothing_matches_bruteforce(self):
+        from spatial_analyzer.eq_solver import smooth_power_db
+
+        rng = np.random.default_rng(0)
+        v = rng.normal(80, 5, (2, self.freq.size))
+        got = smooth_power_db(self.freq, v, 3)
+        half = 2 ** (1 / 6)
+        for j in (0, 500, 1999):
+            m = (self.freq >= self.freq[j] / half) & (self.freq <= self.freq[j] * half)
+            ref = 10 * np.log10(np.mean(10 ** (v[:, m] / 10), axis=1))
+            assert np.allclose(got[:, j], ref)
