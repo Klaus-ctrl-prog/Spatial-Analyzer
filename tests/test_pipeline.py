@@ -377,7 +377,9 @@ class TestRunPipelineJointLrHardening:
         report = run_pipeline(input_path, tmp_path / "out")
 
         do_no_harm_notes = [n for n in report.notes if "Do-No-Harm" in n]
-        assert any("bestanden" in n for n in do_no_harm_notes) or any(
+        # Gate lief: SAFE (ohne Importnachweis seit #160/#164 als "Vorhersage SAFE, aber
+        # NICHT FREIGEGEBEN" gemeldet) oder UNSAFE.
+        assert any("bestanden" in n or "Vorhersage SAFE" in n for n in do_no_harm_notes) or any(
             "vorgeschlagene Filter erhoehen" in n for n in do_no_harm_notes
         )
 
@@ -692,3 +694,27 @@ def test_abort_between_export_and_publication_keeps_kefplayer_closed(tmp_path, m
     assert (out / "run_files.json").exists()
     assert not (out / "kefplayer_profile.json").exists()
     assert (out / "kefplayer_profile.json.pending").exists()
+
+
+@pytest.mark.parametrize(
+    "status_name,provenance,released",
+    [("SAFE", {"import_status": "GUELTIG"}, True), ("SAFE", {"import_status": "EINGESCHRAENKT"}, False),
+     ("SAFE", None, False), ("UNSAFE", {"import_status": "GUELTIG"}, False),
+     ("INCONCLUSIVE", {"import_status": "GUELTIG"}, False)],
+)
+def test_cli_status_line_matches_release(tmp_path, monkeypatch, capsys, status_name, provenance, released):
+    """Issue #164: CLI nennt den Freigabestatus eindeutig; keine SAFE-Zeile ohne Sperrvermerk bei Sperre."""
+    from spatial_analyzer import cli, pipeline
+    from spatial_analyzer.eq_solver import NoHarmResult, NoHarmStatus
+
+    monkeypatch.setattr(pipeline, "validate_no_harm", lambda *a, **k: NoHarmResult(NoHarmStatus(status_name), "Grund", 4))
+    _write_synthetic_input(tmp_path / "in.json", provenance)
+    assert cli.main(["analyze", str(tmp_path / "in.json"), str(tmp_path / "out")]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    status = [ln for ln in lines if ln.startswith("Freigabe: ")]
+    assert len(status) == 1
+    if released:
+        assert "NICHT FREIGEGEBEN" not in status[0] and "nicht am Geraet bestaetigt" in status[0]
+    else:
+        assert "NICHT FREIGEGEBEN" in status[0]
+        assert not [ln for ln in lines if ("SAFE" in ln or "bestanden" in ln) and "NICHT FREIGEGEBEN" not in ln]
