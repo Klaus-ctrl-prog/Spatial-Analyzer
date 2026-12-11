@@ -179,7 +179,11 @@ def build_rew_generic_eq_text(filters: list[PeakingFilter], preamp_db: float = 0
     """Erzeugt REW-Generic-EQ-Textinhalt. Siehe Modul-Docstring zur
     Verlaesslichkeit der einzelnen Filtertyp-Zeilenformate. `enabled=False`
     schreibt alle Filterzeilen als OFF (nicht freigegeben, Issue #158)."""
-    lines = [f"Preamp: {preamp_db:.2f} dB", ""]
+    if enabled:
+        lines = [f"Preamp: {preamp_db:.2f} dB", ""]
+    else:
+        # Issue #166: nicht freigegeben -> keine wirksame globale Pegelaenderung beim Import.
+        lines = [f"# berechneter Preamp (nicht aktiv): {preamp_db:.2f} dB", "Preamp: 0.00 dB", ""]
     for i, f in enumerate(filters, start=1):
         if f.type not in _REW_TYPE_CODE:
             raise ValueError(f"Unbekannter Filtertyp fuer REW-Export: {f.type}")

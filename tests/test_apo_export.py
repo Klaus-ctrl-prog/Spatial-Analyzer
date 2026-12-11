@@ -56,12 +56,18 @@ def _assert_no_clip(preamp, ch):
         assert preamp + float(mag.max()) <= 1e-9
 
 
-def test_boost_filters_get_negative_preamp_even_unreleased():
+def test_boost_filters_unreleased_preamp_only_as_comment():
     filters = [PeakingFilter("peq", 100.004, 3.004, 1.0004), PeakingFilter("peq", 60.0, 2.0, 0.7)]
     doc = _kef_doc(filters, no_harm=NoHarmResult(NoHarmStatus.SAFE, "x", 5))
-    preamp, ch = _parse(build_apo_text(doc, allow_unreleased=True))
-    assert preamp < 0
-    _assert_no_clip(preamp, ch)
+    text = build_apo_text(doc, allow_unreleased=True)
+    preamp, ch = _parse(text)
+    # Issue #166: in der Sichtungsdatei ist nur 0 dB aktiv; der berechnete Wert steht als Kommentar.
+    assert preamp == 0.0
+    import re
+
+    m = re.search(r"# berechneter Preamp \(nicht aktiv\): (-?\d+\.\d+) dB", text)
+    assert m and float(m.group(1)) < 0
+    _assert_no_clip(float(m.group(1)), ch)
 
 
 def test_unreleased_is_refused_by_default():
@@ -284,3 +290,34 @@ def test_real_kefplayer_parse_apo_rejects_unreleased_and_loads_released():
     preamp, ch = _parse(build_apo_text(_released()))
     assert prof.preamp_db == pytest.approx(preamp)
     assert len(prof.channels[0].filters) == len(ch["L"]) and len(prof.channels[1].filters) == len(ch["R"])
+
+
+def _active_gain_lines(text):
+    return [ln for ln in text.splitlines() if ln.strip() and not ln.lstrip().startswith("#")
+            and (ln.lower().startswith("preamp") and "0.00 dB" not in ln or " ON " in ln.upper())]
+
+
+def test_unreleased_view_file_has_no_active_preamp():
+    """Issue #166: Sichtungsdatei aendert auch global keinen Pegel."""
+    from spatial_analyzer.exporters import build_rew_generic_eq_text
+
+    flt = [PeakingFilter(type="peq", fc=100.0, gain_db=6.0, q=2.0)]
+    txt = build_rew_generic_eq_text(flt, preamp_db=-6.5, enabled=False)
+    assert "Preamp: 0.00 dB" in txt and "# berechneter Preamp (nicht aktiv): -6.50 dB" in txt
+    assert not _active_gain_lines(txt)
+    assert "Preamp: -6.50 dB" in build_rew_generic_eq_text(flt, preamp_db=-6.5)
+
+
+def test_cli_warns_about_stale_target_file(tmp_path, capsys):
+    """Issue #166: alte Datei am Ziel wird ausdruecklich als nicht zu diesem Export gehoerig benannt."""
+    from spatial_analyzer.cli import main
+
+    target = tmp_path / "apo.txt"
+    target.write_text("Preamp: -3.00 dB\n", encoding="utf-8")
+    src = tmp_path / "missing.json"
+    assert main(["apo-export", str(src), str(target)]) == 1
+    out = capsys.readouterr().out
+    assert "nicht moeglich" in out and "frueheren Export" in out and "NICHT zu diesem Export" in out
+    fresh = tmp_path / "neu.txt"
+    main(["apo-export", str(src), str(fresh)])
+    assert "frueheren Export" not in capsys.readouterr().out
