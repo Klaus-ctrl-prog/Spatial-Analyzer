@@ -871,7 +871,8 @@ def chain_field_status(chain: dict[str, Any] | None) -> dict[str, list[str]]:
     failed = set(chain.get("nicht_abrufbar") or [])
 
     def present(key: str) -> bool:
-        return chain.get(key) is not None and key not in failed
+        value = chain.get(key)
+        return value not in (None, "", {}, []) and key not in failed
 
     driver = _chain_driver(chain) if present("driver") else None
     required = list(CHAIN_REQUIRED_KEYS) + list(_CHAIN_DRIVER_KEYS.get(driver or "", ()))
@@ -1665,6 +1666,7 @@ def _operating_from_dict(data: dict[str, Any] | None) -> OperatingState | None:
 
 # Bewusst ohne ".json"-Endung: Manifest-Suchen (*.json, *_manifest.json) finden sie nicht.
 INTEGRITY_SUFFIX = ".integritaet"
+RESUME_EVENTS_UNKNOWN = "unbekannt: Manifest vor #147, fruehere Fortsetzungen nicht protokolliert"
 
 
 def integrity_sidecar_path(manifest_path: str | Path) -> Path:
@@ -2130,7 +2132,10 @@ def load_manifest(path: str | Path) -> SessionManifest:
         rew_settings=data.get("rew_settings", []),
         device_settings=data.get("device_settings"),
         device_captures=data.get("device_captures", []),
-        resume_events=data.get("resume_events", []),
+        # Version-2-Manifest aus der Zeit vor #147: fruehere Fortsetzungen wurden nicht
+        # protokolliert. Der Platzhalter macht das dauerhaft sichtbar (L+R nicht bewertbar).
+        resume_events=data["resume_events"] if "resume_events" in data
+        else ([] if version == LEGACY_MANIFEST_VERSION else [RESUME_EVENTS_UNKNOWN]),
     )
 
 

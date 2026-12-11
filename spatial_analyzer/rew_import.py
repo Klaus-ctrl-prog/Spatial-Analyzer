@@ -47,6 +47,7 @@ Abklinganalyse) und auf ein Fenster um t=0 begrenzt
 from __future__ import annotations
 
 import json
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -200,7 +201,10 @@ def manifest_integrity(manifest_path: str | Path | None, manifest: dict[str, Any
     run_id = manifest.get("run_id")
     if not run_id or side.get("run_id") != run_id or side.get("manifest_name") != path.name:
         return result(INTEGRITY_UNPROVEN, "Begleitdatei gehoert nicht zu dieser Session (run_id/Dateiname)")
-    if side.get("sha256") != file_sha256(path):
+    entries = manifest.get("entries")
+    if side.get("sha256") != file_sha256(path) or side.get("n_entries") != (
+        len(entries) if isinstance(entries, list) else None
+    ):
         return result(INTEGRITY_CHANGED, "Manifest nach dem letzten Speichern durch die Session veraendert")
     return result(INTEGRITY_UNCHANGED, "Pruefsumme und Session stimmen ueberein")
 
@@ -217,6 +221,17 @@ def _state_differences(name: str, values: list[Any]) -> list[str]:
     if any(v != values[0] for v in values[1:]):
         return [f"{name}: verschieden"]
     return []
+
+
+def _is_session_timestamp(value: Any) -> bool:
+    """Zeitpunkt wie guided_session._now_iso (ISO 8601 mit Zeitzone +00:00)."""
+    if not isinstance(value, str) or not value.endswith("+00:00"):
+        return False
+    try:
+        datetime.fromisoformat(value)
+    except ValueError:
+        return False
+    return True
 
 
 def lr_state_gate(
@@ -281,8 +296,18 @@ def lr_state_gate(
     if not all(stamps):
         reasons.append("Zeitstempel fehlt")
     else:
-        for event in manifest.get("resume_events") or []:
-            if stamps[0] < str(event) <= stamps[-1]:
+        events = manifest.get("resume_events")
+        if events is None:
+            events = []
+        if not isinstance(events, list):
+            reasons.append("Fortsetzungsprotokoll (resume_events) ungueltig - Fortsetzungen nicht nachweisbar")
+            events = []
+        for event in events:
+            # Nur Zeitpunkte im Format der Session (_now_iso) sind vergleichbar; alles andere
+            # (Handbearbeitung, Altbestand vor #147) macht Fortsetzungen nicht nachweisbar.
+            if not _is_session_timestamp(event):
+                reasons.append(f"Fortsetzungsprotokoll enthaelt keinen gueltigen Zeitpunkt ({event!r})")
+            elif stamps[0] < event <= stamps[-1]:
                 reasons.append(f"Fortsetzung der Session zwischen B_L und B_LR ({event})")
 
     integrity = manifest_integrity(manifest_path, manifest)

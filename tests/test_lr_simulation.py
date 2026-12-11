@@ -387,3 +387,20 @@ def test_gate_lists_not_applicable_and_unverified(tmp_path):
     assert any(u.startswith("Saxx-Zustand") for u in gate["ungeprueft"])
     assert any(u.startswith("L/R-Kanalzuordnung") for u in gate["ungeprueft"])
     assert "positionsbezogen" in gate["geltung"]
+
+
+@pytest.mark.parametrize(
+    "events, fragment",
+    [
+        ("2027-03-10T10:01:00+00:00", "resume_events) ungueltig"),
+        (["2027-03-10T10:01:00Z"], "keinen gueltigen Zeitpunkt"),
+        (["unbekannt: Manifest vor #147, fruehere Fortsetzungen nicht protokolliert"], "keinen gueltigen Zeitpunkt"),
+    ],
+    ids=["text-statt-liste", "fremdes-format", "altbestand"],
+)
+def test_invalid_resume_protocol_blocks_lr(tmp_path, events, fragment):
+    def mutate(m):
+        m["resume_events"] = events
+
+    _, report = _run(tmp_path, Block3Client(), mutate=mutate)
+    _assert_lr_blocked(report, fragment)

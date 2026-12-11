@@ -255,3 +255,21 @@ class TestResumeAndIntegrity:
         assert len(data["resume_events"]) == 1
         # Die Begleitdatei folgt jedem Speichern, auch nach der Fortsetzung.
         assert manifest_integrity(path, data)["status"] == "UNVERAENDERT"
+
+
+def test_v2_manifest_without_resume_events_gets_unknown_marker(tmp_path):
+    from spatial_analyzer.guided_session import RESUME_EVENTS_UNKNOWN, load_manifest
+
+    path = tmp_path / "m.json"
+    client = _scripted_client([[], ["u1"], ["u1", "u2"]])
+    _run(PROFILES["wohnzimmer"], client, path, tmp_path, ["", "", "q"])
+    data = json.loads(path.read_text(encoding="utf-8"))
+    del data["resume_events"]  # Stand vor #147
+    path.write_text(json.dumps(data), encoding="utf-8")
+    assert load_manifest(path).resume_events == [RESUME_EVENTS_UNKNOWN]
+
+
+def test_empty_chain_value_counts_as_missing():
+    from spatial_analyzer.guided_session import chain_field_status
+
+    assert chain_field_status({**_CHAIN, "sweep": {}})["fehlend"] == ["sweep"]
