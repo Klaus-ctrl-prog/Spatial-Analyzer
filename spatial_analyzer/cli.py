@@ -215,16 +215,29 @@ def _run_apo_export(path: str, output: str, allow_unreleased: bool, overwrite: b
     from spatial_analyzer.apo_export import ApoExportError, export_apo_txt
     from spatial_analyzer.filter_export import FilterExportError, is_device_released, load_filter_export
 
+    from pathlib import Path
+
+    target = Path(output)
+    existed_before = target.exists()
+
+    def _warn_stale(written: Path | None) -> None:
+        # Issue #166: eine am Ziel liegende Datei aus einem frueheren Export nie stillschweigend stehen lassen.
+        if existed_before and (written is None or written.resolve() != target.resolve()):
+            print(f"WARNUNG: {target} stammt aus einem frueheren Export und gehoert NICHT zu diesem Export; "
+                  "sie wurde nicht ersetzt und ist nicht das Ergebnis dieses Aufrufs.")
+
     try:
         doc = load_filter_export(path)
         written = export_apo_txt(output, doc, allow_unreleased=allow_unreleased, overwrite=overwrite)
         released = is_device_released(doc)
     except (ApoExportError, FilterExportError, OSError, KeyError, TypeError, ValueError) as exc:
         print(f"APO-Export nicht moeglich: {exc}")
+        _warn_stale(None)
         return 1
     print(f"APO-Datei geschrieben: {written}")
+    _warn_stale(written)
     if not released:
-        print("Hinweis: NICHT FREIGEGEBEN - nur zur Sichtung; Filter stehen auf OFF, KEFplayer laedt die Datei nicht.")
+        print("Hinweis: NICHT FREIGEGEBEN - nur zur Sichtung; Filter stehen auf OFF, Preamp 0 dB, KEFplayer laedt die Datei nicht.")
     return 0
 
 

@@ -104,7 +104,11 @@ def build_apo_text(doc: Any, *, allow_unreleased: bool = False) -> str:
             UNRELEASED_GUARD_LINE,
         ]
     state = "ON" if released else "OFF"
-    lines.append(f"Preamp: {preamp:.2f} dB")
+    if released:
+        lines.append(f"Preamp: {preamp:.2f} dB")
+    else:
+        # Issue #166: Sichtungsdatei darf auch global nichts bewirken (APO wendet Preamp an).
+        lines += [f"# berechneter Preamp (nicht aktiv): {preamp:.2f} dB", "Preamp: 0.00 dB"]
     for name, filters in channels.items():
         if not filters:
             continue
