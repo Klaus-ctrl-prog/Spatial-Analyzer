@@ -830,6 +830,25 @@ def import_warnings(manifest: dict[str, Any], aba_state: str | None = None) -> l
     return warnings
 
 
+def apply_coordinates(result: dict[str, Any], coordinates: dict[str, Any]) -> None:
+    """Uebertraegt Koordinaten (#155). Unbekannte IDs oder ungueltige Werte sperren den Import."""
+    from spatial_analyzer.spatial_coverage import valid_position_m
+
+    if not isinstance(coordinates, dict):
+        raise RewImportError("Koordinaten: Wurzel muss ein Objekt {Positions-ID: [x, y, z]} sein")
+    alias = {REFERENCE_SOURCE_POSITION: REFERENCE_POSITION_ID}
+    by_id = {p["id"]: p for p in result["positions"]}
+    for key, value in coordinates.items():
+        pid = alias.get(key, key)
+        if pid not in by_id:
+            raise RewImportError(f"Koordinaten: Position {key!r} ist nicht im Import enthalten")
+        if not valid_position_m(value):
+            raise RewImportError(f"Koordinaten: {key!r} ist nicht [x, y, z] mit endlichen Zahlen in m")
+        by_id[pid]["position_m"] = [float(v) for v in value]
+    missing = sorted(pid for pid, p in by_id.items() if "position_m" not in p)
+    result["provenance"]["koordinaten_fehlen"] = missing
+
+
 def import_from_manifest(
     manifest_path: str | Path,
     output_path: str | Path,
@@ -838,8 +857,12 @@ def import_from_manifest(
     aba_state: str | None = None,
     t_e0_db: float | None = None,
     expected_mic_serial: str | None = None,
+    coordinates: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Liest das Manifest, holt die Messungen aus REW und schreibt das JSON.
+
+    `coordinates`: Positions-ID -> [x, y, z] in m (#155, raeumliche Abdeckung). Die
+    Referenzposition darf als 'sofa_mitte' oder unter ihrer Manifest-ID angegeben werden.
 
     `t_e0_db`: Wiederholstreuung fuer das Urteil der L+R-Summenpruefung (Rev. 49)."""
     try:
@@ -850,6 +873,8 @@ def import_from_manifest(
         raise RewImportError("Manifest-Wurzel ist kein Objekt")
     result = build_pipeline_input(manifest, client, room_dimensions_m, aba_state, manifest_path, expected_mic_serial)
     result["provenance"]["manifest_sha256"] = file_sha256(manifest_path)
+    if coordinates is not None:
+        apply_coordinates(result, coordinates)
     if t_e0_db is not None:
         result["lr_check_t_e0_db"] = float(t_e0_db)
     atomic_write_text(output_path, json.dumps(result))

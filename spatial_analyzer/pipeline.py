@@ -43,6 +43,7 @@ funktionieren unveraendert weiter.
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import json
 from dataclasses import dataclass
@@ -52,6 +53,7 @@ from typing import Any
 
 import numpy as np
 
+from spatial_analyzer import spatial_coverage
 from spatial_analyzer.atomic_io import atomic_write_text, sha256_of
 from spatial_analyzer.averaging import average_variant_b, energetic_mean_db, spread_metrics
 from spatial_analyzer.bass_resonance import (
@@ -540,6 +542,23 @@ def run_pipeline(input_path: str | Path, output_dir: str | Path) -> Report:
     # BASS_MODE_EQ_ENABLED (Standard aus). Breitbandkorrektur und Gate unveraendert.
     bass_findings_l = describe_mode_findings(l_data.freq_hz, averaged_l, target_l, confirmations_l)
     bass_findings_r = describe_mode_findings(r_data.freq_hz, averaged_r, target_r, confirmations_r)
+    # #155: nur Kennzeichnung, Befunde bleiben unveraendert.
+    coverage_l = spatial_coverage.coverage(l_data.position_ids, positions)
+    coverage_r = spatial_coverage.coverage(r_data.position_ids, positions)
+    bass_findings_l = [
+        dataclasses.replace(f, abdeckung=spatial_coverage.finding_status(f.freq_hz, coverage_l)) for f in bass_findings_l
+    ]
+    bass_findings_r = [
+        dataclasses.replace(f, abdeckung=spatial_coverage.finding_status(f.freq_hz, coverage_r)) for f in bass_findings_r
+    ]
+    n_unter = sum(f.abdeckung == spatial_coverage.STATUS_UNTER for f in bass_findings_l + bass_findings_r)
+    if n_unter:
+        notes.append(
+            f"Raeumliche Abdeckung (#155): {n_unter} Bassbefund(e) unter der Grenzfrequenz der "
+            "Positionsausdehnung - raumweite Aussage dort nicht belegt."
+        )
+    elif coverage_l["status"] == spatial_coverage.STATUS_NICHT_PRUEFBAR:
+        notes.append("Raeumliche Abdeckung (#155) nicht pruefbar: keine Koordinaten (position_m) angegeben.")
     if BASS_MODE_EQ_ENABLED:
         eq_proposals_l = propose_mode_cuts(l_data.freq_hz, averaged_l, target_l, confirmations_l)
         eq_proposals_r = propose_mode_cuts(r_data.freq_hz, averaged_r, target_r, confirmations_r)
@@ -702,6 +721,7 @@ def run_pipeline(input_path: str | Path, output_dir: str | Path) -> Report:
         bass_eq_suspended=not BASS_MODE_EQ_ENABLED,
         bass_findings_l=bass_findings_l,
         bass_findings_r=bass_findings_r,
+        spatial_coverage={"l": coverage_l, "r": coverage_r, "hinweis": spatial_coverage.HINWEIS},
         sub_optimizer_result=sub_result,
         eq_proposals_l=eq_proposals_l,
         eq_proposals_r=eq_proposals_r,

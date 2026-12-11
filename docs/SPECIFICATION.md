@@ -113,6 +113,7 @@
 - **Variante A (Absoluter energetischer Mittelwert):** `L_avg = 10 * log10((1/N) * sum(10^(L_i / 10)))` ohne Pegelnormalisierung.
 - **Variante B (Normalisierter energetischer Mittelwert):** Vorherige Pegelangleichung im Bereich `400 Hz – 2 kHz` (analog REW *Align SPL*), danach energetische Mittelung.
 - **Streuungs- & Unsicherheitsmaße:** Standardabweichung, Minimum, Maximum, Spannweite, gültige Punktanzahl je Frequenz sowie **Case-Bootstrap (Efron)** für Konfidenzbänder bei `N = 11` Positionen (unter Dokumentation der räumlichen Korrelation benachbarter Messpunkte; keine SVD).
+- **Räumliche Abdeckung (#155, Ergänzung 11.12.2026):** Ausdehnung `D` = größter Abstand zweier gemittelter Positionen (optional `position_m: [x, y, z]`), Grenzfrequenz `f_D = c / (2·D)`. Bassbefunde unter `f_D` tragen `abdeckung = UNTER_GRENZE` (raumweite Aussage nicht belegt), darüber `UEBER_GRENZE` (nicht ausgeschlossen, nicht belegt), ohne Koordinaten `NICHT_PRUEFBAR`. Nur Kennzeichnung: Befunde werden nicht ergänzt, gelöscht oder korrigiert. Verteilt, aber in Druckminima liegende Positionen sind ohne Raumkenntnis nicht erkennbar.
 
 ### D. Gesamtspektrum-Analyse (`20 Hz – 20 kHz`) & 4 Profi-Erweiterungen
 1. **Bassresonanz- & Abklinganalyse (`20–200 Hz`):**
