@@ -310,13 +310,22 @@ def render_html(report: Report) -> str:
 
     banner_class, banner_text = release_banner(report.do_no_harm)
     lr = report.lr_sum_check
+    integ = ((lr or {}).get("zustandsnachweis") or {}).get("manifest_integritaet")
+    integ_html = (
+        f"<br>Manifest-Integritaet: <strong>{e(str(integ.get('status')))}</strong> - {e(str(integ.get('grund')))} "
+        f"<em>({e(str(integ.get('grenze')))})</em>"
+        if isinstance(integ, dict)
+        else ""
+    )
     if lr is None:
         lr_html = "<p><em>Keine reale L+R-Summenmessung (<code>lr</code> an sofa_mitte) mitgegeben.</em></p>"
     elif "band_hz" not in lr:
-        lr_html = f"<p><strong>Status: {e(str(lr.get('status')))}</strong> - {e(str(lr.get('grund', '')))}</p>"
+        lr_html = (
+            f"<p><strong>Status: {e(str(lr.get('status')))}</strong> - {e(str(lr.get('grund', '')))}{integ_html}</p>"
+        )
     else:
         lr_html = (
-            f"<p><strong>Status: {e(str(lr.get('status')))}</strong> - {e(str(lr.get('grund', '')))}<br>"
+            f"<p><strong>Status: {e(str(lr.get('status')))}</strong> - {e(str(lr.get('grund', '')))}{integ_html}<br>"
             f"Band {lr['band_hz'][0]:.0f}-{lr['band_hz'][1]:.0f} Hz (Rev. 49), {lr['n_points']} Rasterpunkte: "
             f"RMSE {lr['rmse_db']:.2f} dB, max. |Differenz| {lr['max_abs_diff_db']:.2f} dB "
             f"(Vorhersage minus Messung).<br><strong>Hinweis:</strong> Konsistenz-Check - grosse Abweichungen "

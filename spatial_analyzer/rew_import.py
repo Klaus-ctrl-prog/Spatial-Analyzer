@@ -168,6 +168,137 @@ def _select_entries(
     return selected
 
 
+INTEGRITY_UNCHANGED = "UNVERAENDERT"
+INTEGRITY_CHANGED = "VERAENDERT"
+INTEGRITY_UNPROVEN = "NICHT_NACHWEISBAR"
+INTEGRITY_LIMIT = (
+    "belegt nur, dass das Manifest seit dem letzten Speichern durch die Session unveraendert ist; "
+    "kein Schutz gegen absichtliche Aenderung, keine Aussage ueber den physischen Aufbau"
+)
+
+
+def manifest_integrity(manifest_path: str | Path | None, manifest: dict[str, Any]) -> dict[str, str]:
+    """Vergleicht das Manifest mit seiner Begleitdatei (guided_session.write_integrity_sidecar).
+
+    UNVERAENDERT: Begleitdatei gehoert zu dieser Session (run_id, Dateiname) und die
+    Pruefsumme stimmt. VERAENDERT: Begleitdatei passt zur Session, Pruefsumme nicht.
+    NICHT_NACHWEISBAR: Begleitdatei fehlt, unlesbar oder gehoert zu einer anderen Session."""
+    from spatial_analyzer.guided_session import integrity_sidecar_path
+
+    def result(status: str, reason: str) -> dict[str, str]:
+        return {"status": status, "grund": reason, "grenze": INTEGRITY_LIMIT}
+
+    if manifest_path is None:
+        return result(INTEGRITY_UNPROVEN, "kein Manifestpfad (Pruefung nicht moeglich)")
+    path = Path(manifest_path)
+    try:
+        side = json.loads(integrity_sidecar_path(path).read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return result(INTEGRITY_UNPROVEN, "Begleitdatei fehlt oder ist unlesbar")
+    if not isinstance(side, dict):
+        return result(INTEGRITY_UNPROVEN, "Begleitdatei ungueltig")
+    run_id = manifest.get("run_id")
+    if not run_id or side.get("run_id") != run_id or side.get("manifest_name") != path.name:
+        return result(INTEGRITY_UNPROVEN, "Begleitdatei gehoert nicht zu dieser Session (run_id/Dateiname)")
+    if side.get("sha256") != file_sha256(path):
+        return result(INTEGRITY_CHANGED, "Manifest nach dem letzten Speichern durch die Session veraendert")
+    return result(INTEGRITY_UNCHANGED, "Pruefsumme und Session stimmen ueberein")
+
+
+def _state_differences(name: str, values: list[Any]) -> list[str]:
+    """Gleichheit eines Zustandswerts ueber das Tripel: alle fehlend = nicht abrufbar
+    (zulaessig, z. B. ASIO-Felder beim Java-Treiber); teilweise fehlend oder
+    verschieden = Zustand nicht belegt."""
+    present = [v is not None for v in values]
+    if not any(present):
+        return []
+    if not all(present):
+        return [f"{name}: nicht bei allen Messungen belegt"]
+    if any(v != values[0] for v in values[1:]):
+        return [f"{name}: verschieden"]
+    return []
+
+
+def lr_state_gate(
+    manifest: dict[str, Any],
+    selected: dict[str, dict[str, dict[str, Any]]],
+    manifest_path: str | Path | None = None,
+) -> dict[str, Any] | None:
+    """Zustandsnachweis fuer die L+R-Pruefung (#147, Rev. 49): B_L, B_R und B_LR an P01
+    muessen in einem belegten, gleichen Zustand entstanden sein. Nur die L+R-Pruefung
+    haengt daran; L und R bleiben einzeln verwendbar. None = kein B_LR vorhanden."""
+    from spatial_analyzer.guided_session import (
+        _CHAIN_COMPARE_KEYS,
+        KEF_EXPECTED_KEYS,
+        NOT_AUTOMATICALLY_VERIFIED,
+        chain_field_status,
+    )
+
+    ref = selected.get(REFERENCE_SOURCE_POSITION, {})
+    if "lr" not in ref:
+        return None
+    named = [(n, ref.get(c)) for n, c in (("B_L", "l"), ("B_R", "r"), ("B_LR", "lr"))]
+    reasons: list[str] = []
+    if any(e is None for _, e in named):
+        reasons.append("B_L, B_R oder B_LR fehlt an P01")
+        named = [(n, e) for n, e in named if e is not None]
+    triple: list[dict[str, Any]] = [e for _, e in named if isinstance(e, dict)]
+
+    not_applicable: list[str] = []
+    unverified: set[str] = set()
+    raw_chains = [e.get("rew_chain") for e in triple]
+    chains: list[dict[str, Any]] = [c for c in raw_chains if isinstance(c, dict)]
+    if len(chains) != len(raw_chains):
+        reasons.append("REW-Messkette nicht bei allen drei Messungen gespeichert")
+    else:
+        statuses = [chain_field_status(c) for c in chains]
+        for (name, _), st in zip(named, statuses):
+            # Erwartete Angabe fehlt: nie als Uebereinstimmung werten, auch nicht wenn sie ueberall fehlt.
+            if st["fehlend"]:
+                reasons.append(f"REW-Messkette {name}: erwartete Angaben fehlen ({', '.join(st['fehlend'])})")
+            unverified.update(st["ungeprueft"])
+        na_sets = [set(st["nicht_anwendbar"]) for st in statuses]
+        not_applicable = sorted(set.intersection(*na_sets)) if na_sets else []
+        for key in _CHAIN_COMPARE_KEYS:
+            if key in not_applicable:
+                continue
+            reasons += _state_differences(f"REW {key}", [c.get(key) for c in chains])
+
+    raw_kefs = [e.get("kef_snapshot") for e in triple]
+    kefs: list[dict[str, Any]] = [k for k in raw_kefs if isinstance(k, dict)]
+    if len(kefs) != len(raw_kefs):
+        reasons.append("KEF-Zustand nicht bei allen drei Messungen gespeichert")
+    else:
+        if any(k.get("volume") is None for k in kefs):
+            reasons.append("KEF-Lautstaerke nicht bei allen drei Messungen belegt")
+        missing_kef = sorted(k for k in KEF_EXPECTED_KEYS if k != "volume" and any(s.get(k) is None for s in kefs))
+        if missing_kef:
+            reasons.append(f"KEF-Zustand nicht bei allen drei Messungen belegt ({', '.join(missing_kef)})")
+        for key in sorted(set().union(*kefs)):
+            reasons += _state_differences(f"KEF {key}", [k.get(key) for k in kefs])
+
+    stamps = sorted(str(e.get("timestamp") or "") for e in triple)
+    if not all(stamps):
+        reasons.append("Zeitstempel fehlt")
+    else:
+        for event in manifest.get("resume_events") or []:
+            if stamps[0] < str(event) <= stamps[-1]:
+                reasons.append(f"Fortsetzung der Session zwischen B_L und B_LR ({event})")
+
+    integrity = manifest_integrity(manifest_path, manifest)
+    if integrity["status"] != INTEGRITY_UNCHANGED:
+        reasons.append(f"Manifest-Integritaet {integrity['status']}: {integrity['grund']}")
+    return {
+        "zulaessig": not reasons,
+        "gruende": reasons,
+        "manifest_integritaet": integrity,
+        # Transparenz (#147): nicht anwendbar != fehlend; ungeprueft = weder belegt noch uebereinstimmend.
+        "nicht_anwendbar": not_applicable,
+        "ungeprueft": sorted(f"REW {k}" for k in unverified) + list(NOT_AUTOMATICALLY_VERIFIED),
+        "geltung": "positionsbezogen (P01); belegt keine physikalische Gleichheit des Geraeteverhaltens",
+    }
+
+
 def timing_ok(manifest: dict[str, Any]) -> bool:
     timing = manifest.get("timing_qc")
     return isinstance(timing, dict) and timing.get("status") == "OK"
@@ -331,6 +462,7 @@ def build_pipeline_input(
     client: _RewClient,
     room_dimensions_m: tuple[float, float, float] | None = None,
     aba_state: str | None = None,
+    manifest_path: str | Path | None = None,
 ) -> dict[str, Any]:
     """Baut das Pipeline-Eingabe-Dict (Format siehe `pipeline.py`).
 
@@ -418,6 +550,9 @@ def build_pipeline_input(
     }
     if room_dimensions_m is not None:
         result["room_dimensions_m"] = [float(v) for v in room_dimensions_m]
+    gate = lr_state_gate(manifest, selected, manifest_path)
+    if gate is not None:
+        result["lr_check_gate"] = gate
     return result
 
 
@@ -463,7 +598,7 @@ def import_from_manifest(
         raise RewImportError(f"Manifest nicht lesbar: {exc}") from exc
     if not isinstance(manifest, dict):
         raise RewImportError("Manifest-Wurzel ist kein Objekt")
-    result = build_pipeline_input(manifest, client, room_dimensions_m, aba_state)
+    result = build_pipeline_input(manifest, client, room_dimensions_m, aba_state, manifest_path)
     result["provenance"]["manifest_sha256"] = file_sha256(manifest_path)
     if t_e0_db is not None:
         result["lr_check_t_e0_db"] = float(t_e0_db)
