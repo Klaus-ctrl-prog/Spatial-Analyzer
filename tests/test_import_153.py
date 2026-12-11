@@ -1,0 +1,261 @@
+"""#153: Pruefungen fuer jede importierte Messung (Zustand, Integritaet, Kalibrieridentitaet,
+Zuordnung, IR-Abtastrate, Rauschabstand, Abdeckung) und Status je Messung."""
+
+import json
+
+import numpy as np
+import pytest
+
+from spatial_analyzer import cli
+from spatial_analyzer.guided_session import KEF_EXPECTED_KEYS, write_integrity_sidecar
+from spatial_analyzer.rew_import import RewImportError, build_pipeline_input, import_from_manifest
+
+from tests.test_rew_import import FakeRewClient, _lr_entries, _manifest
+
+SERIAL = "7029991"
+
+
+def _chain():
+    return {
+        "driver": "JAVA", "sample_rate": 48000, "java_input_device": "UMIK-1", "java_output_device": "KEF",
+        "java_input_channel": "L", "java_output_channel": "L+R", "input_cal": "7029991_90deg.txt",
+        "sweep": {"length": "1M"}, "level": -12.0, "timing_reference": "Keine Timing-Referenz",
+    }
+
+
+def _kef():
+    return {k: (40 if k == "volume" else "aus") for k in KEF_EXPECTED_KEYS}
+
+
+def _proven_entries():
+    entries = _lr_entries()
+    for e in entries:
+        e["rew_chain"] = _chain()
+        e["kef_snapshot"] = _kef()
+        e["rew_write"] = "ok"
+    return entries
+
+
+@pytest.fixture
+def cal_file(tmp_path):
+    path = tmp_path / "7029991_90deg.txt"
+    path.write_text('"Sens Factor =-1.627dB, SERNO: 7029991"\n10.0\t-5.4\n', encoding="utf-8")
+    return path
+
+
+def _client(cal_path):
+    client = FakeRewClient()
+    client.mic_cal_path = str(cal_path)
+    return client
+
+
+def _write(tmp_path, manifest):
+    path = tmp_path / "session_manifest.json"
+    payload = json.dumps(manifest).encode("utf-8")
+    path.write_bytes(payload)
+    write_integrity_sidecar(path, payload, manifest.get("run_id"), len(manifest["entries"]))
+    return path
+
+
+def _import(tmp_path, manifest, client, serial=SERIAL):
+    path = _write(tmp_path, manifest)
+    return import_from_manifest(path, tmp_path / "out.json", client, expected_mic_serial=serial)
+
+
+def _status(result):
+    return {r["measurement_name"]: r["import_status"] for r in result["provenance"]["measurements"]}
+
+
+def test_fully_proven_import_is_valid_without_warnings(tmp_path, cal_file):
+    result = _import(tmp_path, _manifest(_proven_entries(), run_id="r1"), _client(cal_file))
+    prov = result["provenance"]
+    assert prov["metadata_warnings"] == []
+    assert prov["import_status"] == "GUELTIG"
+    assert set(_status(result).values()) == {"GUELTIG"}
+    assert {r["cal_identitaet"] for r in prov["measurements"]} == {"BESTAETIGT"}
+    assert {r["zuordnung"] for r in prov["measurements"]} == {"BESTAETIGT"}
+    assert prov["manifest_integritaet"]["status"] == "UNVERAENDERT"
+
+
+def test_missing_state_restricts_only_that_measurement(tmp_path, cal_file):
+    entries = _proven_entries()
+    del entries[5]["kef_snapshot"]  # P03_R
+    result = _import(tmp_path, _manifest(entries, run_id="r1"), _client(cal_file))
+    status = _status(result)
+    assert status["P03_R"] == "EINGESCHRAENKT"
+    assert [n for n, s in status.items() if s != "GUELTIG"] == ["P03_R"]
+    assert result["provenance"]["import_status"] == "EINGESCHRAENKT"
+    assert any("P03_R: Zustand nicht belegt (KEF" in w for w in result["provenance"]["metadata_warnings"])
+
+
+def test_missing_chain_field_is_never_a_match(tmp_path, cal_file):
+    entries = _proven_entries()
+    del entries[2]["rew_chain"]["level"]
+    result = _import(tmp_path, _manifest(entries, run_id="r1"), _client(cal_file))
+    assert _status(result)["P02_L"] == "EINGESCHRAENKT"
+    assert any("P02_L: Zustand nicht belegt (REW-Messkette: level" in w for w in result["provenance"]["metadata_warnings"])
+
+
+def test_state_difference_between_positions_restricts_all(tmp_path, cal_file):
+    entries = _proven_entries()
+    for e in entries[4:]:
+        e["rew_chain"]["input_cal"] = "andere.txt"
+    result = _import(tmp_path, _manifest(entries, run_id="r1"), _client(cal_file))
+    assert set(_status(result).values()) == {"EINGESCHRAENKT"}
+    assert "Zustand zwischen den Messungen verschieden: REW input_cal" in result["provenance"]["metadata_warnings"]
+
+
+def test_changed_manifest_restricts_position_import(tmp_path, cal_file):
+    manifest = _manifest(_proven_entries(), run_id="r1")
+    path = _write(tmp_path, manifest)
+    manifest["entries"].pop()
+    manifest["entries"].pop()  # P03 ganz entfernt: Import bleibt moeglich
+    path.write_text(json.dumps(manifest), encoding="utf-8")
+    result = import_from_manifest(path, tmp_path / "out.json", _client(cal_file), expected_mic_serial=SERIAL)
+    assert result["provenance"]["manifest_integritaet"]["status"] == "VERAENDERT"
+    assert set(_status(result).values()) == {"EINGESCHRAENKT"}
+
+
+def test_missing_sidecar_is_not_provable(tmp_path, cal_file):
+    path = tmp_path / "m.json"
+    path.write_text(json.dumps(_manifest(_proven_entries(), run_id="r1")), encoding="utf-8")
+    result = import_from_manifest(path, tmp_path / "out.json", _client(cal_file), expected_mic_serial=SERIAL)
+    assert result["provenance"]["manifest_integritaet"]["status"] == "NICHT_NACHWEISBAR"
+    assert result["provenance"]["import_status"] == "EINGESCHRAENKT"
+
+
+class TestCalibrationIdentity:
+    def test_foreign_serial_in_content_blocks(self, tmp_path):
+        path = tmp_path / "7029991_90deg.txt"  # Name passt, Inhalt nicht
+        path.write_text('"Sens Factor =-1.0dB, SERNO: 7031234"\n', encoding="utf-8")
+        with pytest.raises(RewImportError, match="Dateiinhalt: Seriennummer 7031234"):
+            _import(tmp_path, _manifest(_proven_entries(), run_id="r1"), _client(path))
+
+    def test_foreign_serial_in_name_blocks_even_if_unreadable(self, tmp_path):
+        with pytest.raises(RewImportError, match="Dateiname: Seriennummer 7031234"):
+            _import(tmp_path, _manifest(_proven_entries(), run_id="r1"), _client(tmp_path / "fehlt" / "7031234_90deg.txt"))
+
+    def test_name_only_is_not_verifiable(self, tmp_path):
+        result = _import(tmp_path, _manifest(_proven_entries(), run_id="r1"), _client(tmp_path / "fehlt" / "7029991_90deg.txt"))
+        rows = result["provenance"]["measurements"]
+        assert {r["cal_identitaet"] for r in rows} == {"NICHT_VERIFIZIERBAR"}
+        assert set(_status(result).values()) == {"EINGESCHRAENKT"}
+
+    def test_unreadable_serial_blocks(self, tmp_path):
+        with pytest.raises(RewImportError, match="weder aus Inhalt noch aus Namen"):
+            _import(tmp_path, _manifest(_proven_entries(), run_id="r1"), _client(tmp_path / "umik1_90deg.txt"))
+
+    def test_without_expected_serial_not_checked(self, tmp_path, cal_file):
+        result = _import(tmp_path, _manifest(_proven_entries(), run_id="r1"), _client(cal_file), serial=None)
+        assert {r["cal_identitaet"] for r in result["provenance"]["measurements"]} == {"NICHT_GEPRUEFT"}
+        assert result["provenance"]["import_status"] == "EINGESCHRAENKT"
+
+    @pytest.mark.parametrize("bad", ["123", "70299911", "abcdefg"])
+    def test_invalid_expected_serial_rejected(self, tmp_path, cal_file, bad):
+        with pytest.raises(RewImportError, match="Seriennummer"):
+            _import(tmp_path, _manifest(_proven_entries(), run_id="r1"), _client(cal_file), serial=bad)
+
+    def test_serial_with_dash_accepted(self, tmp_path, cal_file):
+        result = _import(tmp_path, _manifest(_proven_entries(), run_id="r1"), _client(cal_file), serial="702-9991")
+        assert result["provenance"]["import_status"] == "GUELTIG"
+
+
+class TestAssignment:
+    def _renamed(self, cal_file, uuid, title):
+        client = _client(cal_file)
+        original = client.get_measurement_meta
+
+        def meta(u):
+            data = original(u)
+            if u == uuid:
+                data["title"] = title
+            return data
+
+        client.get_measurement_meta = meta
+        return client
+
+    def test_title_contradiction_blocks_when_session_set_title(self, tmp_path, cal_file):
+        with pytest.raises(RewImportError, match="Zuordnung zum Manifest widerspruechlich"):
+            _import(tmp_path, _manifest(_proven_entries(), run_id="r1"), self._renamed(cal_file, "P03-R", "P02_R"))
+
+    def test_title_unverifiable_without_session_write(self, tmp_path, cal_file):
+        entries = _proven_entries()
+        entries[5]["rew_write"] = "aus"
+        result = _import(tmp_path, _manifest(entries, run_id="r1"), self._renamed(cal_file, "P03-R", "Messung 7"))
+        assert _status(result)["P03_R"] == "EINGESCHRAENKT"
+        assert [n for n, s in _status(result).items() if s != "GUELTIG"] == ["P03_R"]
+
+
+class TestDataQuality:
+    def test_ir_rate_must_match_declared_rate(self, tmp_path, cal_file):
+        client = _client(cal_file)
+        original = client.get_impulse_response
+
+        def ir(uuid):
+            data = original(uuid)
+            if uuid == "P02-L":
+                data["samples"] = data["samples"][::16]
+                data["sample_interval_s"] = 16.0 / 48000.0
+                data["start_time_s"] = -1.0
+            return data
+
+        client.get_impulse_response = ir
+        with pytest.raises(RewImportError, match="P02_L: Abtastrate der Impulsantwort \\(3000 Hz\\)"):
+            _import(tmp_path, _manifest(_proven_entries(), run_id="r1"), client)
+
+    def test_broadband_noise_restricts_measurement(self, tmp_path, cal_file):
+        client = _client(cal_file)
+        original = client.get_impulse_response
+
+        def ir(uuid):
+            data = original(uuid)
+            if uuid == "P02-R":
+                data["samples"] = data["samples"] + np.random.default_rng(1).normal(0, 0.3, data["samples"].size)  # ca. 10 dB unter dem Peak
+            return data
+
+        client.get_impulse_response = ir
+        result = _import(tmp_path, _manifest(_proven_entries(), run_id="r1"), client)
+        assert [n for n, s in _status(result).items() if s != "GUELTIG"] == ["P02_R"]
+        assert any("P02_R: Rauschabstand" in w for w in result["provenance"]["metadata_warnings"])
+
+    def test_low_rew_snr_restricts_measurement(self, tmp_path, cal_file):
+        client = _client(cal_file)
+        original = client.get_measurement_meta
+        client.get_measurement_meta = lambda u: {**original(u), **({"signalToNoisedB": 15.0} if u == "P01-L" else {})}
+        result = _import(tmp_path, _manifest(_proven_entries(), run_id="r1"), client)
+        assert [n for n, s in _status(result).items() if s != "GUELTIG"] == ["P01_L"]
+        assert any("Definition von REW nicht belegt" in w for w in result["provenance"]["metadata_warnings"])
+
+    def test_coverage_from_data(self, tmp_path, cal_file):
+        client = _client(cal_file)
+        original = client.get_frequency_response
+
+        def fr(uuid):
+            data = original(uuid)
+            if uuid == "P03-L":
+                keep = data["freq_hz"] <= 1000.0
+                data = {**data, "freq_hz": data["freq_hz"][keep], "spl_db": data["spl_db"][keep],
+                        "phase_deg": data["phase_deg"][keep]}
+            return data
+
+        client.get_frequency_response = fr
+        result = _import(tmp_path, _manifest(_proven_entries(), run_id="r1"), client)
+        assert [n for n, s in _status(result).items() if s != "GUELTIG"] == ["P03_L"]
+        assert any("P03_L: Frequenzgang deckt" in w for w in result["provenance"]["metadata_warnings"])
+
+
+def test_cli_passes_mic_serial(tmp_path, cal_file, monkeypatch, capsys):
+    client = _client(cal_file)
+    monkeypatch.setattr("spatial_analyzer.rew_client.ReadOnlyRewClient", lambda **kw: client)
+    path = _write(tmp_path, _manifest(_proven_entries(), run_id="r1"))
+    assert cli.main(["import-rew", str(path), str(tmp_path / "x.json"), "--mic-seriennummer", "702-9991"]) == 0
+    assert "nicht gegen die Mikrofon-Seriennummer" not in capsys.readouterr().out
+    bad = tmp_path / "7031234_90deg.txt"
+    bad.write_text('"SERNO: 7031234"\n', encoding="utf-8")
+    client.mic_cal_path = str(bad)
+    assert cli.main(["import-rew", str(path), str(tmp_path / "y.json"), "--mic-seriennummer", "7029991"]) == 1
+
+
+def test_build_without_path_reports_integrity_unprovable(cal_file):
+    result = build_pipeline_input(_manifest(_proven_entries(), run_id="r1"), _client(cal_file), expected_mic_serial=SERIAL)
+    assert result["provenance"]["manifest_integritaet"]["status"] == "NICHT_NACHWEISBAR"
