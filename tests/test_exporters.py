@@ -108,3 +108,27 @@ def test_export_rew_generic_eq_txt_auto_preamp_and_explicit_zero(tmp_path):
     assert automatic.startswith(f"Preamp: {auto_preamp_db(filters, []):.2f} dB")
     explicit_zero = export_rew_generic_eq_txt(tmp_path / "zero.txt", filters, preamp_db=0.0)
     assert explicit_zero.startswith("Preamp: 0.00 dB")
+
+
+def test_blocked_profile_carries_lock_field_and_released_stays_unchanged():
+    """Issue #158: Sperrfeld nur bei nicht freigegebenen Profilen; sonst Schema unveraendert."""
+    from spatial_analyzer.exporters import BLOCKED_PROFILE_KEY
+
+    f = [PeakingFilter(type="peq", fc=100.0, gain_db=-3.0, q=2.0)]
+    released = build_kefplayer_profile(f, f, preamp_db=-1.0)
+    blocked = build_kefplayer_profile(f, f, preamp_db=-1.0, blocked_reason="UNSAFE - NICHT FREIGEGEBEN")
+    assert BLOCKED_PROFILE_KEY not in released
+    assert blocked[BLOCKED_PROFILE_KEY] == "UNSAFE - NICHT FREIGEGEBEN"
+    assert {k: v for k, v in blocked.items() if k != BLOCKED_PROFILE_KEY} == released
+
+
+def test_rew_text_disabled_writes_off_lines_only(tmp_path):
+    """Issue #158: nicht freigegebener REW-Export schreibt alle Filterzeilen OFF; freigegeben bleibt ON."""
+    f = [PeakingFilter(type="peq", fc=100.0, gain_db=-3.0, q=2.0), PeakingFilter(type="peq", fc=200.0, gain_db=-2.0, q=1.0)]
+    on = export_rew_generic_eq_txt(tmp_path / "on.txt", f, preamp_db=0.0)
+    off = export_rew_generic_eq_txt(tmp_path / "off.txt", f, preamp_db=0.0, header_comment="X", enabled=False)
+    assert [ln for ln in on.splitlines() if ln.startswith("Filter")] == [
+        ln.replace(": OFF ", ": ON ") for ln in off.splitlines() if ln.startswith("Filter")
+    ]
+    assert all(": OFF " in ln for ln in off.splitlines() if ln.startswith("Filter"))
+    assert ": OFF " not in on

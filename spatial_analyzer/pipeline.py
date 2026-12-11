@@ -765,11 +765,17 @@ def run_pipeline(input_path: str | Path, output_dir: str | Path) -> Report:
             output_dir / "NICHT_FREIGEGEBEN.txt",
             f"{label}\n\nDo-No-Harm-Status: {do_no_harm.status.value}\nGrund: {do_no_harm.reason}\n\n"
             "Die Exportdateien kefplayer_profile.json, rew_eq_L.txt und rew_eq_R.txt in diesem "
-            "Ordner duerfen nicht ungeprueft angewendet werden.\n",
+            "Ordner duerfen nicht ungeprueft angewendet werden. Das Profil traegt ein Sperrfeld "
+            "(KEFplayer laedt es nicht), die REW-Filterzeilen stehen auf OFF.\n",
         )
-    export_kefplayer_json(output_dir / "kefplayer_profile.json", filters_l, filters_r, name=profile_name)
-    export_rew_generic_eq_txt(output_dir / "rew_eq_L.txt", filters_l, header_comment=rew_header)
-    export_rew_generic_eq_txt(output_dir / "rew_eq_R.txt", filters_r, header_comment=rew_header)
+    # Issue #158: nicht freigegeben = nicht wirksam ladbar (Sperrfeld im Profil,
+    # REW-Filterzeilen OFF), nicht nur beschriftet. Freigegebene Dateien unveraendert.
+    blocked = None if do_no_harm.is_released else rew_header
+    export_kefplayer_json(
+        output_dir / "kefplayer_profile.json", filters_l, filters_r, name=profile_name, blocked_reason=blocked
+    )
+    export_rew_generic_eq_txt(output_dir / "rew_eq_L.txt", filters_l, header_comment=rew_header, enabled=blocked is None)
+    export_rew_generic_eq_txt(output_dir / "rew_eq_R.txt", filters_r, header_comment=rew_header, enabled=blocked is None)
     # fail-closed: Exporte aus frueheren Laeufen, die in diesem Lauf nicht
     # erzeugt wurden, entfernen - sonst laege z. B. eine alte RELEASED-Datei
     # neben einem neuen Report.
