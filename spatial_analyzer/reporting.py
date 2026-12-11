@@ -79,6 +79,8 @@ class Report:
     bass_eq_suspended: bool = False
     bass_findings_l: list[ModeFinding] | None = None
     bass_findings_r: list[ModeFinding] | None = None
+    # #155: raeumliche Abdeckung je Kanal (nur Warnung).
+    spatial_coverage: dict[str, Any] | None = None
     # Herkunftsangaben (Analyzer-Stand, Eingabe-Hash, REW-Metadaten aus dem
     # Import). Reine Dokumentation, beeinflusst keine Berechnung.
     provenance: dict[str, Any] | None = None
@@ -136,6 +138,7 @@ class Report:
                 ),
                 "befunde_l": [_finding_to_dict(f) for f in (self.bass_findings_l or [])],
                 "befunde_r": [_finding_to_dict(f) for f in (self.bass_findings_r or [])],
+                "raeumliche_abdeckung": self.spatial_coverage,
             },
             "empfehlungen": {
                 "freigabe": release_banner(self.do_no_harm)[1],
@@ -180,6 +183,7 @@ def _finding_to_dict(f: ModeFinding) -> dict[str, Any]:
         "classification": f.classification,
         "decay_confirmed": f.decay_confirmed,
         "meets_cut_rules": f.meets_cut_rules,
+        "abdeckung": f.abdeckung,
         "meaning": f.meaning.value,
     }
 
@@ -258,13 +262,13 @@ def render_html(report: Report) -> str:
             decay = "unbekannt" if f.decay_confirmed is None else ("ja" if f.decay_confirmed else "nein")
             rows.append(
                 f"<tr><td>{f.freq_hz:.1f} Hz</td><td>{f.excess_db:+.1f} dB</td><td>{e(f.classification)}</td>"
-                f"<td>{decay}</td><td>{'ja' if f.meets_cut_rules else 'nein'}</td></tr>"
+                f"<td>{decay}</td><td>{'ja' if f.meets_cut_rules else 'nein'}</td><td>{e(f.abdeckung or '-')}</td></tr>"
             )
-        return "\n".join(rows) or "<tr><td colspan='5'><em>keine</em></td></tr>"
+        return "\n".join(rows) or "<tr><td colspan='6'><em>keine</em></td></tr>"
 
     bass_head = (
         "<tr><th>Frequenz</th><th>Ueberhoehung</th><th>Klassifikation</th>"
-        "<th>Abkling-bestaetigt</th><th>erfuellt Cut-Regeln</th></tr>"
+        "<th>Abkling-bestaetigt</th><th>erfuellt Cut-Regeln</th><th>Raeumliche Abdeckung</th></tr>"
     )
     bass_html = (
         '<div class="model-banner">Bass-EQ ausgesetzt (Entscheidung A, #144): Diese Befunde sind Diagnose, '

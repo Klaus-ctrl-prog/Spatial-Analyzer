@@ -158,6 +158,8 @@ class ModeFinding:
     decay_confirmed: bool | None
     meets_cut_rules: bool  # wuerde die Regeln von propose_mode_cuts erfuellen (nur Information)
     meaning: FieldMeaning = FieldMeaning.MODEL
+    # #155: raeumliche Abdeckung (UNTER_GRENZE / UEBER_GRENZE / NICHT_PRUEFBAR), nur Kennzeichnung.
+    abdeckung: str | None = None
 
 
 def describe_mode_findings(

@@ -22,6 +22,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from spatial_analyzer.spatial_coverage import valid_position_m
+
 PLAUSIBLE_FREQ_RANGE_HZ = (1.0, 40000.0)
 PLAUSIBLE_SPL_RANGE_DB = (-20.0, 140.0)
 PLAUSIBLE_SAMPLE_INTERVAL_S = (1e-7, 1.0)
@@ -283,6 +285,14 @@ def validate_input(data: Any) -> list[ValidationIssue]:
             seen_ids[pos_id] = i
             if pos_id == "sofa_mitte":
                 has_sofa_mitte = True
+
+        if "position_m" in position and not valid_position_m(position["position_m"]):
+            issues.append(
+                ValidationIssue(
+                    "error", f"{prefix}.position_m",
+                    "muss [x, y, z] mit drei endlichen Zahlen in Metern sein (#155)",
+                )
+            )
 
         if "l" not in position and "r" not in position:
             issues.append(ValidationIssue("error", prefix, "hat weder Kanal 'l' noch 'r'"))

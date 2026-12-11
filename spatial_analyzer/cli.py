@@ -95,6 +95,11 @@ def build_parser() -> argparse.ArgumentParser:
         "den Import, ohne Angabe nur Hinweis 'nicht geprueft' (#153)",
     )
     rew_import.add_argument(
+        "--koordinaten",
+        default=None,
+        help="JSON-Datei {Positions-ID: [x, y, z] in m} fuer die Pruefung der raeumlichen Abdeckung (#155)",
+    )
+    rew_import.add_argument(
         "--aba-zustand",
         choices=["B"],
         default=None,
@@ -155,6 +160,7 @@ def _run_import_rew(
     aba_state: str | None = None,
     t_e0_db: float | None = None,
     mic_serial: str | None = None,
+    coordinates_path: str | None = None,
 ) -> int:
     from spatial_analyzer.rew_client import DEFAULT_BASE_URL, ReadOnlyRewClient, RewApiError
     from spatial_analyzer.rew_import import RewImportError, import_from_manifest, import_warnings
@@ -162,7 +168,13 @@ def _run_import_rew(
     client = ReadOnlyRewClient(base_url=base_url or DEFAULT_BASE_URL, timeout_s=60.0)
     try:
         room_dims = (float(room[0]), float(room[1]), float(room[2])) if room else None
-        result = import_from_manifest(manifest, output, client, room_dims, aba_state, t_e0_db, mic_serial)
+        coordinates = None
+        if coordinates_path:
+            try:
+                coordinates = json.loads(Path(coordinates_path).read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError) as exc:
+                raise RewImportError(f"Koordinatendatei nicht lesbar: {exc}") from exc
+        result = import_from_manifest(manifest, output, client, room_dims, aba_state, t_e0_db, mic_serial, coordinates)
     except (RewImportError, RewApiError) as exc:
         print(f"Import nicht moeglich: {exc}")
         return 1
@@ -302,7 +314,8 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "import-rew":
         return _run_import_rew(
-            args.manifest, args.output, args.room, args.base_url, args.aba_zustand, args.t_e0, args.mic_seriennummer
+            args.manifest, args.output, args.room, args.base_url, args.aba_zustand, args.t_e0, args.mic_seriennummer,
+            args.koordinaten,
         )
 
     if args.command == "timing-probe":
