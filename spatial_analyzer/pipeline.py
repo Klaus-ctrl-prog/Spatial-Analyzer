@@ -46,6 +46,7 @@ from __future__ import annotations
 import dataclasses
 import hashlib
 import json
+import os
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -755,6 +756,12 @@ def run_pipeline(input_path: str | Path, output_dir: str | Path) -> Report:
         },
     )
 
+    # Issue #162: Vor dem ersten Schreibvorgang die freigabetragenden Exporte des Vorlaufs
+    # entfernen. Bricht dieser Lauf danach ab, liegt nie ein neuer Bericht neben einer alten,
+    # wirksam ladbaren Freigabe (Mischzustand); vorher liegen nur unveraenderte Vorlauf-Dateien.
+    for filename in (*_FILTER_EXPORT_FILES, "kefplayer_profile.json", "rew_eq_L.txt", "rew_eq_R.txt", RUN_FILES_NAME):
+        (output_dir / filename).unlink(missing_ok=True)
+        _pending(output_dir, filename).unlink(missing_ok=True)
     report.write_json(output_dir / "report.json")
     report.write_html(output_dir / "report.html")
     write_frequency_table_csv(
@@ -788,40 +795,51 @@ def run_pipeline(input_path: str | Path, output_dir: str | Path) -> Report:
         )
     # Issue #158: nicht freigegeben = nicht wirksam ladbar (Sperrfeld im Profil,
     # REW-Filterzeilen OFF), nicht nur beschriftet. Freigegebene Dateien unveraendert.
+    # Issue #162: zweiphasig. Die Verbraucherdateien entstehen zuerst unter
+    # "<name>.pending" (kein Verbraucher laedt sie), dann wird run_files.json mit den
+    # Hashes der Endfassungen geschrieben, und erst danach werden die Dateien
+    # veroeffentlicht - das KEFplayer-Profil als LETZTE. Ein Abbruch vor der
+    # Veroeffentlichung laesst den KEFplayer geschlossen (es gibt kein Profil).
     blocked = None if do_no_harm.is_released else rew_header
-    export_kefplayer_json(
-        output_dir / "kefplayer_profile.json", filters_l, filters_r, name=profile_name, blocked_reason=blocked
-    )
-    export_rew_generic_eq_txt(output_dir / "rew_eq_L.txt", filters_l, header_comment=rew_header, enabled=blocked is None)
-    export_rew_generic_eq_txt(output_dir / "rew_eq_R.txt", filters_r, header_comment=rew_header, enabled=blocked is None)
-    # fail-closed: Exporte aus frueheren Laeufen, die in diesem Lauf nicht
-    # erzeugt wurden, entfernen - sonst laege z. B. eine alte RELEASED-Datei
-    # neben einem neuen Report.
-    for filename in _FILTER_EXPORT_FILES:
-        if filename not in filter_exports:
-            (output_dir / filename).unlink(missing_ok=True)
-    for filename, doc in filter_exports.items():
-        write_filter_export(output_dir / filename, doc, overwrite=True)
     if do_no_harm.is_released:
         # Ein Warnhinweis aus einem frueheren, nicht freigegebenen Lauf darf nicht
         # neben den Dateien dieses Laufs liegen bleiben.
         (output_dir / "NICHT_FREIGEGEBEN.txt").unlink(missing_ok=True)
+    publish: list[str] = []
+    for filename, doc in filter_exports.items():
+        write_filter_export(_pending(output_dir, filename), doc, overwrite=True)
+        publish.append(filename)
+    export_rew_generic_eq_txt(
+        _pending(output_dir, "rew_eq_L.txt"), filters_l, header_comment=rew_header, enabled=blocked is None
+    )
+    export_rew_generic_eq_txt(
+        _pending(output_dir, "rew_eq_R.txt"), filters_r, header_comment=rew_header, enabled=blocked is None
+    )
+    export_kefplayer_json(
+        _pending(output_dir, "kefplayer_profile.json"), filters_l, filters_r, name=profile_name,
+        blocked_reason=blocked,
+    )
+    publish += ["rew_eq_L.txt", "rew_eq_R.txt", "kefplayer_profile.json"]  # Profil zuletzt
 
-    # Befund #35: Liste der Dateien DIESES Laufs (mit SHA-256), zuletzt und atomar
-    # geschrieben. Fehlt sie oder passt ein Hash nicht, stammen die Dateien nicht
-    # aus einem vollstaendigen gemeinsamen Lauf.
-    run_files = sorted(name for name in _RUN_OUTPUT_FILES + tuple(filter_exports) if (output_dir / name).exists())
+    # Befund #35: Liste der Dateien DIESES Laufs (mit SHA-256), vor der Veroeffentlichung
+    # atomar geschrieben (Hashes der Endfassungen). Fehlt sie oder passt ein Hash nicht,
+    # stammen die Dateien nicht aus einem vollstaendigen gemeinsamen Lauf.
+    hashes = {
+        name: sha256_of(output_dir / name)
+        for name in _RUN_OUTPUT_FILES
+        if name not in publish and (output_dir / name).exists()
+    }
+    hashes.update({name: sha256_of(_pending(output_dir, name)) for name in publish})
     atomic_write_text(
         output_dir / RUN_FILES_NAME,
         json.dumps(
-            {
-                "input_sha256": (report.provenance or {}).get("input_sha256"),
-                "files": {name: sha256_of(output_dir / name) for name in run_files},
-            },
+            {"input_sha256": (report.provenance or {}).get("input_sha256"), "files": dict(sorted(hashes.items()))},
             indent=2,
             ensure_ascii=False,
         ),
     )
+    for name in publish:
+        os.replace(_pending(output_dir, name), output_dir / name)
 
     return report
 
@@ -834,6 +852,11 @@ _RUN_OUTPUT_FILES = (
 
 
 _FILTER_EXPORT_FILES = ("filter_export_kef.json", "filter_export_saxx.json")
+
+
+def _pending(output_dir: Path, name: str) -> Path:
+    """Zwischenname vor der Veroeffentlichung (Issue #162); kein Verbraucher liest ihn."""
+    return output_dir / f"{name}.pending"
 
 
 def _build_filter_exports(

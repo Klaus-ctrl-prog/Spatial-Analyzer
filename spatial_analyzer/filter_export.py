@@ -56,6 +56,7 @@ import re
 from pathlib import Path
 from typing import Any, Iterable
 
+from spatial_analyzer.atomic_io import atomic_write_text
 from spatial_analyzer.biquad_preview import PeakingFilter
 from spatial_analyzer.eq_solver import (
     CHECKED_SCOPE_LEFT_RIGHT,
@@ -471,9 +472,8 @@ def write_filter_export(path: Path | str, doc: dict[str, Any], *, overwrite: boo
     text = dumps_filter_export(doc)  # validiert vor dem Schreiben
     if p.exists() and not overwrite:
         raise FilterExportError(f"Verweigere Ueberschreiben von {p} (overwrite=True setzen).")
-    p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(text, encoding="utf-8", newline="\n")
-    return p
+    # Issue #162: atomar, damit ein Abbruch keine abgerissene Datei hinterlaesst.
+    return atomic_write_text(p, text, newline="\n")
 
 
 def load_filter_export(path: Path | str) -> dict[str, Any]:

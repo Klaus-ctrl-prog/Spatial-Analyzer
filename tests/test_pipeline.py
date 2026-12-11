@@ -639,3 +639,56 @@ def test_empty_export_with_suppressed_bass_is_not_written(tmp_path):
     assert any("nicht 'absichtlich flach'" in n for n in notes)
     out_flat = _build_filter_exports(src, inconclusive_result("test"), [], [], None, [], suppressed_bass=False)
     assert out_flat["filter_export_kef.json"]["intentional_flat"] is True
+
+
+def test_aborted_run_leaves_no_stale_release_next_to_new_report(tmp_path, monkeypatch):
+    """Issue #162: bricht ein Lauf nach dem neuen Bericht ab, liegt keine alte Freigabe mehr daneben."""
+    from spatial_analyzer import pipeline
+    from spatial_analyzer.eq_solver import NoHarmResult, NoHarmStatus
+
+    out = tmp_path / "out"
+    out.mkdir()
+    stale = ("filter_export_kef.json", "filter_export_saxx.json", "kefplayer_profile.json",
+             "rew_eq_L.txt", "rew_eq_R.txt", "run_files.json")
+    for name in stale:
+        (out / name).write_text("alt", encoding="utf-8")
+    monkeypatch.setattr(pipeline, "validate_no_harm", lambda *a, **k: NoHarmResult(NoHarmStatus.UNSAFE, "x", 4))
+
+    def boom(*a, **k):
+        raise OSError("injizierter Abbruch")
+
+    monkeypatch.setattr(pipeline, "export_kefplayer_json", boom)
+    _write_synthetic_input(tmp_path / "in.json", {"import_status": "GUELTIG"})
+    with pytest.raises(OSError, match="injizierter Abbruch"):
+        run_pipeline(tmp_path / "in.json", out)
+    assert (out / "report.json").exists()
+    assert not any((out / name).exists() for name in stale)
+
+
+def test_abort_between_export_and_publication_keeps_kefplayer_closed(tmp_path, monkeypatch):
+    """Issue #162 (Pruefpunkt Nutzer): Abbruch nach dem Export, vor der Freigabe-Veroeffentlichung.
+
+    Ein freigebender Lauf schreibt alles unter .pending und run_files.json; bricht er bei der
+    Veroeffentlichung ab, darf kein ladbares KEFplayer-Profil existieren (Profil wird zuletzt
+    veroeffentlicht)."""
+    import os as _os
+
+    from spatial_analyzer import pipeline
+    from spatial_analyzer.eq_solver import NoHarmResult, NoHarmStatus
+
+    monkeypatch.setattr(pipeline, "validate_no_harm", lambda *a, **k: NoHarmResult(NoHarmStatus.SAFE, "ok", 4))
+    real_replace = _os.replace
+
+    def replace(src, dst, *a, **k):
+        if str(src).endswith("kefplayer_profile.json.pending"):
+            raise OSError("injizierter Abbruch vor Veroeffentlichung")
+        return real_replace(src, dst, *a, **k)
+
+    monkeypatch.setattr(pipeline.os, "replace", replace)
+    _write_synthetic_input(tmp_path / "in.json", {"import_status": "GUELTIG"})
+    out = tmp_path / "out"
+    with pytest.raises(OSError, match="vor Veroeffentlichung"):
+        run_pipeline(tmp_path / "in.json", out)
+    assert (out / "run_files.json").exists()
+    assert not (out / "kefplayer_profile.json").exists()
+    assert (out / "kefplayer_profile.json.pending").exists()
