@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import numpy as np
+import pytest
 
 from spatial_analyzer.complex_response import to_complex
 from spatial_analyzer.pipeline import _build_joint_lr_data
@@ -89,17 +90,43 @@ def test_native_fr_carries_wrapped_raw_phase():
     assert "native_fr" not in _resample_channel(fr, "L", False)
 
 
-def test_linear_native_grid_falls_back_with_reason():
-    """Review #176 Befund 1: lineares REW-Raster (freqStep) nicht nativ verwenden."""
-    f = np.arange(10.0, 24000.0, 5.0)
+def test_linear_rew_grid_uses_r160_and_is_reliable():
+    """REW liefert ohne ppo ein lineares Raster (belegt b154: freqStep 0,366 Hz).
+    Kein native_fr (wuerde HF-lastige Mittel geben und die Datei aufblaehen), aber die
+    R160-Umrasterung aus dieser dichten Quelle ist verlaesslich - auch bei 25 ms."""
+    f = 20.1416015625 + 0.3662109375 * np.arange(60021)
     chans = {}
-    for ch, refl in (("l", REFL_L), ("r", REFL_R)):
-        h = _h(f, 0.0, refl)
-        fr = {"freq_hz": f, "spl_db": 20 * np.log10(np.abs(h)), "phase_deg": np.rad2deg(np.angle(h)), "smoothing": None}
+    for ch, refl, d in (("l", REFL_L, 25e-3), ("r", REFL_R, 27e-3)):
+        h = _h(f, d, refl)
+        fr = {"freq_hz": f, "spl_db": 20 * np.log10(np.abs(h)), "phase_deg": (np.rad2deg(np.angle(h)) + 180) % 360 - 180, "smoothing": None}
         chans[ch] = _resample_channel(fr, ch.upper(), True)
+        assert "native_fr" not in chans[ch]
+        assert chans[ch]["source_max_phase_step_deg"] < 45
     joint = _build_joint_lr_data([{"id": "p1", **chans}])
     assert joint.native_grid is False
-    assert "nicht logarithmisch" in joint.fallback_reason
+    assert joint.resampling_reliable is True
+    fg = joint.freq_hz
+    got = to_complex(joint.l_spl_db[0], joint.l_phase_deg[0]) + to_complex(joint.r_spl_db[0], joint.r_phase_deg[0])
+    truth = _h(fg, 25e-3, REFL_L) + _h(fg, 27e-3, REFL_R)
+    band = (fg >= 20) & (fg <= 20000) & (np.abs(truth) > 0.1)
+    assert np.max(np.abs(20 * np.log10(np.abs(got[band]) / np.abs(truth[band])))) < 0.05
+
+
+def test_coarse_source_without_native_is_flagged_unreliable():
+    positions = _positions(9e-3, 11e-3)
+    for ch in ("l", "r"):
+        del positions[0][ch]["native_fr"]
+    joint = _build_joint_lr_data(positions)
+    assert joint.native_grid is False
+    assert joint.resampling_reliable is False
+
+
+def test_grid_helpers():
+    from spatial_analyzer.grid import is_log_equidistant, max_wrapped_phase_step_deg
+    assert is_log_equidistant(10 * 2 ** (np.arange(100) / 96))
+    assert not is_log_equidistant(np.arange(1.0, 100.0))
+    assert max_wrapped_phase_step_deg(np.array([170.0, -170.0])) == pytest.approx(20.0)
+    assert max_wrapped_phase_step_deg(np.array([0.0, 90.0, 270.0])) == pytest.approx(180.0)
 
 
 def test_native_fr_not_matching_entry_falls_back():

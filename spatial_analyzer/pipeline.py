@@ -75,7 +75,7 @@ from spatial_analyzer.eq_solver import (
     validate_no_harm,
 )
 from spatial_analyzer.exporters import export_kefplayer_json, export_rew_generic_eq_txt
-from spatial_analyzer.grid import interpolate_to_grid, r160_grid
+from spatial_analyzer.grid import interpolate_to_grid, is_log_equidistant, max_wrapped_phase_step_deg, r160_grid
 from spatial_analyzer.lr_sum import compare_predicted_vs_measured, predict_complex_sum
 from spatial_analyzer.models import RoomModel
 from spatial_analyzer.provenance import analyzer_build_info, file_sha256
@@ -136,6 +136,9 @@ class JointLRData:
     # (komplexe Summe exakt an den Messpunkten); False = R160-Umrasterung.
     native_grid: bool = False
     fallback_reason: str = ""
+    # #175: True, wenn die Summe verlaesslich ist - natives Raster ODER R160 aus
+    # dichter Quelle (max. Rohphasenschritt <= MAX_SOURCE_PHASE_STEP_DEG).
+    resampling_reliable: bool = True
 
 
 def _unwrap_phase_deg(phase_deg: Any) -> np.ndarray:
@@ -209,6 +212,24 @@ def _interpolate_channel_to_common_grid(
     )
 
 
+# #175: Bis zu diesem Rohphasenschritt zwischen Nachbarpunkten ist die R160-
+# Umrasterung vor der komplexen Summe verlaesslich (belegt synthetisch: lineares
+# REW-Raster 0,37 Hz bis 50 ms Laufzeit exakt; ppo 96 mit ~180 Grad nicht).
+MAX_SOURCE_PHASE_STEP_DEG = 45.0
+
+
+def _source_phase_step_deg(entry: dict[str, Any]) -> float:
+    """Rohphasenschritt eines Eintrags: aus dem Import (`source_max_phase_step_deg`)
+    oder, ohne diese Angabe, aus dem gelieferten Raster selbst (z. B. dichte FFT-Daten)."""
+    step = entry.get("source_max_phase_step_deg")
+    if isinstance(step, (int, float)) and not isinstance(step, bool) and np.isfinite(step):
+        return float(step)
+    try:
+        return max_wrapped_phase_step_deg(np.asarray(entry["phase_deg"], dtype=np.float64))
+    except (KeyError, TypeError, ValueError):
+        return float("inf")
+
+
 def _common_native_grid(
     entries: list[dict[str, Any]],
 ) -> tuple[tuple[np.ndarray, np.ndarray, np.ndarray] | None, str]:
@@ -255,8 +276,7 @@ def _common_native_grid(
         return None, "natives REW-Raster ungueltig"
     if not ends_ok:
         return None, "natives REW-Raster passt nicht zum Frequenzgang des Eintrags"
-    ratios = freq[1:] / freq[:-1]
-    if not np.allclose(ratios, ratios[0], rtol=1e-6, atol=0.0):
+    if not is_log_equidistant(freq):
         return None, "natives REW-Raster nicht logarithmisch (z. B. linear)"
     return (freq, spl, phase), ""
 
@@ -358,6 +378,9 @@ def _build_joint_lr_data(positions: list[dict[str, Any]]) -> JointLRData:
         r_spl_db=r_spl,
         r_phase_deg=r_phase,
         fallback_reason=fallback_reason,
+        resampling_reliable=all(
+            _source_phase_step_deg(e) <= MAX_SOURCE_PHASE_STEP_DEG for e in l_entries + r_entries
+        ),
     )
 
 
@@ -676,10 +699,11 @@ def run_pipeline(input_path: str | Path, output_dir: str | Path) -> Report:
         do_no_harm = inconclusive_result(str(exc))
         notes.append(f"Do-No-Harm-Check uebersprungen: {exc} - Exporte UNGEPRUEFT / NICHT FREIGEGEBEN.")
     else:
-        if not joint_lr.native_grid:
+        if not joint_lr.resampling_reliable:
             notes.append(
-                "Do-No-Harm: L+R-Summe aus auf R160 umgerasterten Kanaelen "
-                f"({joint_lr.fallback_reason or 'natives REW-Raster nicht verwendbar'}) - "
+                "Do-No-Harm: L+R-Summe aus auf R160 umgerasterten Kanaelen mit zu grobem "
+                f"Quellraster (Rohphasenschritt > {MAX_SOURCE_PHASE_STEP_DEG:.0f} Grad; "
+                f"{joint_lr.fallback_reason or 'natives REW-Raster nicht verwendbar'}) - "
                 "oberhalb ~1 kHz rechnerisch ungesichert (#175)."
             )
         l_complex = to_complex(joint_lr.l_spl_db, joint_lr.l_phase_deg)

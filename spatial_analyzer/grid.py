@@ -115,3 +115,23 @@ def interpolate_to_grid(
 
     result = np.where(valid_mask, interpolated, np.nan)
     return result
+
+
+def is_log_equidistant(freq_hz: np.ndarray, rtol: float = 1e-6) -> bool:
+    """True, wenn `freq_hz` (streng steigend, > 0) konstante Verhaeltnisse
+    f[i+1]/f[i] hat (log-Raster wie REW `ppo`); lineare Raster -> False."""
+    f = np.asarray(freq_hz, dtype=np.float64)
+    if f.ndim != 1 or f.size < 2 or not np.all(np.isfinite(f)) or f[0] <= 0 or np.any(np.diff(f) <= 0):
+        return False
+    ratios = f[1:] / f[:-1]
+    return bool(np.allclose(ratios, ratios[0], rtol=rtol, atol=0.0))
+
+
+def max_wrapped_phase_step_deg(phase_deg: np.ndarray) -> float:
+    """Groesster Phasenschritt (Grad, gewickelt auf [0, 180]) zwischen
+    benachbarten Punkten. Nahe 180 Grad ist `np.unwrap` mehrdeutig, das
+    Raster also fuer Laufzeiten/Reflexionen zu grob (#175)."""
+    ph = np.asarray(phase_deg, dtype=np.float64)
+    if ph.size < 2:
+        return 0.0
+    return float(np.max(np.abs(np.rad2deg(np.angle(np.exp(1j * np.deg2rad(np.diff(ph))))))))
