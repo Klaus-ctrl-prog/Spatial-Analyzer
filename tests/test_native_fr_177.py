@@ -142,7 +142,10 @@ def test_pipeline_falls_back_with_reason_in_hint(tmp_path, monkeypatch, base_dat
     report, seen = _run(tmp_path, data, monkeypatch)
     native = np.asarray(base_data["positions"][0]["l"]["native_fr"]["freq_hz"])
     assert "freq_hz" in seen
-    assert seen["freq_hz"].size != native.size  # R160-Umrasterung statt nativem Raster
+    joint = pipeline._build_joint_lr_data(data["positions"])
+    assert joint.native_grid is False
+    np.testing.assert_array_equal(seen["freq_hz"], joint.freq_hz)  # R160 statt nativem Raster
+    assert seen["freq_hz"].size != native.size
     hints = _hint(report)
     assert len(hints) == 1
     assert reason in hints[0]
