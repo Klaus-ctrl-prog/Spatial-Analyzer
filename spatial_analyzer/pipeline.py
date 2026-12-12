@@ -132,6 +132,10 @@ class JointLRData:
     l_phase_deg: np.ndarray
     r_spl_db: np.ndarray
     r_phase_deg: np.ndarray
+    # #175: True, wenn L und R auf dem gemeinsamen nativen REW-Raster liegen
+    # (komplexe Summe exakt an den Messpunkten); False = R160-Umrasterung.
+    native_grid: bool = False
+    fallback_reason: str = ""
 
 
 def _unwrap_phase_deg(phase_deg: Any) -> np.ndarray:
@@ -205,6 +209,58 @@ def _interpolate_channel_to_common_grid(
     )
 
 
+def _common_native_grid(
+    entries: list[dict[str, Any]],
+) -> tuple[tuple[np.ndarray, np.ndarray, np.ndarray] | None, str]:
+    """#175: Liefert ((freq, spl[k], phase[k]), "") aus `native_fr`, wenn ALLE
+    Eintraege ein gueltiges natives Raster tragen und dieses fuer alle
+    identisch ist; sonst (None, Grund) - dann R160-Umrasterung wie bisher.
+
+    Hintergrund: Betrag und entpackte Phase linear in log f umzurastern ist
+    bei Laufzeiten/Reflexionskaemmen oberhalb ~1 kHz still falsch (rohes
+    `np.unwrap` mehrdeutig, Kammstruktur zwischen den Punkten verfehlt). An
+    den nativen Punkten ist `to_complex` dagegen exakt - die gewickelte
+    Rohphase genuegt, exp(1j*phase) ist periodisch.
+
+    Nur log-aequidistante Raster werden akzeptiert: ein lineares REW-Raster
+    (`freqStep`) wuerde die ungewichteten Mittel in `validate_no_harm`
+    (Kriterien 1 und 3) systematisch HF-lastig machen. Die Endpunkte muessen
+    zum umgerasterten Eintrag passen (gleiche Messung)."""
+    natives: list[dict[str, Any]] = [nf for e in entries if isinstance(nf := e.get("native_fr"), dict)]
+    if not natives or len(natives) != len(entries):
+        return None, "natives REW-Raster fehlt"
+    try:
+        freq = np.asarray(natives[0]["freq_hz"], dtype=np.float64)
+        spl = np.array([np.asarray(nf["spl_db"], dtype=np.float64) for nf in natives])
+        phase = np.array([np.asarray(nf["phase_deg"], dtype=np.float64) for nf in natives])
+        same = all(np.array_equal(np.asarray(nf["freq_hz"], dtype=np.float64), freq) for nf in natives)
+        ends_ok = all(
+            np.isclose(float(min(e["freq_hz"])), freq[0], rtol=1e-9)
+            and np.isclose(float(max(e["freq_hz"])), freq[-1], rtol=1e-9)
+            for e in entries
+        )
+    except (KeyError, TypeError, ValueError, IndexError):
+        return None, "natives REW-Raster ungueltig"
+    if not same:
+        return None, "native REW-Raster der Kanaele/Positionen verschieden"
+    if (
+        freq.ndim != 1
+        or freq.size < 2
+        or spl.shape != (len(natives), freq.size)
+        or phase.shape != spl.shape
+        or not (np.all(np.isfinite(freq)) and np.all(np.isfinite(spl)) and np.all(np.isfinite(phase)))
+        or freq[0] <= 0
+        or np.any(np.diff(freq) <= 0)
+    ):
+        return None, "natives REW-Raster ungueltig"
+    if not ends_ok:
+        return None, "natives REW-Raster passt nicht zum Frequenzgang des Eintrags"
+    ratios = freq[1:] / freq[:-1]
+    if not np.allclose(ratios, ratios[0], rtol=1e-6, atol=0.0):
+        return None, "natives REW-Raster nicht logarithmisch (z. B. linear)"
+    return (freq, spl, phase), ""
+
+
 def _build_joint_lr_data(positions: list[dict[str, Any]]) -> JointLRData:
     """Baut fuer die gemeinsame L/R-Summenanalyse (Do-No-Harm-
     Mehrpunktvorschau) ein EINZIGES gemeinsames R160-Frequenzraster und
@@ -259,6 +315,20 @@ def _build_joint_lr_data(positions: list[dict[str, Any]]) -> JointLRData:
     l_entries = [p["l"] for p in paired_sorted]
     r_entries = [p["r"] for p in paired_sorted]
 
+    native, fallback_reason = _common_native_grid(l_entries + r_entries)
+    if native is not None:
+        n_freq, n_spl, n_phase = native
+        n = len(paired_sorted)
+        return JointLRData(
+            position_ids=sorted_ids,
+            freq_hz=n_freq,
+            l_spl_db=n_spl[:n],
+            l_phase_deg=n_phase[:n],
+            r_spl_db=n_spl[n:],
+            r_phase_deg=n_phase[n:],
+            native_grid=True,
+        )
+
     starts = [min(e["freq_hz"]) for e in l_entries] + [min(e["freq_hz"]) for e in r_entries]
     ends = [max(e["freq_hz"]) for e in l_entries] + [max(e["freq_hz"]) for e in r_entries]
     common_start = max(starts)
@@ -287,6 +357,7 @@ def _build_joint_lr_data(positions: list[dict[str, Any]]) -> JointLRData:
         l_phase_deg=l_phase,
         r_spl_db=r_spl,
         r_phase_deg=r_phase,
+        fallback_reason=fallback_reason,
     )
 
 
@@ -605,6 +676,12 @@ def run_pipeline(input_path: str | Path, output_dir: str | Path) -> Report:
         do_no_harm = inconclusive_result(str(exc))
         notes.append(f"Do-No-Harm-Check uebersprungen: {exc} - Exporte UNGEPRUEFT / NICHT FREIGEGEBEN.")
     else:
+        if not joint_lr.native_grid:
+            notes.append(
+                "Do-No-Harm: L+R-Summe aus auf R160 umgerasterten Kanaelen "
+                f"({joint_lr.fallback_reason or 'natives REW-Raster nicht verwendbar'}) - "
+                "oberhalb ~1 kHz rechnerisch ungesichert (#175)."
+            )
         l_complex = to_complex(joint_lr.l_spl_db, joint_lr.l_phase_deg)
         r_complex = to_complex(joint_lr.r_spl_db, joint_lr.r_phase_deg)
         do_no_harm = validate_no_harm(
