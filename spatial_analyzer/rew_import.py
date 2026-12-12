@@ -56,7 +56,7 @@ from typing import Any, Protocol
 import numpy as np
 
 from spatial_analyzer.atomic_io import atomic_write_text
-from spatial_analyzer.grid import interpolate_to_grid, r160_grid
+from spatial_analyzer.grid import interpolate_to_grid, coarse_phase_energy_fraction, is_log_equidistant, r160_grid
 from spatial_analyzer import __version__
 from spatial_analyzer.provenance import file_sha256, measurement_provenance
 from spatial_analyzer.rew_client import RewApiError
@@ -347,6 +347,7 @@ def _resample_channel(fr: dict[str, Any], name: str, with_phase: bool) -> dict[s
     # gemeinsame Bereich (common_start/end) wie aus den Rohdaten.
     grid = np.unique(np.concatenate([[freq[0]], r160_grid(float(freq[0]), float(freq[-1])), [freq[-1]]]))
     phase = None
+    source_coarse = 0.0
     native_fr: dict[str, Any] | None = None
     if with_phase and fr.get("phase_deg") is not None:
         raw_phase = np.asarray(fr["phase_deg"], dtype=np.float64)
@@ -354,16 +355,22 @@ def _resample_channel(fr: dict[str, Any], name: str, with_phase: bool) -> dict[s
             raise RewImportError(f"{name}: Phase enthaelt NaN/Inf")
         unwrapped = np.rad2deg(np.unwrap(np.deg2rad(raw_phase)))
         grid, phase = _refine_for_phase(freq, unwrapped, grid, name)
-        # #175: natives REW-Raster mit gewickelter Rohphase mitliefern. Komplexe
-        # L+R-Summen werden darauf gebildet (exakt an den REW-Punkten); das
-        # Umrastern vor dem Summieren ist oberhalb ~1 kHz still falsch.
-        native_fr = {"freq_hz": freq.tolist(), "spl_db": spl.tolist(), "phase_deg": raw_phase.tolist()}
+        # #175: Energieanteil grober Rohphasenschritte - entscheidet, ob die R160-
+        # Umrasterung vor der komplexen L+R-Summe verlaesslich ist (dichte Quelle,
+        # z. B. lineares REW-Standardraster 0,37 Hz) oder nicht (grobes log-Raster).
+        source_coarse = coarse_phase_energy_fraction(spl, raw_phase)
+        # Natives Raster nur bei log-Raster mitliefern: dort ist die Summe an den
+        # REW-Punkten exakt; lineare Raster (REW ohne ppo, ~60.000 Punkte) werden
+        # nicht nativ genutzt (HF-lastige Mittel) und sind dicht genug fuer R160.
+        if is_log_equidistant(freq):
+            native_fr = {"freq_hz": freq.tolist(), "spl_db": spl.tolist(), "phase_deg": raw_phase.tolist()}
     channel: dict[str, Any] = {
         "freq_hz": grid.tolist(),
         "spl_db": interpolate_to_grid(freq, spl, grid).tolist(),
     }
     if phase is not None:
         channel["phase_deg"] = phase.tolist()
+        channel["source_coarse_phase_fraction"] = source_coarse
     if native_fr is not None:
         channel["native_fr"] = native_fr
     return channel

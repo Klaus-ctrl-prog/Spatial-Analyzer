@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import numpy as np
+import pytest
 
 from spatial_analyzer.complex_response import to_complex
 from spatial_analyzer.pipeline import _build_joint_lr_data
@@ -89,17 +90,85 @@ def test_native_fr_carries_wrapped_raw_phase():
     assert "native_fr" not in _resample_channel(fr, "L", False)
 
 
-def test_linear_native_grid_falls_back_with_reason():
-    """Review #176 Befund 1: lineares REW-Raster (freqStep) nicht nativ verwenden."""
-    f = np.arange(10.0, 24000.0, 5.0)
+def test_linear_rew_grid_uses_r160_and_is_reliable():
+    """REW liefert ohne ppo ein lineares Raster (belegt b154: freqStep 0,366 Hz).
+    Kein native_fr (wuerde HF-lastige Mittel geben und die Datei aufblaehen), aber die
+    R160-Umrasterung aus dieser dichten Quelle ist verlaesslich - auch bei 25 ms."""
+    f = 20.1416015625 + 0.3662109375 * np.arange(60021)
     chans = {}
-    for ch, refl in (("l", REFL_L), ("r", REFL_R)):
-        h = _h(f, 0.0, refl)
-        fr = {"freq_hz": f, "spl_db": 20 * np.log10(np.abs(h)), "phase_deg": np.rad2deg(np.angle(h)), "smoothing": None}
+    for ch, refl, d in (("l", REFL_L, 25e-3), ("r", REFL_R, 27e-3)):
+        h = _h(f, d, refl)
+        fr = {"freq_hz": f, "spl_db": 20 * np.log10(np.abs(h)), "phase_deg": (np.rad2deg(np.angle(h)) + 180) % 360 - 180, "smoothing": None}
         chans[ch] = _resample_channel(fr, ch.upper(), True)
+        assert "native_fr" not in chans[ch]
+        assert chans[ch]["source_coarse_phase_fraction"] <= 0.01
     joint = _build_joint_lr_data([{"id": "p1", **chans}])
     assert joint.native_grid is False
-    assert "nicht logarithmisch" in joint.fallback_reason
+    assert joint.resampling_reliable is True
+    fg = joint.freq_hz
+    got = to_complex(joint.l_spl_db[0], joint.l_phase_deg[0]) + to_complex(joint.r_spl_db[0], joint.r_phase_deg[0])
+    truth = _h(fg, 25e-3, REFL_L) + _h(fg, 27e-3, REFL_R)
+    band = (fg >= 20) & (fg <= 20000) & (np.abs(truth) > 0.1)
+    assert np.max(np.abs(20 * np.log10(np.abs(got[band]) / np.abs(truth[band])))) < 0.05
+
+
+def test_coarse_source_without_native_is_flagged_unreliable():
+    positions = _positions(9e-3, 11e-3)
+    for ch in ("l", "r"):
+        del positions[0][ch]["native_fr"]
+    joint = _build_joint_lr_data(positions)
+    assert joint.native_grid is False
+    assert joint.resampling_reliable is False
+
+
+def test_grid_helpers():
+    from spatial_analyzer.grid import coarse_phase_energy_fraction, is_log_equidistant
+    assert is_log_equidistant(10 * 2 ** (np.arange(100) / 96))
+    assert not is_log_equidistant(np.arange(1.0, 100.0))
+    # Sprung 180 Grad bei winzigem Betrag (Nullstelle) zaehlt kaum, bei vollem Betrag voll
+    spl = np.array([0.0, 0.0, -80.0, 0.0, 0.0])
+    ph = np.array([0.0, 1.0, 181.0, 2.0, 3.0])
+    assert coarse_phase_energy_fraction(spl, ph) < 1e-6
+    assert coarse_phase_energy_fraction(np.zeros(3), np.array([0.0, 170.0, 340.0])) == pytest.approx(1.0)
+
+
+def _linear_dense_channel(rng, ch: str, n_refl: int, noise_db: float) -> dict:
+    """Echtes REW-Standardraster (linear 0,366 Hz) mit vielen Reflexionen und Rauschen."""
+    f = 20.1416015625 + 0.3662109375 * np.arange(60021)
+    w = 2 * np.pi * f
+    h = np.exp(-1j * w * 4e-3)
+    for _ in range(n_refl):
+        h = h + rng.uniform(0.1, 0.8) * np.exp(-1j * w * (4e-3 + rng.uniform(6e-3, 50e-3)))
+    h = h + 10 ** (noise_db / 20) * (rng.standard_normal(f.size) + 1j * rng.standard_normal(f.size))
+    fr = {"freq_hz": f, "spl_db": 20 * np.log10(np.abs(h)), "phase_deg": np.rad2deg(np.angle(h)), "smoothing": None}
+    return _resample_channel(fr, ch, True)
+
+
+@pytest.mark.parametrize("n_refl", [3, 10, 30])
+def test_real_like_dense_grid_with_comb_nulls_is_not_false_alarm(n_refl):
+    """Review #178 Befund 1: Kammnullstellen/Rauschen duerfen keinen Fehlalarm ausloesen."""
+    rng = np.random.default_rng(n_refl)
+    pos = [{"id": "p1", "l": _linear_dense_channel(rng, "L", n_refl, -80.0), "r": _linear_dense_channel(rng, "R", n_refl, -80.0)}]
+    joint = _build_joint_lr_data(pos)
+    assert joint.resampling_reliable is True
+
+
+def test_entry_without_source_info_and_coarse_grid_is_unknown():
+    """Review #178 Befund 3: alte JSONs (R160-verfeinerte Phase, keine Importangabe) -> unzuverlaessig."""
+    positions = _positions(9e-3, 11e-3)
+    for ch in ("l", "r"):
+        del positions[0][ch]["native_fr"]
+        del positions[0][ch]["source_coarse_phase_fraction"]
+    joint = _build_joint_lr_data(positions)
+    assert joint.resampling_reliable is False
+
+
+def test_mixed_dense_and_coarse_is_unreliable():
+    rng = np.random.default_rng(1)
+    coarse = _positions(9e-3, 11e-3)[0]["r"]
+    del coarse["native_fr"]
+    joint = _build_joint_lr_data([{"id": "p1", "l": _linear_dense_channel(rng, "L", 3, -80.0), "r": coarse}])
+    assert joint.resampling_reliable is False
 
 
 def test_native_fr_not_matching_entry_falls_back():
