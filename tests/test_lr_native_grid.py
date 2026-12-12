@@ -87,3 +87,44 @@ def test_native_fr_carries_wrapped_raw_phase():
     assert np.array_equal(ch["native_fr"]["freq_hz"], fr["freq_hz"])
     assert np.array_equal(ch["native_fr"]["phase_deg"], fr["phase_deg"])
     assert "native_fr" not in _resample_channel(fr, "L", False)
+
+
+def test_linear_native_grid_falls_back_with_reason():
+    """Review #176 Befund 1: lineares REW-Raster (freqStep) nicht nativ verwenden."""
+    f = np.arange(10.0, 24000.0, 5.0)
+    chans = {}
+    for ch, refl in (("l", REFL_L), ("r", REFL_R)):
+        h = _h(f, 0.0, refl)
+        fr = {"freq_hz": f, "spl_db": 20 * np.log10(np.abs(h)), "phase_deg": np.rad2deg(np.angle(h)), "smoothing": None}
+        chans[ch] = _resample_channel(fr, ch.upper(), True)
+    joint = _build_joint_lr_data([{"id": "p1", **chans}])
+    assert joint.native_grid is False
+    assert "nicht logarithmisch" in joint.fallback_reason
+
+
+def test_native_fr_not_matching_entry_falls_back():
+    """Review #176 Befund 2: native_fr muss zum Eintrag passen (Endpunkte)."""
+    positions = _positions(0.0, 0.0)
+    other = _resample_channel(_rew_fr(0.0, REFL_L, f0=13.7), "L", True)["native_fr"]
+    positions[0]["l"]["native_fr"] = other
+    positions[0]["r"]["native_fr"] = _resample_channel(_rew_fr(0.0, REFL_R, f0=13.7), "R", True)["native_fr"]
+    joint = _build_joint_lr_data(positions)
+    assert joint.native_grid is False
+    assert "passt nicht" in joint.fallback_reason
+
+
+def test_row_assignment_multi_position_unsorted_ids():
+    """Review #176 Befund 6: Zeile i in L und R gehoert zu position_ids[i]."""
+    delays = {"zz": (1e-3, 2e-3), "aa": (6e-3, 4e-3), "mm": (0.0, 9e-3)}
+    positions = [
+        {"id": pid, "l": _resample_channel(_rew_fr(dl, REFL_L), "L", True), "r": _resample_channel(_rew_fr(dr, REFL_R), "R", True)}
+        for pid, (dl, dr) in delays.items()
+    ]
+    joint = _build_joint_lr_data(positions)
+    assert joint.native_grid is True
+    assert joint.position_ids == ["aa", "mm", "zz"]
+    f = joint.freq_hz
+    for i, pid in enumerate(joint.position_ids):
+        dl, dr = delays[pid]
+        np.testing.assert_allclose(to_complex(joint.l_spl_db[i], joint.l_phase_deg[i]), _h(f, dl, REFL_L), rtol=1e-9, atol=1e-12)
+        np.testing.assert_allclose(to_complex(joint.r_spl_db[i], joint.r_phase_deg[i]), _h(f, dr, REFL_R), rtol=1e-9, atol=1e-12)
