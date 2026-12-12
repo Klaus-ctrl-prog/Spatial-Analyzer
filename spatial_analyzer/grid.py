@@ -127,11 +127,23 @@ def is_log_equidistant(freq_hz: np.ndarray, rtol: float = 1e-6) -> bool:
     return bool(np.allclose(ratios, ratios[0], rtol=rtol, atol=0.0))
 
 
-def max_wrapped_phase_step_deg(phase_deg: np.ndarray) -> float:
-    """Groesster Phasenschritt (Grad, gewickelt auf [0, 180]) zwischen
-    benachbarten Punkten. Nahe 180 Grad ist `np.unwrap` mehrdeutig, das
-    Raster also fuer Laufzeiten/Reflexionen zu grob (#175)."""
+def coarse_phase_energy_fraction(spl_db: np.ndarray, phase_deg: np.ndarray, step_limit_deg: float = 45.0) -> float:
+    """Energieanteil der Rasterintervalle, in denen sich die (gewickelte) Phase
+    zwischen Nachbarpunkten um mehr als `step_limit_deg` dreht (#175).
+
+    Gewicht je Intervall = min(|H_i|^2, |H_i+1|^2): Schmale, tiefe Kammnull-
+    stellen und Rauschen dort (Phasensprung ~180 Grad bei winzigem Betrag)
+    tragen praktisch nichts bei; grobes Raster in Bereichen mit Energie
+    (Aliasing beim Entpacken) dagegen voll. Ein Schritt von 360+x Grad
+    erscheint als x - Unterabtastung sehr grosser Laufzeiten (Grenze bei
+    45 Grad: tau ~ 45 / (360 * df), z. B. ~0,34 s bei df = 0,366 Hz) wird
+    nicht erkannt."""
+    a = np.asarray(spl_db, dtype=np.float64)
     ph = np.asarray(phase_deg, dtype=np.float64)
-    if ph.size < 2:
-        return 0.0
-    return float(np.max(np.abs(np.rad2deg(np.angle(np.exp(1j * np.deg2rad(np.diff(ph))))))))
+    if a.size < 2 or a.shape != ph.shape or not (np.all(np.isfinite(a)) and np.all(np.isfinite(ph))):
+        return 1.0
+    p = 10 ** ((a - np.max(a)) / 10)
+    w = np.minimum(p[1:], p[:-1])
+    step = np.abs(np.rad2deg(np.angle(np.exp(1j * np.deg2rad(np.diff(ph))))))
+    total = float(np.sum(w))
+    return float(np.sum(w[step > step_limit_deg]) / total) if total > 0 else 1.0

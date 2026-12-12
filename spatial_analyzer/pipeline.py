@@ -75,7 +75,7 @@ from spatial_analyzer.eq_solver import (
     validate_no_harm,
 )
 from spatial_analyzer.exporters import export_kefplayer_json, export_rew_generic_eq_txt
-from spatial_analyzer.grid import interpolate_to_grid, is_log_equidistant, max_wrapped_phase_step_deg, r160_grid
+from spatial_analyzer.grid import interpolate_to_grid, coarse_phase_energy_fraction, is_log_equidistant, r160_grid
 from spatial_analyzer.lr_sum import compare_predicted_vs_measured, predict_complex_sum
 from spatial_analyzer.models import RoomModel
 from spatial_analyzer.provenance import analyzer_build_info, file_sha256
@@ -137,7 +137,7 @@ class JointLRData:
     native_grid: bool = False
     fallback_reason: str = ""
     # #175: True, wenn die Summe verlaesslich ist - natives Raster ODER R160 aus
-    # dichter Quelle (max. Rohphasenschritt <= MAX_SOURCE_PHASE_STEP_DEG).
+    # dichter Quelle (Energieanteil grober Rohphasenschritte <= MAX_COARSE_PHASE_FRACTION).
     resampling_reliable: bool = True
 
 
@@ -212,20 +212,31 @@ def _interpolate_channel_to_common_grid(
     )
 
 
-# #175: Bis zu diesem Rohphasenschritt zwischen Nachbarpunkten ist die R160-
-# Umrasterung vor der komplexen Summe verlaesslich (belegt synthetisch: lineares
-# REW-Raster 0,37 Hz bis 50 ms Laufzeit exakt; ppo 96 mit ~180 Grad nicht).
-MAX_SOURCE_PHASE_STEP_DEG = 45.0
+# #175: Rohphasenschritte ueber 45 Grad zwischen Nachbarpunkten gelten als grob
+# (Entpacken nahe der Mehrdeutigkeit). Die R160-Umrasterung vor der komplexen
+# Summe gilt als verlaesslich, wenn solche Schritte hoechstens 1 % der Energie
+# tragen (Kammnullstellen/Rauschen zaehlen kaum, siehe
+# grid.coarse_phase_energy_fraction). Belegt synthetisch: lineares REW-Raster
+# 0,37 Hz bis 50 ms exakt; ppo 96 mit Laufzeit/Reflexionen nicht.
+MAX_COARSE_PHASE_FRACTION = 0.01
+# Ohne Importangabe wird das gelieferte Raster nur bewertet, wenn es dicht ist
+# (medianer Punktabstand < 1 Hz, z. B. FFT-Daten); sonst (z. B. alte JSONs mit
+# bereits auf R160 verfeinerter Phase) ist die Quelle unbekannt -> unzuverlaessig.
+MAX_MEDIAN_STEP_HZ_WITHOUT_SOURCE_INFO = 1.0
 
 
-def _source_phase_step_deg(entry: dict[str, Any]) -> float:
-    """Rohphasenschritt eines Eintrags: aus dem Import (`source_max_phase_step_deg`)
-    oder, ohne diese Angabe, aus dem gelieferten Raster selbst (z. B. dichte FFT-Daten)."""
-    step = entry.get("source_max_phase_step_deg")
-    if isinstance(step, (int, float)) and not isinstance(step, bool) and np.isfinite(step):
-        return float(step)
+def _source_coarse_fraction(entry: dict[str, Any]) -> float:
+    """Energieanteil grober Rohphasenschritte eines Eintrags (inf = unbekannt)."""
+    frac = entry.get("source_coarse_phase_fraction")
+    if isinstance(frac, (int, float)) and not isinstance(frac, bool) and np.isfinite(frac):
+        return float(frac)
     try:
-        return max_wrapped_phase_step_deg(np.asarray(entry["phase_deg"], dtype=np.float64))
+        freq = np.asarray(entry["freq_hz"], dtype=np.float64)
+        if freq.size < 2 or not float(np.median(np.diff(freq))) < MAX_MEDIAN_STEP_HZ_WITHOUT_SOURCE_INFO:
+            return float("inf")
+        return coarse_phase_energy_fraction(
+            np.asarray(entry["spl_db"], dtype=np.float64), np.asarray(entry["phase_deg"], dtype=np.float64)
+        )
     except (KeyError, TypeError, ValueError):
         return float("inf")
 
@@ -379,7 +390,7 @@ def _build_joint_lr_data(positions: list[dict[str, Any]]) -> JointLRData:
         r_phase_deg=r_phase,
         fallback_reason=fallback_reason,
         resampling_reliable=all(
-            _source_phase_step_deg(e) <= MAX_SOURCE_PHASE_STEP_DEG for e in l_entries + r_entries
+            _source_coarse_fraction(e) <= MAX_COARSE_PHASE_FRACTION for e in l_entries + r_entries
         ),
     )
 
@@ -701,8 +712,9 @@ def run_pipeline(input_path: str | Path, output_dir: str | Path) -> Report:
     else:
         if not joint_lr.resampling_reliable:
             notes.append(
-                "Do-No-Harm: L+R-Summe aus auf R160 umgerasterten Kanaelen mit zu grobem "
-                f"Quellraster (Rohphasenschritt > {MAX_SOURCE_PHASE_STEP_DEG:.0f} Grad; "
+                "Do-No-Harm: L+R-Summe aus auf R160 umgerasterten Kanaelen mit zu grobem oder "
+                "unbekanntem Quellraster (Rohphasenschritte > 45 Grad in mehr als "
+                f"{MAX_COARSE_PHASE_FRACTION:.0%} der Energie; "
                 f"{joint_lr.fallback_reason or 'natives REW-Raster nicht verwendbar'}) - "
                 "oberhalb ~1 kHz rechnerisch ungesichert (#175)."
             )

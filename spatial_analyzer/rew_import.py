@@ -56,7 +56,7 @@ from typing import Any, Protocol
 import numpy as np
 
 from spatial_analyzer.atomic_io import atomic_write_text
-from spatial_analyzer.grid import interpolate_to_grid, is_log_equidistant, max_wrapped_phase_step_deg, r160_grid
+from spatial_analyzer.grid import interpolate_to_grid, coarse_phase_energy_fraction, is_log_equidistant, r160_grid
 from spatial_analyzer import __version__
 from spatial_analyzer.provenance import file_sha256, measurement_provenance
 from spatial_analyzer.rew_client import RewApiError
@@ -347,7 +347,7 @@ def _resample_channel(fr: dict[str, Any], name: str, with_phase: bool) -> dict[s
     # gemeinsame Bereich (common_start/end) wie aus den Rohdaten.
     grid = np.unique(np.concatenate([[freq[0]], r160_grid(float(freq[0]), float(freq[-1])), [freq[-1]]]))
     phase = None
-    source_step = 0.0
+    source_coarse = 0.0
     native_fr: dict[str, Any] | None = None
     if with_phase and fr.get("phase_deg") is not None:
         raw_phase = np.asarray(fr["phase_deg"], dtype=np.float64)
@@ -355,10 +355,10 @@ def _resample_channel(fr: dict[str, Any], name: str, with_phase: bool) -> dict[s
             raise RewImportError(f"{name}: Phase enthaelt NaN/Inf")
         unwrapped = np.rad2deg(np.unwrap(np.deg2rad(raw_phase)))
         grid, phase = _refine_for_phase(freq, unwrapped, grid, name)
-        # #175: Groesster Rohphasenschritt - entscheidet, ob die R160-Umrasterung
-        # vor der komplexen L+R-Summe verlaesslich ist (dichte Quelle, z. B. das
-        # lineare REW-Standardraster 0,37 Hz) oder nicht (grobes log-Raster).
-        source_step = max_wrapped_phase_step_deg(raw_phase)
+        # #175: Energieanteil grober Rohphasenschritte - entscheidet, ob die R160-
+        # Umrasterung vor der komplexen L+R-Summe verlaesslich ist (dichte Quelle,
+        # z. B. lineares REW-Standardraster 0,37 Hz) oder nicht (grobes log-Raster).
+        source_coarse = coarse_phase_energy_fraction(spl, raw_phase)
         # Natives Raster nur bei log-Raster mitliefern: dort ist die Summe an den
         # REW-Punkten exakt; lineare Raster (REW ohne ppo, ~60.000 Punkte) werden
         # nicht nativ genutzt (HF-lastige Mittel) und sind dicht genug fuer R160.
@@ -370,8 +370,7 @@ def _resample_channel(fr: dict[str, Any], name: str, with_phase: bool) -> dict[s
     }
     if phase is not None:
         channel["phase_deg"] = phase.tolist()
-    if phase is not None:
-        channel["source_max_phase_step_deg"] = source_step
+        channel["source_coarse_phase_fraction"] = source_coarse
     if native_fr is not None:
         channel["native_fr"] = native_fr
     return channel
