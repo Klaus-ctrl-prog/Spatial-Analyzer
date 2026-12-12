@@ -134,7 +134,9 @@ class Report:
                 "bass_eq_ausgesetzt": self.bass_eq_suspended,
                 "hinweis": (
                     "Diagnose, kein Filtervorschlag (Entscheidung A, #144): Ueberhoehung gegen die "
-                    "Zielkurve im Energiemittel; meets_cut_rules ist keine Freigabe und kein Nutzennachweis."
+                    "Zielkurve im Energiemittel; meets_cut_rules ist keine Freigabe und kein Nutzennachweis. "
+                    + MODE_LABEL_NOTE
+                    + ("" if self.lr_sum_check is not None else " " + CHANNEL_ONLY_NOTE)
                 ),
                 "befunde_l": [_finding_to_dict(f) for f in (self.bass_findings_l or [])],
                 "befunde_r": [_finding_to_dict(f) for f in (self.bass_findings_r or [])],
@@ -166,7 +168,22 @@ class Report:
 
 RELEASED_TEXT = (
     "FREIGEGEBEN (SAFE) - Do-No-Harm-Pruefung bestanden; Vorhersage aus Messdaten, "
-    "nicht am Geraet bestaetigt"
+    "nicht am Geraet bestaetigt. Geltungsbereich (#169): geprueft an den Messpositionen und im "
+    "Gesamtband; nicht abgedeckt sind Schaden nur im Bass-Raummittel und schmalbandiger Schaden"
+)
+
+# Issue #169 (R7): Wortlaut der Diagnose - Messung, Modell und Deutung getrennt.
+MODE_LABEL_NOTE = (
+    "Kandidaten, nicht bestaetigt. Befunde stammen aus dem Positionsmittel (Energiemittel) und koennen "
+    "an einzelnen Positionen anders ausfallen. Etiketten: mode_candidate = liegt innerhalb +-2 Hz einer "
+    "axialen Mode aus den eingegebenen Raummassen (Zufallstreffer etwa 14 %), kein Nachweis; "
+    "mode_candidate_unmodeled / comb_filter_candidate / unclassified = Einordnung aus den Messdaten, "
+    "kein Nachweis einer Raummode. Abklingpruefung: kann eine Mode nicht widerlegen (nur ja oder "
+    "unbekannt) und hat daher kein Beweisgewicht."
+)
+CHANNEL_ONLY_NOTE = (
+    "Ohne reale L+R-Messung gelten alle Aussagen nur je Kanal (L und R einzeln), "
+    "nicht fuer die Summe L+R."
 )
 
 
@@ -246,20 +263,20 @@ def render_html(report: Report) -> str:
 
     if report.mode_confirmations_l is None or report.mode_confirmations_r is None:
         mode_sections_html = (
-            "<h2>Modellannahmen: Bestaetigte Modenkandidaten</h2>"
+            "<h2>Modellannahmen: Modenkandidaten (nicht bestaetigt)</h2>"
             '<div class="model-banner">Alle Werte in diesem Abschnitt sind Modellbewertungen '
-            "(raeumliche Konsistenz + Abklinganalyse), keine direkten Messwerte.</div>"
-            "<table><tr><th>Frequenz</th><th>Klassifikation</th><th>Abkling-bestaetigt</th><th>Q</th></tr>"
+            f"(raeumliche Konsistenz + Abklinganalyse), keine direkten Messwerte. {e(MODE_LABEL_NOTE)}</div>"
+            "<table><tr><th>Frequenz</th><th>Klassifikation</th><th>Abklingpruefung (ohne Beweisgewicht)</th><th>Q</th></tr>"
             f"{mode_rows(report.mode_confirmations)}</table>"
         )
     else:
         mode_sections_html = (
-            "<h2>Modellannahmen: Bestaetigte Modenkandidaten L</h2>"
-            '<div class="model-banner">Kanalgetrennte Modellbewertungen, keine direkten Messwerte.</div>'
-            "<table><tr><th>Frequenz</th><th>Klassifikation</th><th>Abkling-bestaetigt</th><th>Q</th></tr>"
+            "<h2>Modellannahmen: Modenkandidaten L (nicht bestaetigt)</h2>"
+            f'<div class="model-banner">Kanalgetrennte Modellbewertungen, keine direkten Messwerte. {e(MODE_LABEL_NOTE)}</div>'
+            "<table><tr><th>Frequenz</th><th>Klassifikation</th><th>Abklingpruefung (ohne Beweisgewicht)</th><th>Q</th></tr>"
             f"{mode_rows(report.mode_confirmations_l)}</table>"
-            "<h2>Modellannahmen: Bestaetigte Modenkandidaten R</h2>"
-            "<table><tr><th>Frequenz</th><th>Klassifikation</th><th>Abkling-bestaetigt</th><th>Q</th></tr>"
+            "<h2>Modellannahmen: Modenkandidaten R (nicht bestaetigt)</h2>"
+            "<table><tr><th>Frequenz</th><th>Klassifikation</th><th>Abklingpruefung (ohne Beweisgewicht)</th><th>Q</th></tr>"
             f"{mode_rows(report.mode_confirmations_r)}</table>"
         )
 
@@ -275,11 +292,13 @@ def render_html(report: Report) -> str:
 
     bass_head = (
         "<tr><th>Frequenz</th><th>Ueberhoehung</th><th>Klassifikation</th>"
-        "<th>Abkling-bestaetigt</th><th>erfuellt Cut-Regeln</th><th>Raeumliche Abdeckung</th></tr>"
+        "<th>Abklingpruefung (ohne Beweisgewicht)</th><th>erfuellt Cut-Regeln</th><th>Raeumliche Abdeckung</th></tr>"
     )
     bass_html = (
         '<div class="model-banner">Bass-EQ ausgesetzt (Entscheidung A, #144): Diese Befunde sind Diagnose, '
-        "kein Filtervorschlag. Die EQ-Tabellen unten enthalten keine Modenband-Filter.</div>"
+        "kein Filtervorschlag. Die EQ-Tabellen unten enthalten keine Modenband-Filter. "
+        "Ueberhoehung = Modellwert (Energiemittel minus Zielkurve), kein direkter Messwert. "
+        f"{e(MODE_LABEL_NOTE)}</div>"
         if report.bass_eq_suspended
         else ""
     ) + (
@@ -329,7 +348,10 @@ def render_html(report: Report) -> str:
         else ""
     )
     if lr is None:
-        lr_html = "<p><em>Keine reale L+R-Summenmessung (<code>lr</code> an sofa_mitte) mitgegeben.</em></p>"
+        lr_html = (
+            "<p><em>Keine reale L+R-Summenmessung (<code>lr</code> an sofa_mitte) mitgegeben.</em> "
+            f"<strong>{e(CHANNEL_ONLY_NOTE)}</strong></p>"
+        )
     elif "band_hz" not in lr:
         lr_html = (
             f"<p><strong>Status: {e(str(lr.get('status')))}</strong> - {e(str(lr.get('grund', '')))}{integ_html}</p>"

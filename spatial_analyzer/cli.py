@@ -16,7 +16,7 @@ from pathlib import Path
 
 from spatial_analyzer.compare import run_compare
 from spatial_analyzer.pipeline import run_pipeline
-from spatial_analyzer.reporting import release_banner
+from spatial_analyzer.reporting import CHANNEL_ONLY_NOTE, release_banner
 from spatial_analyzer.validator import has_errors, validate_file
 
 
@@ -312,11 +312,13 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Report geschrieben nach: {args.output_dir}")
         # Issue #164: eindeutige Statuszeile (Bericht und CLI zeigen denselben Freigabestatus).
         print(f"Freigabe: {release_banner(report.do_no_harm)[1]}")
-        print(f"Modenkandidaten gefunden: {len(report.mode_confirmations)}")
+        print(f"Modenkandidaten gefunden (nicht bestaetigt): {len(report.mode_confirmations)}")
         print(f"EQ-Vorschlaege L: {len(report.eq_proposals_l)}, R: {len(report.eq_proposals_r)}")
         n_bass = len(report.bass_findings_l or []) + len(report.bass_findings_r or [])
         if report.bass_eq_suspended:
             print(f"Bassbefunde (Diagnose, Bass-EQ ausgesetzt): {n_bass}")
+        if report.lr_sum_check is None:
+            print(f"Hinweis: {CHANNEL_ONLY_NOTE}")
         for note in report.notes:
             print(f"Hinweis: {note}")
         return 0
