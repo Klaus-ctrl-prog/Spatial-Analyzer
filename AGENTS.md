@@ -87,6 +87,7 @@
 ## 4. Fachliche Architektur-Grenzen
 
 ### 4.1 `Spatial-Analyzer`
+- **Saxx-Phasenvorschlag ausgesetzt (12.12.2026, Nutzerentscheidung):** `pipeline.SAXX_PHASE_PROPOSAL_ENABLED = False`. `optimize_phase_only` nimmt eine konstante Phasendrehung an. Wohnzimmer-Messungen zeigen, dass der Saxx-Regler wie eine Verzögerung wirkt (Nennphase bei ~125 Hz; Doku-Repo Bassdiagnose 05.12., Phasenmodell 07.12.). Ist der Schalter aus, gibt es keinen Vorschlag und kein `filter_export_saxx.json`, nur einen Hinweis im Bericht. `sub_optimizer.py` und das Gate bleiben unverändert. Wieder einschalten nur mit einem validierten Gerätemodell (Kontrollinstanz H-I, März).
 - **Feature-Freeze (README):** Bis reale Messdaten vorliegen (siehe Abschnitt 0), keine neuen Zusatz-Features im gehärteten Kern (z. B. Web-UIs, Audio-Player, eigenständige Offline-Utilities).
 - **Einmal messen, getrennt adaptieren (`filter_export.json`):** Akustik- und EQ-Berechnung ausschließlich im Kern. Geräte-Adapter unter `spatial_analyzer/adapters/` übersetzen und validieren nur.
 - **Filtertrennung:** KEF-L/R-Satellitenfilter (`eq_proposals_l/r`) dürfen niemals auf den Subwoofer exportiert werden.

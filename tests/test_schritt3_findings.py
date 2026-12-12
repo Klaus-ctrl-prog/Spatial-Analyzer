@@ -132,7 +132,8 @@ def test_crossovers_added_after_release_invalidate_document():
         is_device_released(tampered)
 
 
-def test_pipeline_saxx_export_never_carries_kef_safe(tmp_path):
+def test_pipeline_saxx_export_never_carries_kef_safe(tmp_path, monkeypatch):
+    monkeypatch.setattr("spatial_analyzer.pipeline.SAXX_PHASE_PROPOSAL_ENABLED", True)  # Vorschlag sonst ausgesetzt
     positions = [_synthetic_position_with_sub(f"p{i}") for i in range(4)]
     (tmp_path / "in.json").write_text(json.dumps({"positions": positions}), encoding="utf-8")
     run_pipeline(tmp_path / "in.json", tmp_path / "out")

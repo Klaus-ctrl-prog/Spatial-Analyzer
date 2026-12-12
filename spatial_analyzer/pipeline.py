@@ -86,6 +86,15 @@ from spatial_analyzer.sub_optimizer import optimize_phase_only
 from spatial_analyzer.target_curve import TargetCurveConfig, absolute_target_db
 
 MODE_BAND_HZ = (20.0, 200.0)
+# Saxx-Phasenvorschlag (optimize_phase_only) ausgesetzt (12.12.2026, Nutzerentscheidung): Das Modell
+# "konstante Phasendrehung" ist durch Wohnzimmer-Messungen widerlegt - der Saxx-Regler wirkt
+# verzoegerungsaehnlich (Nennphase bei ~125 Hz; Doku-Repo Bassdiagnose 05.12., Phasenmodell 07.12.).
+# Aus: kein Vorschlag, kein filter_export_saxx.json. sub_optimizer.py bleibt unveraendert.
+SAXX_PHASE_PROPOSAL_ENABLED = False
+SAXX_PHASE_SUSPENDED_NOTE = (
+    "Saxx-Phasenvorschlag ausgesetzt: Das Modell (konstante Phasendrehung) ist durch Messungen widerlegt, "
+    "der Saxx-Phasenregler wirkt verzoegerungsaehnlich. Kein Saxx-Export."
+)
 REFERENCE_BAND_HZ = (400.0, 2000.0)
 # Issue #160: nur dieser Importstatus erlaubt eine Geraetefreigabe.
 IMPORT_STATUS_VALID = "GUELTIG"
@@ -707,10 +716,13 @@ def run_pipeline(input_path: str | Path, output_dir: str | Path) -> Report:
                     sub_result = optimize_sub(sub_data.freq_hz, h_lr, h_sub, target_sum)
                 except ValueError as exc:
                     notes.append(f"Subwoofer-Optimierung uebersprungen: {exc}")
-                try:
-                    sub_result_saxx = optimize_phase_only(sub_data.freq_hz, h_lr, h_sub, target_sum)
-                except ValueError as exc:
-                    notes.append(f"Saxx-Phasenoptimierung uebersprungen: {exc}")
+                if not SAXX_PHASE_PROPOSAL_ENABLED:
+                    notes.append(SAXX_PHASE_SUSPENDED_NOTE)
+                else:
+                    try:
+                        sub_result_saxx = optimize_phase_only(sub_data.freq_hz, h_lr, h_sub, target_sum)
+                    except ValueError as exc:
+                        notes.append(f"Saxx-Phasenoptimierung uebersprungen: {exc}")
                 if sub_result_saxx is not None:
                     notes.append(
                         "Saxx-Vorschlag ohne Delay (Phase in 45-Grad-Stufen): "
