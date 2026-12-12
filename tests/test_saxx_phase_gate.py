@@ -61,6 +61,25 @@ def _write(path, positions):
     path.write_text(json.dumps({"room_dimensions_m": [5.7, 3.72, 2.4], "positions": positions}), encoding="utf-8")
 
 
+def test_saxx_phase_proposal_suspended_by_default(tmp_path):
+    """12.12.2026: Phasenmodell widerlegt -> standardmaessig kein Vorschlag und kein Saxx-Export."""
+    import spatial_analyzer.pipeline as pl
+
+    assert pl.SAXX_PHASE_PROPOSAL_ENABLED is False
+    _write(tmp_path / "in.json", [_synthetic_position_with_sub(f"p{i}") for i in range(4)])
+    report = run_pipeline(tmp_path / "in.json", tmp_path / "out")
+    assert not (tmp_path / "out" / "filter_export_saxx.json").exists()
+    assert pl.SAXX_PHASE_SUSPENDED_NOTE in report.notes
+    assert not any(n.startswith("Saxx-Vorschlag ohne Delay") for n in report.notes)
+
+
+@pytest.fixture
+def saxx_vorschlag_an(monkeypatch):
+    """Exportmechanik weiter testen, obwohl der Vorschlag standardmaessig ausgesetzt ist."""
+    monkeypatch.setattr("spatial_analyzer.pipeline.SAXX_PHASE_PROPOSAL_ENABLED", True)
+
+
+@pytest.mark.usefixtures("saxx_vorschlag_an")
 class TestPipelineFilterExport:
     def test_with_sub_writes_blocked_saxx_export_and_cli_preview(self, tmp_path, capsys):
         _write(tmp_path / "in.json", [_synthetic_position_with_sub(f"p{i}") for i in range(4)])
