@@ -226,8 +226,8 @@ def _common_native_grid(
     (`freqStep`) wuerde die ungewichteten Mittel in `validate_no_harm`
     (Kriterien 1 und 3) systematisch HF-lastig machen. Die Endpunkte muessen
     zum umgerasterten Eintrag passen (gleiche Messung)."""
-    natives = [e.get("native_fr") for e in entries]
-    if not natives or not all(isinstance(nf, dict) for nf in natives):
+    natives: list[dict[str, Any]] = [nf for e in entries if isinstance(nf := e.get("native_fr"), dict)]
+    if not natives or len(natives) != len(entries):
         return None, "natives REW-Raster fehlt"
     try:
         freq = np.asarray(natives[0]["freq_hz"], dtype=np.float64)
