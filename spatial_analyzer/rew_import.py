@@ -359,6 +359,14 @@ def _resample_channel(fr: dict[str, Any], name: str, with_phase: bool) -> dict[s
     }
     if phase is not None:
         channel["phase_deg"] = phase.tolist()
+        # #175: natives REW-Raster mit gewickelter Rohphase mitliefern. Komplexe
+        # L+R-Summen werden darauf gebildet (exakt an den REW-Punkten); das
+        # Umrastern vor dem Summieren ist oberhalb ~1 kHz still falsch.
+        channel["native_fr"] = {
+            "freq_hz": freq.tolist(),
+            "spl_db": spl.tolist(),
+            "phase_deg": raw_phase.tolist(),
+        }
     return channel
 
 
