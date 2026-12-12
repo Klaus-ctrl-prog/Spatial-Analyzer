@@ -16,7 +16,7 @@ from pathlib import Path
 
 from spatial_analyzer.compare import run_compare
 from spatial_analyzer.pipeline import run_pipeline
-from spatial_analyzer.reporting import CHANNEL_ONLY_NOTE, release_banner
+from spatial_analyzer.reporting import channel_scope_note, release_banner
 from spatial_analyzer.validator import has_errors, validate_file
 
 
@@ -317,8 +317,7 @@ def main(argv: list[str] | None = None) -> int:
         n_bass = len(report.bass_findings_l or []) + len(report.bass_findings_r or [])
         if report.bass_eq_suspended:
             print(f"Bassbefunde (Diagnose, Bass-EQ ausgesetzt): {n_bass}")
-        if report.lr_sum_check is None:
-            print(f"Hinweis: {CHANNEL_ONLY_NOTE}")
+        print(f"Hinweis: {channel_scope_note(report.lr_sum_check)}")
         for note in report.notes:
             print(f"Hinweis: {note}")
         return 0

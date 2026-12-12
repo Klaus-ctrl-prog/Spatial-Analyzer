@@ -136,7 +136,8 @@ class Report:
                     "Diagnose, kein Filtervorschlag (Entscheidung A, #144): Ueberhoehung gegen die "
                     "Zielkurve im Energiemittel; meets_cut_rules ist keine Freigabe und kein Nutzennachweis. "
                     + MODE_LABEL_NOTE
-                    + ("" if self.lr_sum_check is not None else " " + CHANNEL_ONLY_NOTE)
+                    + " "
+                    + channel_scope_note(self.lr_sum_check)
                 ),
                 "befunde_l": [_finding_to_dict(f) for f in (self.bass_findings_l or [])],
                 "befunde_r": [_finding_to_dict(f) for f in (self.bass_findings_r or [])],
@@ -168,23 +169,36 @@ class Report:
 
 RELEASED_TEXT = (
     "FREIGEGEBEN (SAFE) - Do-No-Harm-Pruefung bestanden; Vorhersage aus Messdaten, "
-    "nicht am Geraet bestaetigt. Geltungsbereich (#169): geprueft an den Messpositionen und im "
-    "Gesamtband; nicht abgedeckt sind Schaden nur im Bass-Raummittel und schmalbandiger Schaden"
+    "nicht am Geraet bestaetigt. Geltungsbereich (#169): geprueft an {n} Messpositionen, je Band "
+    "und im Gesamtband; nicht abgedeckt sind Schaden nur im Bass-Raummittel und schmalbandiger Schaden"
 )
 
 # Issue #169 (R7): Wortlaut der Diagnose - Messung, Modell und Deutung getrennt.
 MODE_LABEL_NOTE = (
     "Kandidaten, nicht bestaetigt. Befunde stammen aus dem Positionsmittel (Energiemittel) und koennen "
-    "an einzelnen Positionen anders ausfallen. Etiketten: mode_candidate = liegt innerhalb +-2 Hz einer "
-    "axialen Mode aus den eingegebenen Raummassen (Zufallstreffer etwa 14 %), kein Nachweis; "
-    "mode_candidate_unmodeled / comb_filter_candidate / unclassified = Einordnung aus den Messdaten, "
-    "kein Nachweis einer Raummode. Abklingpruefung: kann eine Mode nicht widerlegen (nur ja oder "
-    "unbekannt) und hat daher kein Beweisgewicht."
+    "an einzelnen Positionen anders ausfallen. Etiketten: mode_candidate = raeumlich konsistenter "
+    "Kandidat, der zusaetzlich innerhalb +-2 Hz einer axialen Mode aus den eingegebenen Raummassen "
+    "liegt; das trifft auch zufaellig zu (Kontrollinstanz D4: etwa 14 % des Bands 30-200 Hz, "
+    "abhaengig von den Raummassen) und ist kein Nachweis; mode_candidate_unmodeled / "
+    "comb_filter_candidate / unclassified = Einordnung aus den Messdaten, kein Nachweis einer "
+    "Raummode. Abklingpruefung: hat kein Beweisgewicht; sie ergab in Pruefdaten fast nur ja oder "
+    "unbekannt, und auch ein nein widerlegt eine Mode nicht belastbar."
 )
 CHANNEL_ONLY_NOTE = (
-    "Ohne reale L+R-Messung gelten alle Aussagen nur je Kanal (L und R einzeln), "
+    "Ohne bewertete reale L+R-Messung gelten alle Aussagen nur je Kanal (L und R einzeln), "
     "nicht fuer die Summe L+R."
 )
+LR_CHECKED_NOTE = (
+    "Befunde und Filter gelten je Kanal; die Summe L+R ist nur im Konsistenz-Check "
+    "(Vorhersage gegen reale L+R-Messung, siehe dort) geprueft."
+)
+
+
+def channel_scope_note(lr_sum_check: dict[str, Any] | None) -> str:
+    """#169 (W5): Kanalbezug der Aussagen; ohne ausgewertete L+R-Messung immer 'nur je Kanal'."""
+    if isinstance(lr_sum_check, dict) and "band_hz" in lr_sum_check:
+        return LR_CHECKED_NOTE
+    return CHANNEL_ONLY_NOTE
 
 
 def release_banner(result: NoHarmResult | None) -> tuple[str, str]:
@@ -194,7 +208,7 @@ def release_banner(result: NoHarmResult | None) -> tuple[str, str]:
         return "release-inconclusive", "UNGEPRUEFT / NICHT FREIGEGEBEN (Do-No-Harm-Pruefung nicht durchgefuehrt)"
     if result.status is NoHarmStatus.SAFE:
         # Issue #164: Freigabe ist eine Vorhersage aus Messdaten, keine Geraetebestaetigung.
-        return "release-safe", RELEASED_TEXT
+        return "release-safe", RELEASED_TEXT.format(n=result.n_positions)
     if result.status is NoHarmStatus.UNSAFE:
         return "release-unsafe", "NICHT FREIGEGEBEN / UNSAFE - Schaden erkannt: " + result.reason
     return "release-inconclusive", "UNGEPRUEFT / NICHT FREIGEGEBEN (INCONCLUSIVE): " + result.reason
@@ -349,8 +363,7 @@ def render_html(report: Report) -> str:
     )
     if lr is None:
         lr_html = (
-            "<p><em>Keine reale L+R-Summenmessung (<code>lr</code> an sofa_mitte) mitgegeben.</em> "
-            f"<strong>{e(CHANNEL_ONLY_NOTE)}</strong></p>"
+            "<p><em>Keine reale L+R-Summenmessung (<code>lr</code> an sofa_mitte) mitgegeben.</em></p>"
         )
     elif "band_hz" not in lr:
         lr_html = (
@@ -411,6 +424,7 @@ Gewichtung, kein gemessener oder abgeleiteter Wert.</div>
 
 <h2>Konsistenzpruefung: L+R-Summe (dritte Pruefebene)</h2>
 {lr_html}
+<p><strong>{e(channel_scope_note(lr))}</strong></p>
 
 <h2>Diagnose Bass (Modenband)</h2>
 {bass_html}
