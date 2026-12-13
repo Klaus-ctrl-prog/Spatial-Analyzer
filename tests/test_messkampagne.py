@@ -40,6 +40,10 @@ class FakeRew:
             "/measure/timing/reference/looback-cal/merge": False,
             "/audio/java/ref-output-channel": {"channel": "L"},
             "/measure/timing/reference/acoustic/trim": 0.0,
+            "/audio/java/format": {"inputBits": 16, "outputBits": 16},
+            "/audio/input-distortion-compensation-polynomial": {"compensations": {"2": {"polyCoefficients": [1.0], "polyPhases": [0.0]}}},
+            "/audio/output-distortion-compensation-polynomial": {"compensations": {"48000": {"polyCoefficients": [1.0], "polyPhases": [0.0]}}},
+            "/audio/java/input-channel": {"channel": 2},
         }
         self.gesperrt = {p for p in self.s if p.startswith("/measure/")}
 
@@ -225,3 +229,17 @@ def test_ohne_timing_referenz_nicht_bereit():
                         ausgabe=lambda _: None, max_versuche=1)
     assert not v.bereit
     assert [e.name for e in v.ergebnisse if e.status == "offen"] == ["Timing-Referenz akustisch"]
+
+
+def test_verzerrungskompensation_muss_neutral_sein_und_checkliste_wird_protokolliert():
+    from spatial_analyzer.messkampagne import windows_checkliste
+    rew = FakeRew()
+    rew.s["/measure/protection-options"]["dBSPLLimit"] = 85
+    rew.s["/measure/level"] = {"value": -12.0, "unit": "dBFS"}
+    rew.s["/audio/input-distortion-compensation-polynomial"] = {"compensations": {"2": {"polyCoefficients": [1.0, 0.01], "polyPhases": [0.0, 0.0]}}}
+    with RewWorkspace(rew, warte_s=0) as ws:
+        v = vorbereiten(ws, sollzustand("Lautsprecher A", "Mic X", None), eingabe=lambda _: "",
+                        ausgabe=lambda _: None, max_versuche=1)
+        windows_checkliste(ws, eingabe=lambda _: "", ausgabe=lambda _: None)
+    assert [e.name for e in v.ergebnisse if e.status == "offen"] == ["Keine Eingangs-Verzerrungskompensation"]
+    assert any(e["schritt"] == "checkliste_ausserhalb_rew" for e in ws.protokoll)

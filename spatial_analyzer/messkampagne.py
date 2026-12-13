@@ -153,6 +153,11 @@ def optionen_soll(kanal: str, ref_kanal: str, timing: str) -> list[Pruefpunkt]:
         ("Kein Zeitversatz", "/measure/timing/offset", 0.0, "Im Messen-Fenster > Timing: Versatz 0."),
         ("Loopback-Kal nicht mischen", "/measure/timing/reference/looback-cal/merge", False,
          "Im Messen-Fenster > Timing: Loopback-Kalibrierung zusammenfuehren aus."),
+        ("Bittiefe mindestens 16 Bit", "/audio/java/format", None, "Einstellungen > Soundkarte: Bittiefe 16 oder 24 Bit."),
+        ("Keine Eingangs-Verzerrungskompensation", "/audio/input-distortion-compensation-polynomial", None,
+         "Einstellungen > Verzerrung: Eingangs-Kompensation zuruecksetzen (neutral)."),
+        ("Keine Ausgangs-Verzerrungskompensation", "/audio/output-distortion-compensation-polynomial", None,
+         "Einstellungen > Verzerrung: Ausgangs-Kompensation zuruecksetzen (neutral)."),
     ]
     if timing == "Acoustic":
         p += [
@@ -161,6 +166,15 @@ def optionen_soll(kanal: str, ref_kanal: str, timing: str) -> list[Pruefpunkt]:
             ("Akustische Referenz ohne Trimmung", "/measure/timing/reference/acoustic/trim", 0.0,
              "Im Messen-Fenster > Timing-Referenz: Trimmung 0."),
         ]
+    def neutral(v: Any) -> bool:
+        komp = (v or {}).get("compensations")
+        return isinstance(komp, dict) and all(
+            list(k.get("polyCoefficients", [])) == [1.0] and list(k.get("polyPhases", [0.0])) in ([0.0], [])
+            for k in komp.values())
+
+    def bittiefe(v: Any) -> bool:
+        return int((v or {}).get("inputBits", 0)) >= 16 and int((v or {}).get("outputBits", 0)) >= 16
+
     def ohne_ausgangskal(v: Any) -> bool:
         return not (((v or {}).get("calData") or {}).get("calFilePath"))
 
@@ -169,9 +183,35 @@ def optionen_soll(kanal: str, ref_kanal: str, timing: str) -> list[Pruefpunkt]:
 
     erg = []
     for name, pfad, soll, anweisung in p:
-        pr = {"/audio/output-cal": ohne_ausgangskal, "/audio/input-cal": eingangskal_einfach}.get(pfad) or _gleich_wert(soll)
+        pr = {"/audio/output-cal": ohne_ausgangskal, "/audio/input-cal": eingangskal_einfach,
+              "/audio/input-distortion-compensation-polynomial": neutral,
+              "/audio/output-distortion-compensation-polynomial": neutral,
+              "/audio/java/format": bittiefe}.get(pfad) or _gleich_wert(soll)
         erg.append(Pruefpunkt(name, pfad, pr, anweisung, beschreibe=lambda v: f"{v!r}"[:80]))
+    erg.append(Pruefpunkt("Mikrofon-Kanal", "/audio/java/input-channel", lambda v: isinstance(v, dict) and "channel" in v,
+                          "Einstellungen > Soundkarte: Eingangskanal waehlen.",
+                          hinweis_wenn_ok="Ob der Mikrofon-Kanal stimmt, zeigt erst die erste Messung (kommt der Ton an?)."))
     return erg
+
+
+#: Nicht ueber REW lesbar (Windows/Geraet/Raum): einmal je Lauf ansagen und bestaetigen lassen.
+#: Ob es passt, zeigt indirekt die erste Messung (Rauschabstand, Uebersteuerungs-Abbruch).
+WINDOWS_CHECKLISTE = (
+    "Windows: Mikrofon-Lautstaerke hoch (80-100 %) - Einstellungen > System > Sound > Eingabe.",
+    "Windows: Audioverbesserungen und Rauschunterdrueckung fuer das Mikrofon AUS (gleiche Stelle, Eingabegeraet).",
+    "Lautsprecher: normale Unterhaltungslautstaerke, waehrend der Kampagne nicht mehr verstellen.",
+    "Keine anderen Programme mit Ton (Musik, Videos), Benachrichtigungstoene aus.",
+    "Raum ruhig: Fenster zu, Fernseher, Lueftung und Geraete mit Geraeusch aus.",
+)
+
+
+def windows_checkliste(ws: RewWorkspace, eingabe: Callable[[str], str] = input,
+                       ausgabe: Callable[[str], None] = print) -> None:
+    ausgabe("Ausserhalb von REW (kann Spatial nicht lesen) - bitte einmal pruefen:")
+    for i, punkt in enumerate(WINDOWS_CHECKLISTE, 1):
+        ausgabe(f"  {i}. {punkt}")
+    eingabe("Alles erledigt? Enter druecken. ")
+    ws._log("checkliste_ausserhalb_rew", punkte=list(WINDOWS_CHECKLISTE), bestaetigt=True)
 
 
 #: Begruendung: Bluetooth- und USB-Latenz schwankt; ohne Timing-Referenz sind Laufzeiten zwischen
@@ -514,6 +554,7 @@ def main(argv: list[str] | None = None) -> int:
     with RewWorkspace(http_transport(a.url)) as ws:
         if not vorbereiten(ws, punkte).bereit:
             return 2
+        windows_checkliste(ws)
         if not a.kalibrierdatei:
             print("HINWEIS Ohne kalibriertes Messmikrofon wirkt die 85-dB-Grenze nicht verlaesslich: "
                   "Lautsprecher auf normale Unterhaltungslautstaerke stellen, nicht lauter.")
