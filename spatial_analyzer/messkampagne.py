@@ -233,7 +233,7 @@ def _win_fenster(titel_anfang: str) -> int:
     user32 = ctypes.windll.user32  # type: ignore[attr-defined]
     gefunden: list[int] = []
 
-    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)  # pyright: ignore[reportAttributeAccessIssue]  # nur Windows
     def je_fenster(hwnd: int, _: int) -> bool:
         if user32.IsWindowVisible(hwnd):
             n = user32.GetWindowTextLengthW(hwnd)
