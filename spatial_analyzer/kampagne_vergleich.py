@@ -64,6 +64,13 @@ def _grundlage(bericht: dict[str, Any]) -> set[str]:
     return werte
 
 
+def _bereichsraster(aw: dict[str, Any]) -> tuple[Any, ...]:
+    """Bereiche mit Grenzen plus Bezugsband; Berichte vor 14.12.2026 fuehren kein Bezugsband
+    (Stufe 3 hatte seit Beginn nur 500 Hz-2 kHz), dafuer gilt BEZUG_HZ."""
+    return (tuple((x.get("bereich"), x.get("von_hz"), x.get("bis_hz")) for x in aw.get("bereiche", [])),
+            tuple(aw.get("bezug_hz") or BEZUG_HZ))
+
+
 def _mittel(werte: list[Any]) -> float:
     zahlen = [float(w) for w in werte if w is not None and math.isfinite(float(w))]
     return sum(zahlen) / len(zahlen) if zahlen and len(zahlen) == len(werte) else float("nan")
@@ -82,6 +89,8 @@ def pruefe_vergleichbarkeit(a: dict[str, Any], b: dict[str, Any]) -> tuple[list[
         return gruende, hinweise
     if aa.get("art") != ab.get("art"):
         gruende.append(f"Verschiedene Art: {aa.get('art')} gegen {ab.get('art')}.")
+    if _bereichsraster(aa) != _bereichsraster(ab):
+        gruende.append("Frequenzbereiche oder Bezugsband unterscheiden sich - Auswertungen verschieden definiert.")
     if a.get("kalibrierdatei") != b.get("kalibrierdatei"):
         gruende.append("Verschiedene Kalibrierdatei - Mikrofon oder Kalibrierung gewechselt.")
     ga, gb = _grundlage(a), _grundlage(b)
@@ -126,15 +135,14 @@ def vergleiche(a: dict[str, Any], b: dict[str, Any], name_a: str = "vorher", nam
         return erg
     bb = {x["bereich"]: x for x in b["auswertung"]["bereiche"]}
     for ba in a["auswertung"]["bereiche"]:
-        bn = bb.get(ba["bereich"])
-        if bn is None:
-            continue
+        bn = bb[ba["bereich"]]  # gleiche Bereiche geprueft
         delta = _mittel(bn["relativpegel_db"]) - _mittel(ba["relativpegel_db"])
         sa, sb = ba.get("streuung_db"), bn.get("streuung_db")
-        if not math.isfinite(delta) or sa is None or sb is None:
-            schwelle, urteil = float("nan"), "keine Daten"
+        nd = abs(null_delta.get(ba["bereich"], float("nan"))) if erg.nullvergleich else 0.0
+        if not math.isfinite(delta) or sa is None or sb is None or not math.isfinite(nd):
+            schwelle, urteil = float("nan"), "keine Daten"  # auch: Nullvergleich ohne Wert (fail-closed)
         else:
-            schwelle = max(float(sa), float(sb), MINDEST_AENDERUNG_DB, abs(null_delta.get(ba["bereich"], 0.0)))
+            schwelle = max(float(sa), float(sb), MINDEST_AENDERUNG_DB, nd)
             if abs(delta) <= schwelle:
                 urteil = "keine belegte Änderung"
             else:

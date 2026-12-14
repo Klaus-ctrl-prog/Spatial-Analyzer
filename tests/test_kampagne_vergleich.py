@@ -117,3 +117,30 @@ def test_als_json_ohne_nan():
     v = kv.vergleiche(bericht(gleich()), bericht(rel))
     assert {b["bereich"]: b["urteil"] for b in v.bereiche}["Brillanz"] == "keine Daten"
     json.dumps(kv.als_json(v), allow_nan=False)
+
+
+def test_nullvergleich_mit_luecke_fail_closed():
+    null_b = gleich()
+    null_b["Bass"] = [None, 1.0, 1.0]
+    nachher = gleich()
+    nachher["Bass"] = [x + 2.0 for x in nachher["Bass"]]
+    v = kv.vergleiche(bericht(gleich()), bericht(nachher), null=(bericht(gleich()), bericht(null_b), "n"))
+    assert {b["bereich"]: b["urteil"] for b in v.bereiche}["Bass"] == "keine Daten"
+
+
+def test_bereichsgrenzen_oder_fehlender_bereich_sperren():
+    anders = bericht(gleich())
+    anders["auswertung"]["bereiche"][0]["von_hz"] = 5.0
+    kurz = bericht(gleich())
+    kurz["auswertung"]["bereiche"].pop()
+    bezug = bericht(gleich())
+    bezug["auswertung"]["bezug_hz"] = [400.0, 2000.0]
+    for b in (anders, kurz, bezug):
+        v = kv.vergleiche(bericht(gleich()), b)
+        assert not v.vergleichbar and any("Frequenzbereiche" in g for g in v.gruende)
+
+
+def test_bezugsband_alt_gleich_neu():
+    neu = bericht(gleich())
+    neu["auswertung"]["bezug_hz"] = list(kv.BEZUG_HZ)
+    assert kv.vergleiche(bericht(gleich()), neu).vergleichbar
