@@ -198,7 +198,8 @@
 - **Feste Lautstärke:** Die erste Position dient als Pegelprobe. Ab der ersten guten Messung rät Spatial nie mehr „lauter stellen“, sondern Ruhe herstellen und wiederholen oder neu starten. Vorher stand der Rat mitten in der Kampagne im Widerspruch zur Checkliste und hätte die Vergleichbarkeit zerstört.
 - **Messung vor Enter:** Misst der Nutzer in REW, während Spatial noch auf das Enter der Checkliste wartet, kommt eine Warnung: Diese Messungen zählen nicht und bleiben unverändert in REW.
 - **Fenster:** REW und Spatial werden gleich nach dem Verbindungsaufbau nebeneinander angeordnet, nicht erst nach der Checkliste.
-- **Strg+C:** Abbruch mit kurzer Meldung und Exit 130 statt Traceback; der Workspace setzt seine Einstellungen beim Verlassen zurück.
+- **Strg+C:** Abbruch mit kurzer Meldung und Exit 130 statt Traceback. Der Workspace setzt seine Einstellungen beim Verlassen zurück. Die Meldung sagt nur, was das Protokoll belegt: zurückgesetzt, unvollständig (mit Fehlern) oder Abbruch vor dem Aufräumen (in REW prüfen).
+- **Knappe Pegelprobe:** Ist die erste gute Messung knapp, nennt Spatial die letzte Gelegenheit zum Lauterstellen (Strg+C, lauter, neu starten).
 
 ## 4. Dein konkreter Start-Auftrag für Phase 1
 Bitte richte jetzt das Repository `Klaus-ctrl-prog/Spatial-Analyzer` sauber ein und setze **Phase 1** um:

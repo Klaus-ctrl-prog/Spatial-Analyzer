@@ -324,3 +324,49 @@ def test_strg_c_ohne_traceback(monkeypatch, capsys):
     monkeypatch.setattr(mk, "warte_auf_rew", abbruch)
     assert mk.main(["--ausgang", "A", "--eingang", "B"]) == 130
     assert "Abgebrochen mit Strg+C" in capsys.readouterr().out
+
+
+def test_strg_c_im_arbeitsbereich_setzt_zurueck_und_meldet_belegt():
+    from spatial_analyzer.messkampagne import abbruch_meldung
+    rew = FakeRew()
+    rew.s["/measure/protection-options"]["dBSPLLimit"] = 85
+    rew.s["/measure/level"] = {"value": -12.0, "unit": "dBFS"}
+    vorher = rew.s["/audio/samplerate"]
+    ws = RewWorkspace(rew, warte_s=0)
+    try:
+        with ws:
+            vorbereiten(ws, sollzustand("Lautsprecher A", "Mic X", None), eingabe=lambda _: "",
+                        ausgabe=lambda _: None, max_versuche=1)
+            assert rew.s["/audio/samplerate"] != vorher  # Spatial hat 48 kHz gesetzt
+            raise KeyboardInterrupt
+    except KeyboardInterrupt:
+        pass
+    assert rew.s["/audio/samplerate"] == vorher
+    assert any(e["schritt"] == "wiederhergestellt" and e["ok"] for e in ws.protokoll)
+    assert "zurückgesetzt" in abbruch_meldung(ws.protokoll)
+
+
+def test_abbruch_meldung_behauptet_nur_belegtes():
+    from spatial_analyzer.messkampagne import abbruch_meldung
+    assert "bevor Spatial fertig aufräumen" in abbruch_meldung([{"schritt": "start"}])
+    m = abbruch_meldung([{"schritt": "ende", "fehler": ["wiederherstellen /x: Ruecklesen weicht ab"]}])
+    assert "UNVOLLSTÄNDIG" in m and "/x" in m and "zurückgesetzt;" not in m
+
+
+def test_kaum_an_bei_fester_lautstaerke_behaelt_geraetehinweis():
+    from spatial_analyzer.messkampagne import _rat_bei_fester_lautstaerke
+    g = _rat_bei_fester_lautstaerke(["Ton kommt kaum an (8.0 dB, nötig 20.0 dB). -> Lautsprecher deutlich lauter"])[0]
+    assert "Bluetooth" in g and "NICHT verstellen" in g and "deutlich lauter" not in g
+
+
+def test_checkliste_ohne_lesbare_liste_keine_warnung():
+    from spatial_analyzer.messkampagne import windows_checkliste
+    rew, call = _fake_mit_liste()
+    texte: list[str] = []
+    with RewWorkspace(call, warte_s=0) as ws:
+        def kaputt():
+            raise RuntimeError("REW antwortet nicht")
+        ws._liste = kaputt  # type: ignore[method-assign]
+        windows_checkliste(ws, eingabe=lambda _: "", ausgabe=texte.append)
+        del ws._liste
+    assert not any("ACHTUNG" in t for t in texte)
