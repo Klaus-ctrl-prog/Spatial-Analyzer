@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from spatial_analyzer.sub_optimizer import ObjectiveWeights, optimize, optimize_phase_only
+from spatial_analyzer.sub_optimizer import ObjectiveWeights, _search_grid, optimize, optimize_phase_only
 
 
 def _constant_complex(value_db, n_freqs, phase_deg=0.0):
@@ -464,3 +464,19 @@ class TestUngueltigeSuchraster:
         freq, h_lr, h_sub, target = self._daten()
         r = optimize(freq, h_lr, h_sub, target, gain_range_db=(0.0, 0.0), delay_range_ms=(0.0, 0.0))
         assert np.isfinite(r.best_score) and r.best_gain_db == 0.0 and r.best_delay_ms == 0.0
+
+    # Befund Astra 19.12.: np.arange-Raster lag mit einem Punkt ueber der Obergrenze.
+    @pytest.mark.parametrize("rng, step, erwartet", [
+        ((0.0, 0.8), 1.0, [0.0]),
+        ((0.0, 1.0), 0.1, [round(0.1 * i, 10) for i in range(11)]),
+        ((-6.0, 6.0), 0.5, [-6.0 + 0.5 * i for i in range(25)]),
+        ((0.0, 0.25), 0.1, [0.0, 0.1, 0.2]),
+    ])
+    def test_raster_bleibt_in_grenzen(self, rng, step, erwartet):
+        grid = _search_grid("gain", rng, step)
+        assert grid.min() >= rng[0] and grid.max() <= rng[1]
+        np.testing.assert_allclose(grid, erwartet, atol=1e-12)
+
+    def test_raster_zu_gross(self):
+        with pytest.raises(ValueError, match="zu gross"):
+            _search_grid("gain", (0.0, 1.0), 1e-9)

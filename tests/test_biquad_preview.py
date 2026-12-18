@@ -178,6 +178,12 @@ class TestNichtEndlicheParameter:
         with pytest.raises(ValueError, match="gain_db"):
             PeakingFilter("lowshelf", 100.0, 1e5, 0.7).sos(48000.0)
 
+    @pytest.mark.parametrize("typ", ["peq", "lowshelf", "highshelf"])
+    def test_gain_unterlauf_ist_valueerror(self, typ):
+        # Befund Astra 19.12.: gain_db=-20000 ergab A=0 und ZeroDivisionError statt ValueError.
+        with pytest.raises(ValueError, match="gain_db"):
+            PeakingFilter(typ, 100.0, -20000.0, 1.0).sos(48000.0)
+
     def test_gueltiger_filter_bleibt(self):
         sos = PeakingFilter("peq", 100.0, -3.0, 2.0).sos(48000.0)
         assert np.all(np.isfinite(sos))

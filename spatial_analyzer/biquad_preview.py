@@ -78,6 +78,9 @@ class PeakingFilter:
             A = 10.0 ** (self.gain_db / 40.0)
         except OverflowError:
             raise ValueError(f"gain_db {self.gain_db} ausserhalb des darstellbaren Bereichs") from None
+        if A == 0.0:
+            # Befund Astra 19.12.: gain_db=-20000 unterlaeuft A auf 0 -> ZeroDivisionError in alpha / A.
+            raise ValueError(f"gain_db {self.gain_db} ausserhalb des darstellbaren Bereichs (Unterlauf)")
         t = self.type
         if t == "peq":
             b0, b1, b2 = 1 + alpha * A, -2 * cosw, 1 - alpha * A
@@ -104,6 +107,8 @@ class PeakingFilter:
             a0 = (A + 1) - (A - 1) * cosw + s
             a1 = 2 * ((A - 1) - (A + 1) * cosw)
             a2 = (A + 1) - (A - 1) * cosw - s
+        if a0 == 0.0:
+            raise ValueError(f"Biquad-Normierung a0 = 0 ({self!r}, fs={fs})")
         sos = np.array([[b0 / a0, b1 / a0, b2 / a0, 1.0, a1 / a0, a2 / a0]])
         if not np.all(np.isfinite(sos)):
             raise ValueError(f"Biquad-Koeffizienten nicht endlich ({self!r}, fs={fs})")

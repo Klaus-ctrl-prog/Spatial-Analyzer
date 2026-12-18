@@ -57,6 +57,9 @@ DEFAULT_TARGET_WEIGHT = 0.7
 DEFAULT_SPATIAL_WEIGHT = 0.3
 
 
+_MAX_GRID_POINTS = 1_000_000
+
+
 def _search_grid(name: str, value_range: tuple[float, float], step: float) -> np.ndarray:
     """Suchraster [lo, hi] mit Schrittweite step; ungueltige Angaben sind ein Fehler.
 
@@ -75,9 +78,14 @@ def _search_grid(name: str, value_range: tuple[float, float], step: float) -> np
         raise ValueError(f"{name}: Schrittweite muss positiv sein, war {step}")
     if lo > hi:
         raise ValueError(f"{name}: untere Grenze {lo} groesser als obere {hi}")
-    grid = np.arange(lo, hi + step / 2, step)
-    if grid.size == 0:  # pragma: no cover - nach den Pruefungen oben nicht erreichbar
-        raise ValueError(f"{name}: leeres Suchraster")
+    # Befund Astra 19.12.: np.arange(lo, hi + step / 2, step) lieferte fuer (0, 0.8) mit
+    # step 1 das Raster [0, 1] - ein Punkt ueber der Obergrenze. Deshalb Punktzahl explizit
+    # bestimmen und Rundungsueberschuss am letzten Punkt auf hi begrenzen.
+    n_steps = (hi - lo) / step
+    if not np.isfinite(n_steps) or n_steps > _MAX_GRID_POINTS:
+        raise ValueError(f"{name}: Suchraster zu gross ({n_steps:.3g} Schritte)")
+    n = int(np.floor(n_steps + 1e-9)) + 1
+    grid = np.minimum(lo + step * np.arange(n, dtype=np.float64), hi)
     return grid
 
 
