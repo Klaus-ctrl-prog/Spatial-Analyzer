@@ -65,11 +65,8 @@ class RoomModel:
             ("speed_of_sound_m_s", self.speed_of_sound_m_s),
         ):
             # bool ist eine int-Unterklasse (True == 1): nicht als Raummass zulassen.
-            if isinstance(value, (bool, np.bool_)) or not isinstance(value, (int, float, np.integer, np.floating)):
-                raise ValueError(f"{name} muss eine Zahl sein, war {value!r}")
-            # `nan <= 0` ist False: NaN/Inf ausdruecklich vor der Vorzeichenpruefung.
-            if not np.isfinite(value):
-                raise ValueError(f"{name} muss endlich sein, war {value}")
+            # `nan <= 0` ist False: NaN/Inf/Ueberlauf ausdruecklich vor der Vorzeichenpruefung.
+            value = require_finite_number(value, name)
             if value <= 0:
                 raise ValueError(f"{name} muss positiv sein, war {value}")
 
@@ -99,12 +96,18 @@ def require_finite_number(value: Any, name: str) -> float:
 
     Fuer Zeit- und Massangaben, die direkt in Rechnungen eingehen (z. B. `start_time_s`):
     `float(True)` = 1.0 und `float("0.1")` = 0.1 duerfen nicht still als Wert gelten.
+    Ein Integer ausserhalb des float-Bereichs (z. B. 10**400 aus JSON) gilt als nicht
+    endlich, statt mit OverflowError/TypeError abzubrechen.
     """
     if isinstance(value, (bool, np.bool_)) or not isinstance(value, (int, float, np.integer, np.floating)):
-        raise ValueError(f"{name} fehlt oder ist keine Zahl (war {value!r})")
-    if not np.isfinite(value):
+        raise ValueError(f"{name} muss eine Zahl sein (war {value!r})")
+    try:
+        number = float(value)
+    except OverflowError:
+        raise ValueError(f"{name} muss endlich sein (ausserhalb des float-Bereichs)") from None
+    if not np.isfinite(number):
         raise ValueError(f"{name} muss endlich sein, war {value}")
-    return float(value)
+    return number
 
 
 @dataclass
@@ -144,11 +147,7 @@ class FrequencyGrid:
         # Befund Astra 18.12.: `nan > x` ist False, NaN/Inf/bool passierten sonst die
         # Reihenfolgepruefung (NaN -> leere Gueltigkeitsmaske, Inf -> keine Grenze).
         for name in ("valid_start_hz", "valid_end_hz"):
-            value = getattr(self, name)
-            if isinstance(value, (bool, np.bool_)) or not isinstance(value, (int, float, np.integer, np.floating)):
-                raise ValueError(f"{name} muss eine Zahl sein, war {value!r}")
-            if not np.isfinite(value):
-                raise ValueError(f"{name} muss endlich sein, war {value}")
+            setattr(self, name, require_finite_number(getattr(self, name), name))
         if self.valid_start_hz > self.valid_end_hz:
             raise ValueError("valid_start_hz darf nicht > valid_end_hz sein")
 

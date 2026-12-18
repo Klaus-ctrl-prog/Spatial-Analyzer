@@ -47,7 +47,16 @@ class ValidationIssue:
 
 
 def _is_number(x: Any) -> bool:
-    return isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)
+    return isinstance(x, (int, float)) and not isinstance(x, bool) and _finite(x)
+
+
+def _finite(x: Any) -> bool:
+    """math.isfinite ohne Abbruch: ein JSON-Integer ausserhalb des float-Bereichs
+    (z. B. 10**400) wirft dort OverflowError und gilt hier als nicht endlich."""
+    try:
+        return math.isfinite(x)
+    except OverflowError:
+        return False
 
 
 def _strict_floats(values: Any) -> list[float]:
@@ -58,7 +67,9 @@ def _strict_floats(values: Any) -> list[float]:
     """
     if not all(isinstance(x, (int, float)) and not isinstance(x, bool) for x in values):
         raise TypeError("nicht-numerischer Wert (bool/str)")
-    return [float(x) for x in values]
+    # Nicht darstellbare Integer werden zu inf und landen im regulaeren NaN/Inf-Fehlerpfad,
+    # statt validate_input mit OverflowError abzubrechen (Befund Astra PR #244).
+    return [float(x) if _finite(x) else float("inf") for x in values]
 
 
 def _check_native_fr(prefix: str, channel: dict[str, Any]) -> list[ValidationIssue]:
@@ -151,7 +162,7 @@ def _check_channel(
         elif not all(isinstance(x, (int, float)) and not isinstance(x, bool) for x in phase):
             # Befund #46: Strings/None/bool frueh melden, nicht erst bei der Konvertierung.
             issues.append(ValidationIssue("error", f"{prefix}.phase_deg", "enthaelt nicht-numerische Werte"))
-        elif not all(math.isfinite(x) for x in phase):
+        elif not all(_finite(x) for x in phase):
             issues.append(ValidationIssue("error", f"{prefix}.phase_deg", "enthaelt NaN/Inf"))
 
     issues.extend(_check_native_fr(prefix, channel))
@@ -245,7 +256,7 @@ def _check_channel(
                         "enthaelt nicht-numerische Werte",
                     )
                 )
-            elif not all(math.isfinite(x) for x in samples):
+            elif not all(_finite(x) for x in samples):
                 issues.append(ValidationIssue("error", f"{prefix}.impulse_response.samples", "enthaelt NaN/Inf"))
             # start_time_s ist optional; wenn angegeben, geht es als Zeitbezug in Rechnungen ein
             # (t=0-Index, Laufzeitvergleich) und muss eine endliche Zahl sein (kein bool/str).
@@ -259,7 +270,7 @@ def _check_channel(
                 issues.append(
                     ValidationIssue("error", f"{prefix}.impulse_response.sample_interval_s", "fehlt oder ist keine Zahl")
                 )
-            elif not math.isfinite(dt):
+            elif not _finite(dt):
                 issues.append(
                     ValidationIssue(
                         "error", f"{prefix}.impulse_response.sample_interval_s",

@@ -119,3 +119,37 @@ def test_guided_session_peak_time_start_time_s(start):
         ir["start_time_s"] = start
     with pytest.raises(ValueError, match="start_time_s"):
         ir_peak_time_s(ir)
+
+
+# Befund Astra PR #244: ein JSON-Integer ausserhalb des float-Bereichs darf validate_input
+# nicht mit OverflowError abbrechen, sondern muss ein regulaerer Validierungsfehler sein.
+RIESIG = json.loads("1" + "0" * 400)
+
+
+@pytest.mark.parametrize("ort", ["freq_hz", "spl_db", "phase_deg", "room", "ir_sample", "ir_dt", "ir_start"])
+def test_riesiger_integer_ist_validierungsfehler(ort):
+    data = _data()
+    ch = data["positions"][0]["l"]
+    ir = {"samples": [0.0, 1.0, 0.5], "sample_interval_s": 1 / 48000}
+    if ort in ("freq_hz", "spl_db", "phase_deg"):
+        ch[ort][5] = RIESIG
+    elif ort == "room":
+        data["room_dimensions_m"][1] = RIESIG
+    else:
+        key = {"ir_sample": "samples", "ir_dt": "sample_interval_s", "ir_start": "start_time_s"}[ort]
+        ir[key] = [0.0, RIESIG] if key == "samples" else RIESIG
+        ch["impulse_response"] = ir
+    assert _fehler(data), ort
+
+
+@pytest.mark.parametrize("bau", ["room", "grid", "start"])
+def test_riesiger_integer_in_modellen_ist_valueerror(bau):
+    from spatial_analyzer.models import ImpulseResponseData
+
+    with pytest.raises(ValueError, match="endlich"):
+        if bau == "room":
+            RoomModel(length_m=RIESIG, width_m=3.72, height_m=2.40)
+        elif bau == "grid":
+            FrequencyGrid([20.0, 100.0, 1000.0], valid_end_hz=RIESIG)
+        else:
+            ImpulseResponseData(samples=[0.0, 1.0], sample_interval_s=1 / 48000, start_time_s=RIESIG)
