@@ -10,11 +10,18 @@ FENSTER = {"leftWindowType": "Tukey 0.25", "rightWindowType": "Tukey 0.25", "lef
 
 
 def bericht(rel: dict[str, list[float]], *, art="wiederholbarkeit", kal=None, geraete=None, freq_step=0.366,
-            beurteilbar=True):
+            beurteilbar=True, positionen=None, titel=None):
     bereiche = [{"bereich": n, "von_hz": 1.0, "bis_hz": 2.0, "relativpegel_db": rel[n],
                  "streuung_db": None if None in rel[n] else max(rel[n]) - min(rel[n])} for n in BEREICHE]
     dg = [{"uuid": f"u{i}", "glaettung": "None", "freqStep": freq_step, "ppo": None, "startFreq": freq_step,
            "ir_fenster": dict(FENSTER, refTimems=0.01 * i)} for i in range(len(rel["Bass"]))]
+    if art == "positionen" and positionen is None and titel is None:
+        positionen = [f"Pos{i + 1}" for i in range(len(dg))]
+    for i, d in enumerate(dg):
+        if positionen is not None:
+            d["position"] = positionen[i]
+        if titel is not None:
+            d["titel"] = titel[i]
     b = {"lauf": "x", "kalibrierdatei": kal, "messungen": [],
          "auswertung": {"art": art, "beurteilbar": beurteilbar, "grund": "" if beurteilbar else "zu wenig",
                         "bereiche": bereiche, "datengrundlage": dg}}
@@ -144,3 +151,49 @@ def test_bezugsband_alt_gleich_neu():
     neu = bericht(gleich())
     neu["auswertung"]["bezug_hz"] = list(kv.BEZUG_HZ)
     assert kv.vergleiche(bericht(gleich()), neu).vergleichbar
+
+
+# --- #251: Positionsidentitaet statt nur Anzahl (Befund Astra 18.12.) ---
+
+def _pos(positionen=None, titel=None):
+    return bericht(gleich(), art="positionen", positionen=positionen, titel=titel)
+
+
+def test_gleiche_positionen_vergleichbar():
+    assert kv.vergleiche(_pos(["Pos1", "Pos2", "Pos3"]), _pos(["Pos1", "Pos2", "Pos3"])).vergleichbar
+
+
+def test_gleiche_anzahl_andere_positionen_nicht_vergleichbar():
+    v = kv.vergleiche(_pos(["Pos1", "Pos2", "Pos4"]), _pos(["Pos1", "Pos3", "Pos4"]))
+    assert not v.vergleichbar
+    assert any("Verschiedene Positionen" in g for g in v.gruende)
+
+
+def test_doppelte_position_nicht_vergleichbar():
+    v = kv.vergleiche(_pos(["Pos1", "Pos1", "Pos2"]), _pos(["Pos1", "Pos2", "Pos3"]))
+    assert not v.vergleichbar and any("nicht fuer jede" in g for g in v.gruende)
+
+
+def test_fehlende_position_fail_closed():
+    v = kv.vergleiche(_pos(titel=["ohne", "Kennung", "hier"]), _pos(["Pos1", "Pos2", "Pos3"]))
+    assert not v.vergleichbar and any("nicht fuer jede" in g for g in v.gruende)
+
+
+def test_alter_bericht_position_aus_titel():
+    alt = _pos(titel=[f"[SPATIAL 2026-12-14] Pos{i} V1 gut" for i in (1, 2, 3)])
+    v = kv.vergleiche(alt, _pos(["Pos1", "Pos2", "Pos3"]))
+    assert v.vergleichbar and any("REW-Titel" in h for h in v.hinweise)
+    alt_falsch = _pos(titel=[f"[SPATIAL 2026-12-14] Pos{i} V1 gut" for i in (1, 2, 4)])
+    assert not kv.vergleiche(alt_falsch, _pos(["Pos1", "Pos2", "Pos3"])).vergleichbar
+
+
+def test_pos1_nicht_als_pos10_erkannt():
+    alt = _pos(titel=[f"[SPATIAL x] Pos{i}0 V1 gut" for i in (1, 2, 3)])
+    assert not kv.vergleiche(alt, _pos(["Pos1", "Pos2", "Pos3"])).vergleichbar
+
+
+def test_nullvergleich_mit_anderen_positionen_unbrauchbar():
+    a, b = _pos(["Pos1", "Pos2", "Pos3"]), _pos(["Pos1", "Pos2", "Pos3"])
+    n = _pos(["Pos2", "Pos3", "Pos4"])
+    v = kv.vergleiche(a, b, null=(n, n, "null"))
+    assert not v.vergleichbar and any("Nullvergleich" in g for g in v.gruende)

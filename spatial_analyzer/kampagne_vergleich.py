@@ -20,6 +20,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -64,6 +65,25 @@ def _grundlage(bericht: dict[str, Any]) -> set[str]:
     return werte
 
 
+_POS_IM_TITEL = re.compile(r"\]\s*(Pos\d+)\b")
+
+
+def _positionen(aw: dict[str, Any]) -> tuple[list[str] | None, str]:
+    """Messplan-Positionen der guten Messungen (#251). Gleiche Anzahl reicht nicht: Faellt in einer
+    Kampagne Pos2, in der anderen Pos3 aus, waeren sonst verschiedene Orte verglichen worden.
+    Berichte vor 18.12.2026 fuehren kein Feld "position"; dann aus dem REW-Titel
+    "[SPATIAL ...] PosN ..." (von messkampagne vergeben). Doppelte oder fehlende -> None."""
+    dg = aw.get("datengrundlage", [])
+    if all("position" in d for d in dg):
+        pos, hinweis = [d.get("position") for d in dg], ""
+    else:
+        pos = [(m.group(1) if (m := _POS_IM_TITEL.search(str(d.get("titel", "")))) else None) for d in dg]
+        hinweis = "Position bei aelteren Berichten aus dem REW-Titel gelesen."
+    if any(not isinstance(p, str) or not p for p in pos) or len(set(pos)) != len(pos):
+        return None, hinweis
+    return pos, hinweis
+
+
 def _bereichsraster(aw: dict[str, Any]) -> tuple[Any, ...]:
     """Bereiche mit Grenzen plus Bezugsband; Berichte vor 14.12.2026 fuehren kein Bezugsband
     (Stufe 3 hatte seit Beginn nur 500 Hz-2 kHz), dafuer gilt BEZUG_HZ."""
@@ -98,10 +118,16 @@ def pruefe_vergleichbarkeit(a: dict[str, Any], b: dict[str, Any]) -> tuple[list[
         gruende.append("Innerhalb einer Kampagne unterscheiden sich Raster, Glättung oder IR-Fenster.")
     elif ga != gb:
         gruende.append("Raster, Glättung oder IR-Fenster unterscheiden sich zwischen den Kampagnen.")
-    na = len(aa.get("datengrundlage", []))
-    nb = len(ab.get("datengrundlage", []))
-    if aa.get("art") == "positionen" and na != nb:
-        gruende.append(f"Verschieden viele gute Positionen ({na} gegen {nb}).")
+    if aa.get("art") == "positionen":
+        pa, ha = _positionen(aa)
+        pb, hb = _positionen(ab)
+        hinweise += sorted({h for h in (ha, hb) if h})
+        if pa is None or pb is None:
+            gruende.append("Messplan-Position nicht fuer jede gute Messung belegt - Zuordnung ungeprueft.")
+        elif len(pa) != len(pb):
+            gruende.append(f"Verschieden viele gute Positionen ({len(pa)} gegen {len(pb)}).")
+        elif sorted(pa) != sorted(pb):
+            gruende.append(f"Verschiedene Positionen: {', '.join(sorted(pa))} gegen {', '.join(sorted(pb))}.")
     gera, gerb = a.get("geraete"), b.get("geraete")
     if gera is None or gerb is None:
         hinweise.append("Geräte stehen nicht in beiden Berichten - Gleichheit nicht geprüft.")
