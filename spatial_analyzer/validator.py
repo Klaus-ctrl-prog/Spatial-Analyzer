@@ -50,6 +50,17 @@ def _is_number(x: Any) -> bool:
     return isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)
 
 
+def _strict_floats(values: Any) -> list[float]:
+    """Nur echte Zahlen (int/float, kein bool, kein str) in float wandeln, sonst TypeError.
+
+    `float(True)` ergibt 1.0 und `float("5.7")` 5.7; beides darf eine Eingabe nicht
+    stillschweigend als Messwert oder Raummass bestehen lassen (Befund Astra 18.12.).
+    """
+    if not all(isinstance(x, (int, float)) and not isinstance(x, bool) for x in values):
+        raise TypeError("nicht-numerischer Wert (bool/str)")
+    return [float(x) for x in values]
+
+
 def _check_native_fr(prefix: str, channel: dict[str, Any]) -> list[ValidationIssue]:
     """#177: optionale Felder aus `import-rew` (#175/#178) pruefen.
 
@@ -147,8 +158,8 @@ def _check_channel(
 
     if len(freq) and len(freq) == len(spl):
         try:
-            freq_f = [float(x) for x in freq]
-            spl_f = [float(x) for x in spl]
+            freq_f = _strict_floats(freq)
+            spl_f = _strict_floats(spl)
         except (TypeError, ValueError):
             issues.append(ValidationIssue("error", prefix, "freq_hz/spl_db enthalten nicht-numerische Werte"))
         else:
@@ -236,6 +247,14 @@ def _check_channel(
                 )
             elif not all(math.isfinite(x) for x in samples):
                 issues.append(ValidationIssue("error", f"{prefix}.impulse_response.samples", "enthaelt NaN/Inf"))
+            # start_time_s ist optional; wenn angegeben, geht es als Zeitbezug in Rechnungen ein
+            # (t=0-Index, Laufzeitvergleich) und muss eine endliche Zahl sein (kein bool/str).
+            if "start_time_s" in ir and ir["start_time_s"] is not None and not _is_number(ir["start_time_s"]):
+                issues.append(
+                    ValidationIssue(
+                        "error", f"{prefix}.impulse_response.start_time_s", "ist keine endliche Zahl"
+                    )
+                )
             if not isinstance(dt, (int, float)) or isinstance(dt, bool):
                 issues.append(
                     ValidationIssue("error", f"{prefix}.impulse_response.sample_interval_s", "fehlt oder ist keine Zahl")
@@ -295,7 +314,7 @@ def validate_input(data: Any) -> list[ValidationIssue]:
             )
         else:
             try:
-                dims_f = [float(x) for x in room_dims]
+                dims_f = _strict_floats(room_dims)
             except (TypeError, ValueError):
                 issues.append(ValidationIssue("error", "room_dimensions_m", "enthaelt nicht-numerische Werte"))
             else:

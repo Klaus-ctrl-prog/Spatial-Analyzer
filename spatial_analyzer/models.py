@@ -64,6 +64,9 @@ class RoomModel:
             ("height_m", self.height_m),
             ("speed_of_sound_m_s", self.speed_of_sound_m_s),
         ):
+            # bool ist eine int-Unterklasse (True == 1): nicht als Raummass zulassen.
+            if isinstance(value, (bool, np.bool_)) or not isinstance(value, (int, float, np.integer, np.floating)):
+                raise ValueError(f"{name} muss eine Zahl sein, war {value!r}")
             # `nan <= 0` ist False: NaN/Inf ausdruecklich vor der Vorzeichenpruefung.
             if not np.isfinite(value):
                 raise ValueError(f"{name} muss endlich sein, war {value}")
@@ -89,6 +92,19 @@ class RoomModel:
                 key = f"{dim_name}_{order}"
                 candidates[key] = self.axial_mode_frequency(dim_value, order)
         return candidates
+
+
+def require_finite_number(value: Any, name: str) -> float:
+    """Endliche Zahl (int/float, kein bool, kein str) als float, sonst ValueError.
+
+    Fuer Zeit- und Massangaben, die direkt in Rechnungen eingehen (z. B. `start_time_s`):
+    `float(True)` = 1.0 und `float("0.1")` = 0.1 duerfen nicht still als Wert gelten.
+    """
+    if isinstance(value, (bool, np.bool_)) or not isinstance(value, (int, float, np.integer, np.floating)):
+        raise ValueError(f"{name} fehlt oder ist keine Zahl (war {value!r})")
+    if not np.isfinite(value):
+        raise ValueError(f"{name} muss endlich sein, war {value}")
+    return float(value)
 
 
 @dataclass
@@ -125,6 +141,14 @@ class FrequencyGrid:
             self.valid_start_hz = float(freqs[0])
         if self.valid_end_hz is None:
             self.valid_end_hz = float(freqs[-1])
+        # Befund Astra 18.12.: `nan > x` ist False, NaN/Inf/bool passierten sonst die
+        # Reihenfolgepruefung (NaN -> leere Gueltigkeitsmaske, Inf -> keine Grenze).
+        for name in ("valid_start_hz", "valid_end_hz"):
+            value = getattr(self, name)
+            if isinstance(value, (bool, np.bool_)) or not isinstance(value, (int, float, np.integer, np.floating)):
+                raise ValueError(f"{name} muss eine Zahl sein, war {value!r}")
+            if not np.isfinite(value):
+                raise ValueError(f"{name} muss endlich sein, war {value}")
         if self.valid_start_hz > self.valid_end_hz:
             raise ValueError("valid_start_hz darf nicht > valid_end_hz sein")
 
@@ -179,6 +203,8 @@ class ImpulseResponseData:
             raise ValueError("sample_interval_s darf kein NaN/Inf sein")
         if self.sample_interval_s <= 0:
             raise ValueError("sample_interval_s muss positiv sein")
+        if self.start_time_s is not None:
+            self.start_time_s = require_finite_number(self.start_time_s, "start_time_s")
         if self.peak_index is None:
             self.peak_index = int(np.argmax(np.abs(self.samples)))
 
