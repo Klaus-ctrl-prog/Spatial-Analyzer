@@ -750,11 +750,11 @@ class TestAbsoluteLevelPlausibility:
     """Issue #171: unplausibler Absolutpegel erzeugt einen Hinweis, sperrt aber nichts."""
 
     @staticmethod
-    def _run(tmp_path, offset_db):
+    def _run(tmp_path, offset_db, channels=("l", "r")):
         positions = [_synthetic_position("sofa_mitte", with_ir=True)]
         positions += [_synthetic_position(f"wander_{i}") for i in range(3)]
         for pos in positions:
-            for ch in ("l", "r"):
+            for ch in channels:
                 pos[ch]["spl_db"] = [v + offset_db for v in pos[ch]["spl_db"]]
         data = {"room_dimensions_m": [5.72, 3.72, 2.40], "positions": positions}
         tmp_path.mkdir(parents=True, exist_ok=True)
@@ -785,3 +785,32 @@ class TestAbsoluteLevelPlausibility:
             for a, b in zip(a_list, b_list):
                 assert (a.filter.fc, a.filter.q) == pytest.approx((b.filter.fc, b.filter.q))
                 assert a.filter.gain_db == pytest.approx(b.filter.gain_db, abs=1e-9)
+
+    def test_note_is_shown_under_messwerte(self, tmp_path):
+        report = self._run(tmp_path, 215.0)
+        summary = report.measurement_summary
+        assert summary["absolutpegel_hinweis"].startswith("Absolutpegel unplausibel")
+        assert set(summary["absolutpegel_mittelband_db"]) == {"L", "R"}
+        html = (tmp_path / "out" / "report.html").read_text(encoding="utf-8")
+        messwerte = html[html.index("<h2>Messwerte</h2>"):html.index("<pre>", html.index("<h2>Messwerte</h2>"))]
+        assert "Hinweis Absolutpegel" in messwerte
+        assert self._run(tmp_path / "ok", 0.0).measurement_summary["absolutpegel_hinweis"] is None
+
+    def test_common_offset_note_limits_claim(self, tmp_path):
+        note = next(n for n in self._run(tmp_path, 215.0).notes if "Absolutpegel unplausibel" in n)
+        assert "nur bei gemeinsamem konstantem Versatz" in note
+        assert "nicht betroffen" not in note
+
+    def test_one_sided_offset_asks_for_channel_check_and_changes_eq(self, tmp_path, monkeypatch):
+        """Gegenprobe Astra (PR #227): nur R verschoben -> Hinweis auf Kanalabgleich, R-EQ aendert sich."""
+        from spatial_analyzer import pipeline
+
+        monkeypatch.setattr(pipeline, "BASS_MODE_EQ_ENABLED", True)
+        base = self._run(tmp_path / "a", 0.0)
+        shifted = self._run(tmp_path / "b", 150.0, channels=("r",))
+        note = next(n for n in shifted.notes if "Absolutpegel unplausibel" in n)
+        assert "Nur R betroffen" in note and "Kanalabgleich pruefen" in note
+        assert "L " not in note.split(";")[0]
+        gains = lambda props: [round(p.filter.gain_db, 6) for p in props]  # noqa: E731
+        assert gains(base.eq_proposals_l) == gains(shifted.eq_proposals_l)
+        assert gains(base.eq_proposals_r) != gains(shifted.eq_proposals_r)

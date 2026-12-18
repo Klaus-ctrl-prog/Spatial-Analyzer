@@ -106,8 +106,9 @@ IMPORT_STATUS_VALID = "GUELTIG"
 # Issue #171 (Vorab-Festlegung 18.12.2026): reine Einheiten-/Kalibrierpruefung des absoluten
 # Mittelbandpegels (400 Hz - 2 kHz). Raummessungen am Hoerplatz liegen weit innerhalb dieses
 # Bereichs; Werte ausserhalb entstehen bei fehlender Mikrofon-/SPL-Kalibrierung, dBFS-Daten oder
-# als Ganzzahl eingelesenen WAV-Dateien. Nur Hinweis: relative Auswertungen (Gate,
-# Positionsvergleich, EQ) sind pegelunabhaengig und bleiben unveraendert.
+# als Ganzzahl eingelesenen WAV-Dateien. Nur Hinweis, sperrt nichts. Relative Auswertungen bleiben
+# nur bei gemeinsamem konstantem Versatz beider Kanaele unveraendert: Die Zielkurve beider Kanaele
+# nutzt den L-Referenzpegel, ein einseitiger Versatz veraendert den EQ (Gegenprobe Astra, PR #227).
 PLAUSIBLE_REFERENCE_LEVEL_DB_SPL = (20.0, 130.0)
 
 
@@ -511,12 +512,24 @@ def _absolute_level_notes(levels_db: dict[str, float]) -> list[str]:
     if not implausible:
         return []
     values = ", ".join(f"{ch} {lvl:.1f} dB" for ch, lvl in implausible.items())
-    return [
+    text = (
         f"Absolutpegel unplausibel ({values}; erwartet {lo:g}-{hi:g} dB SPL im Band "
         f"{REFERENCE_BAND_HZ[0]:g}-{REFERENCE_BAND_HZ[1]:g} Hz): Messkette vermutlich unkalibriert "
-        "oder falsche Einheit (dBFS, Rohwerte). Absolute Pegelangaben im Bericht nicht verwenden; "
-        "relative Auswertungen sind davon nicht betroffen."
-    ]
+        "oder falsche Einheit (dBFS, Rohwerte). Absolute Pegelangaben im Bericht nicht verwenden. "
+    )
+    finite = [v for v in levels_db.values() if np.isfinite(v)]
+    diff = f" (L-R {levels_db['L'] - levels_db['R']:+.1f} dB)" if len(finite) == 2 and set(levels_db) == {"L", "R"} else ""
+    if len(implausible) < len(levels_db):
+        text += (
+            f"Nur {', '.join(implausible)} betroffen{diff}: Kanalabgleich pruefen. Die Zielkurve beider "
+            "Kanaele nutzt den L-Referenzpegel, ein einseitiger Versatz veraendert die EQ-Vorschlaege."
+        )
+    else:
+        text += (
+            f"Relative Auswertungen bleiben nur bei gemeinsamem konstantem Versatz beider Kanaele "
+            f"unveraendert{diff}; bei ungleichem Versatz Kanalabgleich pruefen."
+        )
+    return [text]
 
 
 def _lr_verdict(max_abs_diff_db: float, t_e0_db: Any) -> tuple[str, str]:
@@ -643,7 +656,8 @@ def run_pipeline(input_path: str | Path, output_dir: str | Path) -> Report:
     reference_level_db = float(energetic_mean_db(averaged_l[np.newaxis, ref_band_mask_l], axis=1)[0])
     ref_band_mask_r = (r_data.freq_hz >= REFERENCE_BAND_HZ[0]) & (r_data.freq_hz <= REFERENCE_BAND_HZ[1])
     reference_level_r_db = float(energetic_mean_db(averaged_r[np.newaxis, ref_band_mask_r], axis=1)[0])
-    notes.extend(_absolute_level_notes({"L": reference_level_db, "R": reference_level_r_db}))
+    absolute_level_notes = _absolute_level_notes({"L": reference_level_db, "R": reference_level_r_db})
+    notes.extend(absolute_level_notes)
     target_config = TargetCurveConfig()
     target_l = absolute_target_db(l_data.freq_hz, reference_level_db, target_config)
     target_r = absolute_target_db(r_data.freq_hz, reference_level_db, target_config)
@@ -900,6 +914,9 @@ def run_pipeline(input_path: str | Path, output_dir: str | Path) -> Report:
         generated_at=datetime.now(timezone.utc).isoformat(),
         room_dimensions_m=tuple(room_dims) if room_dims else None,
         measurement_summary={
+            # #171: Mittelbandpegel je Kanal und Plausibilitaetshinweis direkt bei den Messwerten.
+            "absolutpegel_mittelband_db": {"L": reference_level_db, "R": reference_level_r_db},
+            "absolutpegel_hinweis": absolute_level_notes[0] if absolute_level_notes else None,
             "l_reference_level_db_400_2000hz": reference_level_db,
             "l_averaged_spl_db_at_1khz": float(
                 np.interp(1000.0, l_data.freq_hz, averaged_l)
