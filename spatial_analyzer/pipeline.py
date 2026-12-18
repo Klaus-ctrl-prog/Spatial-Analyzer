@@ -103,6 +103,12 @@ SAXX_PHASE_SUSPENDED_NOTE = (
 REFERENCE_BAND_HZ = (400.0, 2000.0)
 # Issue #160: nur dieser Importstatus erlaubt eine Geraetefreigabe.
 IMPORT_STATUS_VALID = "GUELTIG"
+# Issue #171 (Vorab-Festlegung 18.12.2026): reine Einheiten-/Kalibrierpruefung des absoluten
+# Mittelbandpegels (400 Hz - 2 kHz). Raummessungen am Hoerplatz liegen weit innerhalb dieses
+# Bereichs; Werte ausserhalb entstehen bei fehlender Mikrofon-/SPL-Kalibrierung, dBFS-Daten oder
+# als Ganzzahl eingelesenen WAV-Dateien. Nur Hinweis: relative Auswertungen (Gate,
+# Positionsvergleich, EQ) sind pegelunabhaengig und bleiben unveraendert.
+PLAUSIBLE_REFERENCE_LEVEL_DB_SPL = (20.0, 130.0)
 
 
 @dataclass
@@ -495,6 +501,24 @@ def _collect_measurement_notes(positions: list[dict[str, Any]]) -> list[Measurem
 LR_CHECK_BAND_HZ = (30.0, 150.0)
 
 
+def _absolute_level_notes(levels_db: dict[str, float]) -> list[str]:
+    """Issue #171: Hinweis, wenn der absolute Mittelbandpegel ausserhalb des plausiblen
+    Bereichs liegt (z. B. 285 dB bei unkalibrierter WAV). Sperrt nichts."""
+    lo, hi = PLAUSIBLE_REFERENCE_LEVEL_DB_SPL
+    implausible = {
+        ch: lvl for ch, lvl in levels_db.items() if not (np.isfinite(lvl) and lo <= lvl <= hi)
+    }
+    if not implausible:
+        return []
+    values = ", ".join(f"{ch} {lvl:.1f} dB" for ch, lvl in implausible.items())
+    return [
+        f"Absolutpegel unplausibel ({values}; erwartet {lo:g}-{hi:g} dB SPL im Band "
+        f"{REFERENCE_BAND_HZ[0]:g}-{REFERENCE_BAND_HZ[1]:g} Hz): Messkette vermutlich unkalibriert "
+        "oder falsche Einheit (dBFS, Rohwerte). Absolute Pegelangaben im Bericht nicht verwenden; "
+        "relative Auswertungen sind davon nicht betroffen."
+    ]
+
+
 def _lr_verdict(max_abs_diff_db: float, t_e0_db: Any) -> tuple[str, str]:
     """Urteil nach Rev. 49: max |B_LR - (B_L+B_R)| im Band <= T_E0. Ohne gueltiges T_E0
     kein Urteil (auch, wenn der Validator umgangen wurde)."""
@@ -617,6 +641,9 @@ def run_pipeline(input_path: str | Path, output_dir: str | Path) -> Report:
 
     ref_band_mask_l = (l_data.freq_hz >= REFERENCE_BAND_HZ[0]) & (l_data.freq_hz <= REFERENCE_BAND_HZ[1])
     reference_level_db = float(energetic_mean_db(averaged_l[np.newaxis, ref_band_mask_l], axis=1)[0])
+    ref_band_mask_r = (r_data.freq_hz >= REFERENCE_BAND_HZ[0]) & (r_data.freq_hz <= REFERENCE_BAND_HZ[1])
+    reference_level_r_db = float(energetic_mean_db(averaged_r[np.newaxis, ref_band_mask_r], axis=1)[0])
+    notes.extend(_absolute_level_notes({"L": reference_level_db, "R": reference_level_r_db}))
     target_config = TargetCurveConfig()
     target_l = absolute_target_db(l_data.freq_hz, reference_level_db, target_config)
     target_r = absolute_target_db(r_data.freq_hz, reference_level_db, target_config)

@@ -744,3 +744,44 @@ def test_cli_status_line_matches_release(tmp_path, monkeypatch, capsys, status_n
     else:
         assert "NICHT FREIGEGEBEN" in status[0]
         assert not [ln for ln in lines if ("SAFE" in ln or "bestanden" in ln) and "NICHT FREIGEGEBEN" not in ln]
+
+
+class TestAbsoluteLevelPlausibility:
+    """Issue #171: unplausibler Absolutpegel erzeugt einen Hinweis, sperrt aber nichts."""
+
+    @staticmethod
+    def _run(tmp_path, offset_db):
+        positions = [_synthetic_position("sofa_mitte", with_ir=True)]
+        positions += [_synthetic_position(f"wander_{i}") for i in range(3)]
+        for pos in positions:
+            for ch in ("l", "r"):
+                pos[ch]["spl_db"] = [v + offset_db for v in pos[ch]["spl_db"]]
+        data = {"room_dimensions_m": [5.72, 3.72, 2.40], "positions": positions}
+        tmp_path.mkdir(parents=True, exist_ok=True)
+        input_path = tmp_path / "input.json"
+        input_path.write_text(json.dumps(data), encoding="utf-8")
+        return run_pipeline(input_path, tmp_path / "out")
+
+    def test_plausible_level_has_no_note(self, tmp_path):
+        report = self._run(tmp_path, 0.0)
+        assert not any("Absolutpegel" in n for n in report.notes)
+
+    @pytest.mark.parametrize("offset_db", [215.0, -120.0])
+    def test_implausible_level_adds_note_for_both_channels(self, tmp_path, offset_db):
+        report = self._run(tmp_path, offset_db)
+        note = next(n for n in report.notes if "Absolutpegel unplausibel" in n)
+        assert "L " in note and "R " in note
+
+    def test_relative_results_unchanged(self, tmp_path, monkeypatch):
+        from spatial_analyzer import pipeline
+
+        monkeypatch.setattr(pipeline, "BASS_MODE_EQ_ENABLED", True)
+        base = self._run(tmp_path / "a", 0.0)
+        shifted = self._run(tmp_path / "b", 215.0)
+        assert base.eq_proposals_l
+        for a_list, b_list in ((base.eq_proposals_l, shifted.eq_proposals_l),
+                               (base.eq_proposals_r, shifted.eq_proposals_r)):
+            assert len(a_list) == len(b_list)
+            for a, b in zip(a_list, b_list):
+                assert (a.filter.fc, a.filter.q) == pytest.approx((b.filter.fc, b.filter.q))
+                assert a.filter.gain_db == pytest.approx(b.filter.gain_db, abs=1e-9)
