@@ -73,7 +73,7 @@ Gültig seit 18.12.2026 (Arbeitsvereinbarung des Nutzers für alle Projekte). Er
 | Rolle | Aufgaben | Grenze |
 |---|---|---|
 | **Nutzer (Klaus)** | Ziele, Prioritäten, Kosten, akzeptable Risiken; Hardware, Messungen am Gerät, Käufe | Ist kein technischer Vermittler zwischen Astra und Opus |
-| **Opus 5.5 (Claude Code), Projektleiter und Prüfer** | Unabhängige kritische Prüfung von Astras Arbeit, Code bereinigen, Schnittstellen/Doku prüfen, Projektstruktur, GitHub und Versionen; entscheidet Freigabefragen und dokumentiert sie (Issue/PR) | Eigene größere Codeänderungen gehen vor dem Merge an Astra zur Gegenkontrolle |
+| **Opus 5.5 (Claude Code), Projektleiter und Prüfer** | Unabhängige kritische Prüfung von Astras Arbeit, Code bereinigen, Schnittstellen/Doku prüfen, Projektstruktur, GitHub und Versionen; entscheidet Freigabefragen und dokumentiert sie (Issue/PR) | Eigene Codeänderungen gehen vor dem Merge an Astra zur Gegenkontrolle |
 | **Astra 6.3 (Codex), Entwicklung** | Analyse, Planung, Umsetzung, Fehlerbehebung, Tests, technische Doku in eigenen lokalen Klonen | Kein GitHub-Schreibzugang: Opus pusht Astras Branches und stellt PRs ein |
 | **Claude Sonnet (Subagent)** | Optionales zusätzliches unabhängiges Review | Ersetzt nicht die gegenseitige Kontrolle Astra/Opus |
 
