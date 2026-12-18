@@ -3,6 +3,8 @@ import json
 import numpy as np
 import pytest
 
+from tests.release_fixture import valid_provenance
+
 from spatial_analyzer.exporters import BLOCKED_PROFILE_KEY
 
 VALID_IMPORT = {"import_status": "GUELTIG"}
@@ -71,7 +73,7 @@ def _write_synthetic_input(path, provenance=None):
     positions += [_synthetic_position(f"wander_{i}") for i in range(3)]
     data = {"room_dimensions_m": [5.72, 3.72, 2.40], "positions": positions}
     if provenance is not None:
-        data["provenance"] = provenance
+        data["provenance"] = valid_provenance(positions) if provenance == VALID_IMPORT else provenance
     path.write_text(json.dumps(data), encoding="utf-8")
 
 
@@ -417,7 +419,7 @@ class TestRunPipelineJointLrHardening:
 def _write_input(path, positions, provenance=None):
     data = {"room_dimensions_m": [5.72, 3.72, 2.40], "positions": positions}
     if provenance is not None:
-        data["provenance"] = provenance
+        data["provenance"] = valid_provenance(positions) if provenance == VALID_IMPORT else provenance
     path.write_text(json.dumps(data), encoding="utf-8")
 
 
