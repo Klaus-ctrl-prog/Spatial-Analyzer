@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from spatial_analyzer.sub_optimizer import ObjectiveWeights, optimize
+from spatial_analyzer.sub_optimizer import ObjectiveWeights, optimize, optimize_phase_only
 
 
 def _constant_complex(value_db, n_freqs, phase_deg=0.0):
@@ -424,3 +424,43 @@ class TestNarrowBandDelayAmbiguity:
         score_at_half_period = scores[1]
         # Mindestens drei Groessenordnungen schlechter als bei 0/voller Periode.
         assert score_at_half_period > 1000.0 * score_at_zero
+
+
+class TestUngueltigeSuchraster:
+    """Befunde Astra 18.12.: leere oder ungueltige Suchraster duerfen kein scheinbares Ergebnis liefern."""
+
+    @staticmethod
+    def _daten():
+        freq = np.linspace(20.0, 200.0, 181)
+        h = np.ones((3, freq.size), dtype=np.complex128)
+        return freq, h, h * 0.5, np.full(freq.size, 0.0)
+
+    @pytest.mark.parametrize("kwargs, text", [
+        ({"polarities_deg": ()}, "polarities_deg darf nicht leer"),
+        ({"gain_range_db": (6.0, -6.0)}, "untere Grenze"),
+        ({"delay_range_ms": (20.0, 0.0)}, "untere Grenze"),
+        ({"gain_step_db": 0.0}, "Schrittweite muss positiv"),
+        ({"delay_step_ms": -0.2}, "Schrittweite muss positiv"),
+        ({"gain_step_db": float("nan")}, "endlich"),
+        ({"delay_range_ms": (0.0, float("inf"))}, "endlich"),
+    ])
+    def test_optimize(self, kwargs, text):
+        freq, h_lr, h_sub, target = self._daten()
+        with pytest.raises(ValueError, match=text):
+            optimize(freq, h_lr, h_sub, target, **kwargs)
+
+    @pytest.mark.parametrize("kwargs, text", [
+        ({"phases_deg": ()}, "phases_deg darf nicht leer"),
+        ({"gain_range_db": (6.0, -6.0)}, "untere Grenze"),
+        ({"gain_step_db": 0.0}, "Schrittweite muss positiv"),
+        ({"gain_step_db": -0.5}, "Schrittweite muss positiv"),
+    ])
+    def test_optimize_phase_only(self, kwargs, text):
+        freq, h_lr, h_sub, target = self._daten()
+        with pytest.raises(ValueError, match=text):
+            optimize_phase_only(freq, h_lr, h_sub, target, **kwargs)
+
+    def test_einpunktraster_bleibt_gueltig(self):
+        freq, h_lr, h_sub, target = self._daten()
+        r = optimize(freq, h_lr, h_sub, target, gain_range_db=(0.0, 0.0), delay_range_ms=(0.0, 0.0))
+        assert np.isfinite(r.best_score) and r.best_gain_db == 0.0 and r.best_delay_ms == 0.0
