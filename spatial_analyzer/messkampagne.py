@@ -18,6 +18,7 @@ from typing import Any
 
 from .rew_client import local_http_session, require_local_base_url
 from .rew_workspace import RewStepError, RewWorkspace
+from .sweep_plan import SWEEP_TEST
 from .tool_profile import ToolProfileError
 
 MAX_PEGEL_DBFS = -12.0
@@ -607,6 +608,53 @@ def warte_auf_rew(url: str, max_warten_s: float, *, pruefe: Callable[[str], bool
           "REW starten, API-Server pruefen (Einstellungen > API, Port 4735) und neu aufrufen.", flush=True)
     return False
 
+def _jbl_reihe(ws: RewWorkspace, a: argparse.Namespace, punkte: list[Pruefpunkt]) -> int:
+    """Ein Ort, sieben manuelle Sweeps. Keine Mittelung verschiedener Varianten."""
+    pfad = "/measure/sweep/configuration"
+    original = ws._lies(pfad)
+    if not isinstance(original, dict) or not all(k in original for k in
+            ("length", "startFrequency", "endFrequency", "fillSilenceWithDither")):
+        print("REW-Ausgangszustand unbekannt. Abbruch.")
+        return 2
+    anzeige = Anzeige(print, None, len(SWEEP_TEST))
+    messungen = []
+    try:
+        for i, (step, (variant, end, length)) in enumerate(SWEEP_TEST.items(), 1):
+            label = f"{step} {variant} / {length} / 15-{end} Hz"
+            print(label, "- JBL und Laptop nicht bewegen.")
+            sweep = Pruefpunkt(label, pfad,
+                               lambda v, e=end, n=length: isinstance(v, dict) and v.get("length") == n
+                               and v.get("startFrequency") == 15 and v.get("endFrequency") == e
+                               and v.get("fillSilenceWithDither") is False,
+                               f"REW > Messen: {length}, Start 15 Hz, Ende {end} Hz. Dither in der Stille aus.")
+            checks = [sweep if p.pfad == pfad else p for p in punkte]
+            if not vorbereiten(ws, checks if i == 1 else [sweep]).bereit:
+                return 2
+            if i == 1:
+                windows_checkliste(ws)
+                print("Laptopmikrofon unkalibriert. Nur Funktionstest, Pegel unveraendert lassen.")
+            for punkt in checks:
+                if not punkt.pruefe(ws._lies(punkt.pfad)):
+                    print("Abbruch vor dem Sweep. Abweichung:", punkt.name)
+                    return 2
+            b = messen(ws, checks, label + " / L+R, Position fest.", timing_soll=a.timing,
+                       kurzname=f"{step}_{variant}", anzeige=anzeige, nummer=i, von=7,
+                       lautstaerke_fest=True, max_versuche=1, verwerfen=False)
+            messungen.append(dict(schritt=step, variante=variant, laenge=length, start_hz=15, ende_hz=end,
+                                  titel=b.titel, urteil=b.urteil, gruende=b.gruende, werte=b.werte))
+            if b.urteil != "gut":
+                print("Reihe unvollstaendig. Ursache klaeren und mit V01 neu beginnen.")
+                return 1
+        print("7 von 7 Schritten bestanden. Nur Funktionstest.")
+        return 0
+    finally:
+        print("REW-Sweep manuell wiederherstellen und pruefen:", original)
+        datei = _bericht_speichern(dict(lauf=ws.lauf, profil="JBL-Vorabtest", rew=ws.version,
+                                         ausgang=a.ausgang, eingang=a.eingang, vorher=original,
+                                         messungen=messungen, protokoll=ws.protokoll), a.berichtordner)
+        print(f"Bericht: {datei}" if datei else "WARNUNG: Bericht nicht gespeichert.")
+
+
 def main(argv: list[str] | None = None) -> int:
     """Funktionstest/Kampagne: python -m spatial_analyzer.messkampagne --ausgang ... --eingang ... --positionen 3"""
     ap = argparse.ArgumentParser(description="Gefuehrte REW-Messkampagne (Vorbereitung + Messen mit Sofortpruefung)")
@@ -621,7 +669,10 @@ def main(argv: list[str] | None = None) -> int:
                     help="Sekunden, die auf den REW-API-Server gewartet wird (REW spaeter geoeffnet)")
     ap.add_argument("--berichtordner", default=None,
                     help="Ordner fuer den Kampagnenbericht (Standard: Dokumente/Spatial-Kampagnen)")
+    ap.add_argument("--jbl-vorabtest", action="store_true", help="Sieben JBL-Sweeps am festen Ort")
     a = ap.parse_args(argv)
+    if a.jbl_vorabtest and a.kalibrierdatei:
+        ap.error("JBL-Vorabtest nur mit Laptopmikrofon.")
     punkte = sollzustand(a.ausgang, a.eingang, a.kalibrierdatei, a.timing)
     befunde: list[Messbefund] = []
     try:
@@ -653,6 +704,8 @@ def _kampagne(a: argparse.Namespace, punkte: list[Pruefpunkt], befunde: list[Mes
     arbeitsbereich = RewWorkspace(http_transport(a.url))
     try:
         with arbeitsbereich as ws:
+            if a.jbl_vorabtest:
+                return _jbl_reihe(ws, a, punkte)
             if not vorbereiten(ws, punkte).bereit:
                 return 2
             windows_checkliste(ws)
