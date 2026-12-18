@@ -198,14 +198,21 @@ class ImpulseResponseData:
         # sample_interval_s wuerde den reinen "<= 0"-Check also unbemerkt
         # passieren (gleiches Muster wie die NaN-Funde in grid.py/
         # FrequencyGrid - siehe dortige Kommentare).
-        if not np.isfinite(self.sample_interval_s):
-            raise ValueError("sample_interval_s darf kein NaN/Inf sein")
+        # Befund Astra PR #244: alle Zahlenfelder ueber require_finite_number (bool, str,
+        # NaN/Inf und nicht darstellbare Integer kontrolliert als ValueError).
+        self.sample_interval_s = require_finite_number(self.sample_interval_s, "sample_interval_s")
         if self.sample_interval_s <= 0:
             raise ValueError("sample_interval_s muss positiv sein")
         if self.start_time_s is not None:
             self.start_time_s = require_finite_number(self.start_time_s, "start_time_s")
+        self.measurement_delay_s = require_finite_number(self.measurement_delay_s, "measurement_delay_s")
+        self.spl_offset_db = require_finite_number(self.spl_offset_db, "spl_offset_db")
         if self.peak_index is None:
             self.peak_index = int(np.argmax(np.abs(self.samples)))
+        elif (isinstance(self.peak_index, (bool, np.bool_))
+              or not isinstance(self.peak_index, (int, np.integer))
+              or not 0 <= self.peak_index < self.samples.size):
+            raise ValueError(f"peak_index muss ein Index in samples sein, war {self.peak_index!r}")
 
     @property
     def is_sweep(self) -> bool:

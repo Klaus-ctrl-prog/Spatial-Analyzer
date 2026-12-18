@@ -153,3 +153,33 @@ def test_riesiger_integer_in_modellen_ist_valueerror(bau):
             FrequencyGrid([20.0, 100.0, 1000.0], valid_end_hz=RIESIG)
         else:
             ImpulseResponseData(samples=[0.0, 1.0], sample_interval_s=1 / 48000, start_time_s=RIESIG)
+
+
+# Befund Astra PR #244: direkte Modellkonstruktion, nicht nur ueber den Validator.
+@pytest.mark.parametrize("feld", ["sample_interval_s", "measurement_delay_s", "spl_offset_db"])
+@pytest.mark.parametrize("wert", [True, "0.001", float("nan"), float("inf"), RIESIG])
+def test_impulse_response_data_zahlenfelder_direkt(feld, wert):
+    from spatial_analyzer.models import ImpulseResponseData
+
+    kwargs = {"samples": [0.0, 1.0, 0.5], "sample_interval_s": 1 / 48000, feld: wert}
+    with pytest.raises(ValueError, match=feld):
+        ImpulseResponseData(**kwargs)
+
+
+@pytest.mark.parametrize("wert", [True, 1.0, -1, 3, "1"])
+def test_impulse_response_data_peak_index_direkt(wert):
+    from spatial_analyzer.models import ImpulseResponseData
+
+    with pytest.raises(ValueError, match="peak_index"):
+        ImpulseResponseData(samples=[0.0, 1.0, 0.5], sample_interval_s=1 / 48000, peak_index=wert)
+
+
+def test_impulse_response_data_gueltige_werte_bleiben():
+    import numpy as np
+
+    from spatial_analyzer.models import ImpulseResponseData
+
+    ir = ImpulseResponseData(samples=[0.0, 1.0, 0.5], sample_interval_s=np.float64(1 / 48000),
+                             start_time_s=-0.01, measurement_delay_s=0, spl_offset_db=-3, peak_index=np.int64(1))
+    assert ir.sample_interval_s == pytest.approx(1 / 48000) and ir.peak_index == 1
+    assert ImpulseResponseData(samples=[0.0, 1.0, 0.5], sample_interval_s=1e-5).peak_index == 1
