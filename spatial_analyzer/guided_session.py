@@ -222,7 +222,7 @@ def _bassdiagnose_profile() -> SessionProfile:
         ("BD-05", "Couch 4,1 m vom Raumende Flurseite. Nichts verstellen."),
         (
             "BD-06",
-            "Saxx Nahfeld: Mikro 1-2 cm vor Membranmitte. NUR JETZT Sweep-Pegel senken bis max. 85 dB, "
+            "Saxx Nahfeld: Mikro 1-2 cm vor Membranmitte. NUR JETZT Sweep-Pegel fuer die gepruefte Schutzgrenze senken, "
             "Wert notieren, fuer BD-06 bis BD-08 nicht mehr aendern. Ist-Einstellungen.",
         ),
         (
@@ -242,7 +242,7 @@ def _bassdiagnose_profile() -> SessionProfile:
         ),
     )
     checklist = (
-        "Hoechstens 85 dB SPL am Mikrofon. Sweep-Pegel ab BD-01 fest (einzige Ausnahme: BD-06). "
+        "Schutzgrenze der Messreihe vorab pruefen (SPL am Mikrofon und Clipping-Abbruch). Sweep-Pegel ab BD-01 fest (einzige Ausnahme: BD-06). "
         "Einzelquellen BD-01L/R/K koennen leiser sein, Pegel trotzdem nicht aendern.",
         "REW: akustische Timing-Referenz bei ALLEN Sweeps an (Referenzausgang KEF links) und "
         "'Adjust clock with acoustic ref' an. Repetitions = 1 (mit Timing-Referenz und USB-Mikro "
@@ -305,7 +305,7 @@ def _sweep_test_profile() -> SessionProfile:
         start_checklist=(
             "Vorabtest nur nach Freigabe. P01 fest, KEF + Saxx im Zustand B, Ausgang L.",
             "Ausgangseinstellungen sichern. Kalibrierung, Timing-Referenz, 48 kHz / 24 Bit pruefen.",
-            "Pegelfindung und Schutz nach 16.5. Maximal 85 dB SPL am Mikrofon. Pegel nicht erhoehen.",
+            "Pegelfindung und Schutz nach 16.5. Schutzgrenze der Reihe am Mikrofon pruefen. Pegel nicht erhoehen.",
             "50-Hz-Ruhepegel vorher und nachher erfassen. Gleiche Pausen, Start und Ende notieren.",
             "Nur Bandende und Laenge manuell wechseln. Bei Unterbrechung Vergleich neu beurteilen.",
         ),
@@ -479,7 +479,7 @@ def aba_channel_hint(step: SessionStep) -> str | None:
     if step.channel == "LR":
         return (
             "L+R-Kontrollsweep: Testsignal auf L UND R gleichzeitig, gleicher Generatorpegel wie B_L/B_R "
-            "(Rev. 49b), Mikrofon nicht bewegen. Ueber 85 dB SPL: Sweep abbrechen, NICHT separat absenken - "
+            "(Rev. 49b), Mikrofon nicht bewegen. Bei drohender Ueberschreitung der Schutzgrenze: Sweep abbrechen, NICHT separat absenken - "
             "L+R gilt dann als nicht bewertbar, im Notes-Feld vermerken (Rev. 49c)."
         )
     if step.channel == "R":
@@ -736,7 +736,7 @@ STABILITY_SWEEPS = 3
 STABILITY_MAX_SPREAD_S = 1e-4
 
 START_CHECKLIST: tuple[str, ...] = (
-    "Hoechstens 85 dB SPL am Mikrofon.",
+    "Schutzgrenze der Messreihe vorab pruefen (SPL am Mikrofon und Clipping-Abbruch).",
     "Windows: Dolby Atmos / raeumlicher Sound / Audioverbesserungen auf jedem Geraet AUS; "
     "in REW den Ausgang mit 'EXCL:' waehlen (nicht bei Bluetooth).",
     "UMIK-1-Mikrofonpegel in Windows 100 % (alte Messungen liefen mit 52 %).",
