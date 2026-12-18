@@ -197,3 +197,20 @@ def test_nullvergleich_mit_anderen_positionen_unbrauchbar():
     n = _pos(["Pos2", "Pos3", "Pos4"])
     v = kv.vergleiche(a, b, null=(n, n, "null"))
     assert not v.vergleichbar and any("Nullvergleich" in g for g in v.gruende)
+
+
+# --- #251 Nachtrag: gemischte und leere Grundlage (Befund Astra 19.12.) ---
+
+def test_gemischte_grundlage_gesperrt():
+    # Pos3 explizit mit irrefuehrendem Titel "Pos1", die anderen nur mit Titel -> frueher Pos1/Pos2/...
+    gemischt = _pos(titel=["[SPATIAL x] Pos1", "[SPATIAL x] Pos2", "[SPATIAL x] Pos3"])
+    gemischt["auswertung"]["datengrundlage"][0]["position"] = "Pos3"
+    v = kv.vergleiche(gemischt, _pos(["Pos1", "Pos2", "Pos3"]))
+    assert not v.vergleichbar
+    assert any("gemischt" in h for h in v.hinweise)
+
+
+def test_leere_grundlage_gesperrt():
+    assert kv._positionen({"datengrundlage": []})[0] is None
+    assert kv._positionen({})[0] is None
+    assert kv._positionen({"datengrundlage": ["Pos1"]})[0] is None

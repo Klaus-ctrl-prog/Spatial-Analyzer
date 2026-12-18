@@ -72,13 +72,20 @@ def _positionen(aw: dict[str, Any]) -> tuple[list[str] | None, str]:
     """Messplan-Positionen der guten Messungen (#251). Gleiche Anzahl reicht nicht: Faellt in einer
     Kampagne Pos2, in der anderen Pos3 aus, waeren sonst verschiedene Orte verglichen worden.
     Berichte vor 18.12.2026 fuehren kein Feld "position"; dann aus dem REW-Titel
-    "[SPATIAL ...] PosN ..." (von messkampagne vergeben). Doppelte oder fehlende -> None."""
+    "[SPATIAL ...] PosN ..." (von messkampagne vergeben). Doppelte oder fehlende -> None.
+    Befund Astra 19.12.: Leere oder gemischte Grundlage (einige Eintraege mit "position", andere
+    ohne) wird gesperrt; der Titel gilt nur fuer vollstaendig alte Berichte ganz ohne Feld."""
     dg = aw.get("datengrundlage", [])
-    if all("position" in d for d in dg):
+    if not isinstance(dg, list) or not dg or not all(isinstance(d, dict) for d in dg):
+        return None, "Keine auswertbare Datengrundlage."
+    mit_feld = sum("position" in d for d in dg)
+    if mit_feld == len(dg):
         pos, hinweis = [d.get("position") for d in dg], ""
-    else:
+    elif mit_feld == 0:
         pos = [(m.group(1) if (m := _POS_IM_TITEL.search(str(d.get("titel", "")))) else None) for d in dg]
         hinweis = "Position bei aelteren Berichten aus dem REW-Titel gelesen."
+    else:
+        return None, "Datengrundlage gemischt: Position nur bei einem Teil der Messungen angegeben."
     gueltig = [p for p in pos if isinstance(p, str) and p]
     if len(gueltig) != len(pos) or len(set(gueltig)) != len(gueltig):
         return None, hinweis
