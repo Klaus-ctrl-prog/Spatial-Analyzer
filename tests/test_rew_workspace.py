@@ -1,8 +1,10 @@
+import base64
+
 import numpy as np
 import pytest
 
 from spatial_analyzer.rew_workspace import RewStepError, RewWorkspace
-from spatial_analyzer.tool_profile import ToolProfileError
+from spatial_analyzer.tool_profile import REW_PROFIL, ToolProfileError, load_profile
 
 
 class FakeRew:
@@ -16,6 +18,7 @@ class FakeRew:
             "/eq/default-target-settings": {"shape": "Driver"},
             "/eq/default-target-level": 75,
         }
+        self.ir = {}
         self.result = {}
         self.warnings, self.errors = [], []
         self.n = 1
@@ -46,7 +49,11 @@ class FakeRew:
         if path == "/import/impulse-response-data":
             self.n += 1
             self.messungen[str(self.n)] = {"uuid": f"u{self.n}", "title": body["identifier"]}
+            self.ir[f"u{self.n}"] = {"data": body["data"], "sampleRate": body["sampleRate"],
+                                   "sampleInterval": 1 / body["sampleRate"], "startTime": body["startTime"]}
             return None
+        if method == "GET" and path.endswith("/impulse-response?normalised=false"):
+            return self.ir[path.split("/")[2]]
         if method == "DELETE":
             uuid = path.rsplit("/", 1)[1]
             self.messungen = {k: v for k, v in self.messungen.items() if v["uuid"] != uuid}
@@ -75,12 +82,26 @@ class FakeRew:
 H = np.r_[np.zeros(10), 1.0, 0.5, np.zeros(100)]
 
 
+def _testprofil():
+    """Nur die Attrappe beherrscht nachweislich diese zusaetzlichen UUID-Zugriffe."""
+    profil = load_profile(REW_PROFIL)
+    profil.funktionen["ir_fenster_setzen"]["kennungen"].extend([
+        "path:POST /measurements/{uuid}/ir-windows", "path:GET /measurements/{uuid}/ir-windows",
+        "path:GET /measurements/{uuid}/impulse-response?normalised=false",
+    ])
+    for eintrag in profil.funktionen.values():
+        for k in list(eintrag.get("kennungen", [])):
+            if k in ("mcmd:Smooth", "mcmd:Minimum phase version", "eq:Match target"):
+                eintrag["kennungen"].append("uuid:" + k)
+    return profil
+
+
 def test_import_eigene_messung_und_aufraeumen():
     rew = FakeRew()
-    with RewWorkspace(rew, warte_s=0) as ws:
+    with RewWorkspace(rew, profil=_testprofil(), warte_s=0) as ws:
         u = ws.import_ir("Sonde", H, 48000)
         assert u in ws.eigene
-        assert rew.settings["/measurements/2/ir-windows"]["leftWindowType"] == "Rectangular"
+        assert rew.settings["/measurements/u2/ir-windows"]["leftWindowType"] == "Rectangular"
     assert set(rew.messungen) == {"1"}  # eigene geloescht, fremde unberuehrt
 
 
@@ -103,9 +124,9 @@ def test_ruecklesen_weicht_ab():
 
 def test_neuer_rew_fehler_macht_schritt_ungueltig():
     rew = FakeRew()
-    ws = RewWorkspace(rew, warte_s=0)
+    ws = RewWorkspace(rew, profil=_testprofil(), warte_s=0)
     ws.profil.funktionen["minimum_phase_version"]["status"] = "belegt"  # nur fuer diesen Test
-    ws.profil.funktionen["minimum_phase_version"]["kennungen"] = ["mcmd:Fehler"]
+    ws.profil.funktionen["minimum_phase_version"]["kennungen"] = ["mcmd:Fehler", "uuid:mcmd:Fehler"]
     with pytest.raises(RewStepError, match="REW meldet Fehler"):
         with ws:
             u = ws.import_ir("Sonde", H, 48000)
@@ -136,7 +157,7 @@ def test_andere_rew_version_sperrt_alles():
 
 def test_befehl_ohne_profileintrag_abgelehnt():
     rew = FakeRew()
-    with RewWorkspace(rew, warte_s=0) as ws:
+    with RewWorkspace(rew, profil=_testprofil(), warte_s=0) as ws:
         u = ws.import_ir("Sonde", H, 48000)
         with pytest.raises(ToolProfileError, match="keinen Profileintrag"):
             ws.messungsbefehl(u, "Generate waterfall")
@@ -144,7 +165,7 @@ def test_befehl_ohne_profileintrag_abgelehnt():
 
 def test_fremde_messung_als_eingang_fuer_rms_mittel_erlaubt():
     rew = FakeRew()
-    with RewWorkspace(rew, warte_s=0) as ws:
+    with RewWorkspace(rew, profil=_testprofil(), warte_s=0) as ws:
         u = ws.import_ir("Sonde", H, 48000)
         m = ws.prozess(["fremd-1", u], "RMS average")
         assert m in ws.eigene
@@ -163,7 +184,7 @@ def test_fremde_messung_nicht_als_eingang_wenn_profil_es_nicht_belegt():
 
 def test_eigene_messungen_tragen_kennung_auch_abgeleitete():
     rew = FakeRew()
-    with RewWorkspace(rew, warte_s=0, lauf="T1") as ws:
+    with RewWorkspace(rew, profil=_testprofil(), warte_s=0, lauf="T1") as ws:
         u = ws.import_ir("Sonde", H, 48000)
         m = ws.prozess([u], "RMS average")
         titel = {x["uuid"]: x["title"] for x in rew.messungen.values()}
@@ -266,7 +287,7 @@ def test_fremde_messung_waehrend_import():
         return rew(m, p, v)
 
     with pytest.raises(RewStepError, match="Eigentum"):
-        with RewWorkspace(transport) as ws:
+        with RewWorkspace(transport, profil=_testprofil()) as ws:
             ws.import_ir("Sonde", H, 48000)
     assert rew.messungen["2"]["title"] == "Nutzer"
     assert all(m not in ("PUT", "DELETE") for m, _ in rew.aufrufe)
@@ -385,12 +406,138 @@ def test_minimalphase_erkennt_abgeleiteten_lauftitel():
     rew = FakeRew()
 
     def transport(m, p, v):
-        if p == "/measurements/2/command":
+        if p == "/measurements/u2/command":
             rew.messungen["3"] = {"uuid": "u3", "title": rew.messungen["2"]["title"] + "-MP"}
         return rew(m, p, v)
 
-    with RewWorkspace(transport) as ws:
+    with RewWorkspace(transport, profil=_testprofil()) as ws:
         u = ws.import_ir("Sonde", H, 48000)
         parameter = dict.fromkeys(("append lf tail", "append hf tail", "include cal", "replicate data"), False)
         assert ws.messungsbefehl(u, "Minimum phase version", parameter, erzeugt_messung=True) == "u3"
     assert set(rew.messungen) == {"1"}
+
+
+@pytest.mark.parametrize("fehlend", [None, "GET", "POST", "IR"])
+def test_import_ohne_uuid_beleg_kein_upload(fehlend):
+    rew = FakeRew()
+    profil = load_profile(REW_PROFIL) if fehlend is None else _testprofil()
+    if fehlend:
+        pfad = (RewWorkspace.IR_ABRUF if fehlend == "IR"
+                else f"path:{fehlend} /measurements/{{uuid}}/ir-windows")
+        profil.funktionen["ir_fenster_setzen"]["kennungen"].remove(pfad)
+    with RewWorkspace(rew, profil=profil) as ws:
+        with pytest.raises(ToolProfileError, match="unbelegt"):
+            ws.import_ir("Sonde", H, 48000)
+    assert all(m == "GET" for m, _ in rew.aufrufe)
+
+
+def _schreiben(ws, u, art):
+    if art == "command":
+        ws.messungsbefehl(u, "Smooth", {"smoothing": "1/6"})
+    elif art == "eq/command":
+        ws.eq_befehl(u, "Match target")
+    else:
+        ws.setze(f"/measurements/{u}/ir-windows", {"addFDW": False}, "ir_fenster_setzen")
+
+
+@pytest.mark.parametrize("art", ["command", "eq/command", "ir-windows"])
+def test_indexwechsel_unmittelbar_vor_post(art):
+    rew = FakeRew()
+    ziele = []
+    aktiv = False
+
+    def transport(m, p, v):
+        if aktiv and m == "POST":
+            rew.messungen["1"], rew.messungen["2"] = rew.messungen["2"], rew.messungen["1"]
+            key = p.split("/")[2]
+            ziele.append(rew.messungen[key]["uuid"] if key.isdigit() else key)
+        return rew(m, p, v)
+
+    with RewWorkspace(transport, profil=_testprofil()) as ws:
+        u = ws.import_ir("Sonde", H, 48000)
+        fremd = rew.messungen["1"]
+        fremd["title"] = ws.eigene[u]
+        aktiv = True
+        rew.aufrufe.clear()
+        _schreiben(ws, u, art)
+        assert ziele == [u]
+        if art == "ir-windows":
+            assert ("GET", f"/measurements/{u}/ir-windows") in rew.aufrufe
+        fremd["title"] = "Nutzer"
+    assert list(rew.messungen.values()) == [fremd]
+
+
+@pytest.mark.parametrize("art", ["command", "eq/command", "ir-windows"])
+@pytest.mark.parametrize("fall", ["doppelt", "fehlt", "numerisch", "inhalt", "zeit", "profil", "ohne_hash"])
+def test_unsicheres_ziel_bleibt_unberuehrt(art, fall):
+    rew = FakeRew()
+    with RewWorkspace(rew, profil=_testprofil()) as ws:
+        u = ws.import_ir("Sonde", H, 48000)
+        original = dict(rew.messungen["2"])
+        ir = dict(rew.ir[u])
+        profil = ws.profil
+        ziel = u
+        if fall == "doppelt":
+            rew.messungen["3"] = dict(original)
+        elif fall == "fehlt":
+            rew.messungen.pop("2")
+        elif fall == "numerisch":
+            ziel = "1"
+            rew.messungen["2"]["uuid"] = ziel
+            ws.eigene[ziel] = ws.eigene[u]
+            ws._quellen[ziel] = ws._quellen[u]
+        elif fall == "inhalt":
+            rew.ir[u]["data"] = base64.b64encode((-H).astype(">f4").tobytes()).decode()
+        elif fall == "zeit":
+            rew.ir[u]["startTime"] = 0.01
+        elif fall == "profil":
+            ws.profil = load_profile(REW_PROFIL)
+            # Nur der Schreibbeleg fehlt. Ein gesperrter IR-Abruf wuerde den Fehler verdecken.
+            ws.profil.funktionen["ir_fenster_setzen"]["kennungen"].append(RewWorkspace.IR_ABRUF)
+        elif fall == "ohne_hash":
+            quelle = ws._quellen.pop(u)
+        rew.aufrufe.clear()
+        with pytest.raises(ToolProfileError if fall == "profil" else RewStepError):
+            _schreiben(ws, ziel, art)
+        assert all(m == "GET" for m, _ in rew.aufrufe)
+        rew.messungen.pop("3", None)
+        rew.messungen["2"] = original
+        rew.ir[u] = ir
+        ws.profil = profil
+        ws.eigene.pop("1", None)
+        ws._quellen.pop("1", None)
+        if fall == "ohne_hash":
+            ws._quellen[u] = quelle
+
+
+def test_geaenderte_ir_auch_beim_aufraeumen_nicht_loeschen():
+    rew = FakeRew()
+    with pytest.raises(RewStepError, match="Zeitbasis"):
+        with RewWorkspace(rew, profil=_testprofil()) as ws:
+            u = ws.import_ir("Sonde", H, 48000)
+            rew.ir[u]["startTime"] = 1
+    assert all(m != "DELETE" for m, _ in rew.aufrufe)
+
+
+@pytest.mark.parametrize("fehler", ["falsche_ir", "rew_fehler", "falsche_uuid", "numerisch"])
+def test_import_ohne_identitaet_keine_folgeschritte(fehler):
+    rew = FakeRew()
+
+    def transport(m, p, v):
+        antwort = rew(m, p, v)
+        if p == "/import/impulse-response-data" and fehler == "numerisch":
+            rew.messungen["2"]["uuid"] = "99"
+        if p == "/measurements/u2" and fehler == "falsche_uuid":
+            return {**antwort, "uuid": "fremd-1"}
+        if p.endswith("/impulse-response?normalised=false"):
+            if fehler == "falsche_ir":
+                return {**antwort, "data": base64.b64encode((-H).astype(">f4").tobytes()).decode()}
+            if fehler == "rew_fehler":
+                rew.errors.append({"message": "IR-Abruf fehlgeschlagen"})
+        return antwort
+
+    with RewWorkspace(transport, profil=_testprofil()) as ws:
+        with pytest.raises(RewStepError):
+            ws.import_ir("Sonde", H, 48000)
+        assert not ws.eigene
+    assert [(m, p) for m, p in rew.aufrufe if m != "GET"] == [("POST", "/import/impulse-response-data")]
