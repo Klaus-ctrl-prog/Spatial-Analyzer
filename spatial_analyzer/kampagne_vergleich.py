@@ -79,9 +79,10 @@ def _positionen(aw: dict[str, Any]) -> tuple[list[str] | None, str]:
     else:
         pos = [(m.group(1) if (m := _POS_IM_TITEL.search(str(d.get("titel", "")))) else None) for d in dg]
         hinweis = "Position bei aelteren Berichten aus dem REW-Titel gelesen."
-    if any(not isinstance(p, str) or not p for p in pos) or len(set(pos)) != len(pos):
+    gueltig = [p for p in pos if isinstance(p, str) and p]
+    if len(gueltig) != len(pos) or len(set(gueltig)) != len(gueltig):
         return None, hinweis
-    return pos, hinweis
+    return gueltig, hinweis
 
 
 def _bereichsraster(aw: dict[str, Any]) -> tuple[Any, ...]:
