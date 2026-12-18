@@ -1,0 +1,52 @@
+
+=== listening (4.14, 7.8, 2.78)  theoretische Moden 30-150 Hz: 52, gefittet je Durchlauf Median 7
+T60 Median 0.94 s, Halbwertsbreite Median 2.33 Hz, mittlerer theor. Modenabstand 2.31 Hz -> Ueberlappung 1.01
+Abstand zur naechsten Theoriemode: Median 0.13 Hz
+mit Form: 99%; Restabweichung Median 0.24
+  mit Form   n= 487  Fehler Modell  2.00 dB, Basis  3.37 dB
+  ohne Form  n=   7  Fehler Modell  2.60 dB, Basis  1.52 dB
+  >=40 Hz    n= 494  Fehler Modell  2.01 dB, Basis  3.35 dB
+  <60 Hz     n= 163  Fehler Modell  1.62 dB, Basis  3.31 dB
+  >=60 Hz    n= 331  Fehler Modell  2.28 dB, Basis  3.36 dB
+  Rest 0.0-0.3  n= 317  Modell  1.67, Basis  3.61
+  Rest 0.3-0.5  n= 139  Modell  2.89, Basis  2.89
+  Rest 0.5-0.7  n=  31  Modell  3.35, Basis  3.50
+
+=== roomb (4.16, 6.46, 2.3)  theoretische Moden 30-150 Hz: 36, gefittet je Durchlauf Median 6
+T60 Median 0.43 s, Halbwertsbreite Median 5.13 Hz, mittlerer theor. Modenabstand 3.33 Hz -> Ueberlappung 1.54
+Abstand zur naechsten Theoriemode: Median 0.28 Hz
+mit Form: 96%; Restabweichung Median 0.19
+  mit Form   n= 117  Fehler Modell  2.74 dB, Basis  3.40 dB
+  ohne Form  n=   5  Fehler Modell 10.35 dB, Basis  4.80 dB
+  >=40 Hz    n= 122  Fehler Modell  2.96 dB, Basis  3.51 dB
+  <60 Hz     n=  53  Fehler Modell  2.26 dB, Basis  4.63 dB
+  >=60 Hz    n=  69  Fehler Modell  3.31 dB, Basis  2.40 dB
+  Rest 0.0-0.3  n=  97  Modell  2.54, Basis  3.25
+  Rest 0.3-0.5  n=  18  Modell  4.37, Basis  4.63
+  Rest 0.5-0.7  n=   2  Modell  4.01, Basis  1.91
+
+=== vrlab (6.98, 8.12, 3.03)  theoretische Moden 30-150 Hz: 96, gefittet je Durchlauf Median 2
+T60 Median 0.62 s, Halbwertsbreite Median 3.52 Hz, mittlerer theor. Modenabstand 1.25 Hz -> Ueberlappung 2.82
+Abstand zur naechsten Theoriemode: Median 1.17 Hz
+mit Form: 100%; Restabweichung Median 0.28
+  mit Form   n=  45  Fehler Modell  4.27 dB, Basis  3.10 dB
+  >=40 Hz    n=  45  Fehler Modell  4.27 dB, Basis  3.10 dB
+  <60 Hz     n=  27  Fehler Modell  4.20 dB, Basis  4.36 dB
+  >=60 Hz    n=  18  Fehler Modell  5.09 dB, Basis  2.90 dB
+  Rest 0.0-0.3  n=  24  Modell  4.22, Basis  3.73
+  Rest 0.3-0.5  n=  17  Modell  5.46, Basis  2.94
+  Rest 0.5-0.7  n=   4  Modell  4.32, Basis  3.22
+
+=== product (9.13, 12.03, 2.6)  theoretische Moden 30-150 Hz: 153, gefittet je Durchlauf Median 3
+T60 Median 0.79 s, Halbwertsbreite Median 2.79 Hz, mittlerer theor. Modenabstand 0.78 Hz -> Ueberlappung 3.55
+Abstand zur naechsten Theoriemode: Median 0.40 Hz
+mit Form: 79%; Restabweichung Median 0.45
+  mit Form   n=  33  Fehler Modell  5.16 dB, Basis  3.76 dB
+  ohne Form  n=   9  Fehler Modell 32.91 dB, Basis  2.71 dB
+  <40 Hz     n=   4  Fehler Modell 30.81 dB, Basis  4.82 dB
+  >=40 Hz    n=  38  Fehler Modell  5.46 dB, Basis  3.46 dB
+  <60 Hz     n=  12  Fehler Modell  8.01 dB, Basis  3.83 dB
+  >=60 Hz    n=  30  Fehler Modell  5.55 dB, Basis  3.46 dB
+  Rest 0.0-0.3  n=   2  Modell 10.87, Basis  5.43
+  Rest 0.3-0.5  n=  22  Modell  4.30, Basis  3.79
+  Rest 0.5-0.7  n=   9  Modell  5.66, Basis  3.62
