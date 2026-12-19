@@ -248,8 +248,8 @@ class TestReadOnlyRewClientWithMockedTransport:
                 return _BadJsonResponse()
 
         monkeypatch.setattr(client, "_session", _Session())
-        with pytest.raises(RewApiError):
-            client.get_impulse_response("some-uuid")
+        with pytest.raises(RewApiError, match="kein gueltiges JSON"):
+            client.get_version()
 
     @pytest.mark.parametrize("rate", [True, float("nan"), float("inf"), 0.0, "44100"])
     def test_decode_impulse_response_rejects_invalid_sample_rate(self, rate):
@@ -269,8 +269,8 @@ class TestReadOnlyRewClientWithMockedTransport:
                 return _FakeResponse(status_code=404)
 
         monkeypatch.setattr(client, "_session", _Session())
-        with pytest.raises(RewApiError):
-            client.get_measurement_meta("some-uuid")
+        with pytest.raises(RewApiError, match="HTTP 404"):
+            client.get_version()
 
     def test_network_exception_is_wrapped_as_rew_api_error(self, monkeypatch):
         import requests
@@ -283,8 +283,8 @@ class TestReadOnlyRewClientWithMockedTransport:
                 raise requests.ConnectionError("boom")
 
         monkeypatch.setattr(client, "_session", _Session())
-        with pytest.raises(RewApiError):
-            client.get_measurement_meta("some-uuid")
+        with pytest.raises(RewApiError, match="boom"):
+            client.get_version()
 
 
 class TestDecodeIrWindows:
