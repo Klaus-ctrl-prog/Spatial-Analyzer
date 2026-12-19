@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import queue
 import threading
 import wave
@@ -57,6 +58,11 @@ class Ergebnis:
     start_utc: str
     stuecke: list[dict[str, Any]] = field(default_factory=list)
     ueberlauf_gesamt: int = 0
+    # Fehler des Live-Empfaengers (je Stueck) und ob er alle Stuecke rechtzeitig erhielt.
+    # Ein nicht zugestelltes oder fehlerhaft verarbeitetes Stueck hat kein Live-Urteil.
+    empfaenger_fehler: list[str] = field(default_factory=list)
+    empfaenger_vollstaendig: bool = True
+    quelle_fehler: str | None = None
 
 
 class Quelle(Protocol):
@@ -132,9 +138,14 @@ class Mitschnitt:
 
     def __init__(self, quelle: Quelle, ziel: Path, kennung: str, *, stueck_s: float = 1.0,
                  abtastrate_hz: int = ABTASTRATE_HZ,
-                 bei_stueck: Callable[[Stueck], None] | None = None) -> None:
-        if stueck_s <= 0:
-            raise ValueError("stueck_s muss positiv sein")
+                 bei_stueck: Callable[[Stueck], None] | None = None,
+                 empfaenger_frist_s: float = 10.0) -> None:
+        if not math.isfinite(stueck_s) or stueck_s <= 0:
+            raise ValueError("stueck_s muss positiv und endlich sein")
+        if int(round(stueck_s * abtastrate_hz)) < 1:
+            raise ValueError("stueck_s ergibt weniger als ein Sample je Stueck")
+        if not math.isfinite(empfaenger_frist_s) or empfaenger_frist_s < 0:
+            raise ValueError("empfaenger_frist_s muss endlich und nicht negativ sein")
         if not kennung or any(c in kennung for c in '\\/:*?"<>|'):
             raise ValueError(f"ungueltige Kennung {kennung!r}")
         self._quelle = quelle
@@ -143,6 +154,7 @@ class Mitschnitt:
         self._rate = abtastrate_hz
         self._n = int(round(stueck_s * abtastrate_hz))
         self._bei_stueck = bei_stueck
+        self._frist_s = empfaenger_frist_s
         self._sperre = threading.Lock()
         self._puffer: list[np.ndarray] = []
         self._offen = np.zeros(0, dtype=np.float32)
@@ -188,30 +200,58 @@ class Mitschnitt:
             except Exception as x:  # noqa: BLE001 - Empfaengerfehler beendet den Mitschnitt nicht
                 self.fehler_rueckruf.append(f"Stueck {st.index}: {type(x).__name__}: {x}")
 
+    def _dateien(self) -> tuple[Path, Path]:
+        return self._ziel / f"{self._kennung}.wav", self._ziel / f"{self._kennung}.json"
+
+    def _beende_arbeiter(self) -> bool:
+        """Arbeiter beenden; False, wenn der Empfaenger die Frist ueberschreitet."""
+        self._schlange.put(None)
+        if self._arbeiter is None:
+            return True
+        self._arbeiter.join(self._frist_s)
+        return not self._arbeiter.is_alive()
+
     def __enter__(self) -> Mitschnitt:
         self._ziel.mkdir(parents=True, exist_ok=True)
+        # Nie eine fruehere Aufnahme ueberschreiben (Befund Astra 19.12.): Kennung je Sweep eindeutig.
+        if any(d.exists() for d in self._dateien()):
+            raise FileExistsError(f"Mitschnitt {self._kennung!r} existiert bereits in {self._ziel}")
         self._start_utc = datetime.now(timezone.utc).isoformat(timespec="milliseconds")
         self._arbeiter = threading.Thread(target=self._arbeite, name=f"mitschnitt-{self._kennung}", daemon=True)
         self._arbeiter.start()
-        self._quelle.start(self._block)
+        try:
+            self._quelle.start(self._block)
+        except BaseException:
+            self._beende_arbeiter()  # kein zurueckbleibender Arbeiter
+            raise
         return self
 
     def __exit__(self, *exc: object) -> None:
-        self._quelle.stop()
+        quelle_fehler: BaseException | None = None
+        try:
+            self._quelle.stop()
+        except Exception as x:  # noqa: BLE001 - Aufnahme trotzdem sichern, Fehler danach weitergeben
+            quelle_fehler = x
         with self._sperre:
             rest, rest_ue = self._offen, self._offen_ueberlauf
             self._offen = np.zeros(0, dtype=np.float32)
             alles = np.concatenate(self._puffer) if self._puffer else np.zeros(0, dtype=np.float32)
         if rest.size:
             self._melde(rest, rest_ue)
-        self._schlange.put(None)
-        if self._arbeiter is not None:
-            self._arbeiter.join()
-        wav = self._ziel / f"{self._kennung}.wav"
+        vollstaendig = self._beende_arbeiter()
+        if not vollstaendig:
+            # Haengender Empfaenger blockiert die Sicherung nicht; offene Stuecke ohne Live-Urteil.
+            self.fehler_rueckruf.append(
+                f"Empfaenger ueberschritt Frist {self._frist_s} s; nicht alle Stuecke live beurteilt")
+        wav, meta = self._dateien()
         _schreibe_wav24(wav, alles, self._rate)
         self.ergebnis = Ergebnis(
             datei=wav.name, sha256=hashlib.sha256(wav.read_bytes()).hexdigest(),
             abtastrate_hz=self._rate, dauer_s=alles.size / self._rate, geraet=self._quelle.name,
-            start_utc=self._start_utc, stuecke=self._stuecke, ueberlauf_gesamt=self._ueberlauf)
-        (self._ziel / f"{self._kennung}.json").write_text(
+            start_utc=self._start_utc, stuecke=self._stuecke, ueberlauf_gesamt=self._ueberlauf,
+            empfaenger_fehler=list(self.fehler_rueckruf), empfaenger_vollstaendig=vollstaendig,
+            quelle_fehler=None if quelle_fehler is None else f"{type(quelle_fehler).__name__}: {quelle_fehler}")
+        meta.write_text(
             json.dumps(asdict(self.ergebnis), indent=1, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
+        if quelle_fehler is not None:
+            raise quelle_fehler

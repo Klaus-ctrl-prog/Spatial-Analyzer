@@ -121,3 +121,90 @@ def test_leerer_mitschnitt(tmp_path):
     with m:
         pass
     assert m.ergebnis is not None and m.ergebnis.dauer_s == 0 and m.ergebnis.stuecke == []
+
+
+# --- Befunde Astra 19.12.2026 (Gegenkontrolle #258) ---
+
+def test_wiederholte_kennung_ueberschreibt_nie(tmp_path):
+    x = _signal(4800)
+    with Mitschnitt(Ersatzquelle([x]), tmp_path, "P01_A1"):
+        pass
+    vorher = (tmp_path / "P01_A1.wav").read_bytes()
+    quelle = Ersatzquelle([x * 0])
+    with pytest.raises(FileExistsError):
+        with Mitschnitt(quelle, tmp_path, "P01_A1"):
+            pass
+    assert (tmp_path / "P01_A1.wav").read_bytes() == vorher
+    assert not quelle.gestoppt  # Quelle wurde gar nicht erst gestartet
+
+
+def test_empfaengerfehler_steht_im_ergebnis_und_json(tmp_path):
+    x = _signal(48000 * 2)
+
+    def empfaenger(st):
+        if st.index == 1:
+            raise ZeroDivisionError("1/0")
+
+    m = Mitschnitt(Ersatzquelle([x]), tmp_path, "E1", bei_stueck=empfaenger)
+    with m:
+        pass
+    meta = json.loads((tmp_path / "E1.json").read_text(encoding="utf-8"))
+    assert len(meta["empfaenger_fehler"]) == 1 and "Stueck 1" in meta["empfaenger_fehler"][0]
+    assert m.ergebnis is not None and m.ergebnis.empfaenger_fehler == meta["empfaenger_fehler"]
+
+
+def test_haengender_empfaenger_blockiert_sicherung_nicht(tmp_path):
+    frei = threading.Event()
+    m = Mitschnitt(Ersatzquelle([_signal(48000)]), tmp_path, "H1",
+                   bei_stueck=lambda st: frei.wait(5), empfaenger_frist_s=0.2)
+    t0 = time.monotonic()
+    with m:
+        pass
+    dauer = time.monotonic() - t0
+    frei.set()
+    assert dauer < 2
+    meta = json.loads((tmp_path / "H1.json").read_text(encoding="utf-8"))
+    assert meta["empfaenger_vollstaendig"] is False and meta["empfaenger_fehler"]
+    assert (tmp_path / "H1.wav").exists()
+
+
+@pytest.mark.parametrize("stueck_s", [1e-8, float("nan"), float("inf"), 0.0, -1.0])
+def test_unbrauchbare_stuecklaenge_wird_abgelehnt(tmp_path, stueck_s):
+    with pytest.raises(ValueError):
+        Mitschnitt(Ersatzquelle([]), tmp_path, "S1", stueck_s=stueck_s)
+
+
+class _Startfehler(Ersatzquelle):
+    def start(self, rueckruf):
+        raise OSError("Geraet belegt")
+
+
+class _Stopfehler(Ersatzquelle):
+    def stop(self):
+        raise OSError("Stopp fehlgeschlagen")
+
+
+def _mitschnitt_threads():
+    return [t for t in threading.enumerate() if t.name.startswith("mitschnitt-")]
+
+
+def test_startfehler_hinterlaesst_keinen_arbeiter(tmp_path):
+    vorher = len(_mitschnitt_threads())
+    with pytest.raises(OSError, match="belegt"):
+        with Mitschnitt(_Startfehler([]), tmp_path, "F1"):
+            pass
+    time.sleep(0.05)
+    assert len(_mitschnitt_threads()) == vorher
+    assert not (tmp_path / "F1.wav").exists()
+
+
+def test_stopfehler_sichert_aufnahme_und_meldet(tmp_path):
+    vorher = len(_mitschnitt_threads())
+    with pytest.raises(OSError, match="Stopp"):
+        with Mitschnitt(_Stopfehler([_signal(4800)]), tmp_path, "F2"):
+            pass
+    time.sleep(0.05)
+    assert len(_mitschnitt_threads()) == vorher
+    meta = json.loads((tmp_path / "F2.json").read_text(encoding="utf-8"))
+    assert "Stopp fehlgeschlagen" in meta["quelle_fehler"]
+    assert (tmp_path / "F2.wav").exists()
