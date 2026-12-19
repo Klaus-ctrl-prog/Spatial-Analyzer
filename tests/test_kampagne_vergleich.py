@@ -2,6 +2,8 @@
 
 import json
 
+import pytest
+
 from spatial_analyzer import kampagne_vergleich as kv
 
 BEREICHE = ["Tiefbass", "Bass", "Grundton", "Mitten", "Höhen", "Brillanz"]
@@ -214,3 +216,14 @@ def test_leere_grundlage_gesperrt():
     assert kv._positionen({"datengrundlage": []})[0] is None
     assert kv._positionen({})[0] is None
     assert kv._positionen({"datengrundlage": ["Pos1"]})[0] is None
+
+
+@pytest.mark.parametrize("grundlage", [["Pos1"], [None], None, [], "Pos1", [{"ir_fenster": "x"}]])
+def test_nicht_auswertbare_grundlage_ueber_vergleiche_gesperrt(grundlage):
+    # Befund Astra 19.12.: _grundlage lief vor _positionen und brach mit AttributeError/TypeError ab.
+    a, b = _pos(["Pos1", "Pos2", "Pos3"]), _pos(["Pos1", "Pos2", "Pos3"])
+    a["auswertung"]["datengrundlage"] = grundlage
+    v = kv.vergleiche(a, b)
+    assert not v.vergleichbar
+    assert any("nicht auswertbar" in g for g in v.gruende)
+

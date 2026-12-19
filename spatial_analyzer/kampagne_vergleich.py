@@ -55,6 +55,20 @@ def letzte_berichte(ordner: Path = STANDARD_ORDNER, anzahl: int = 2) -> list[Pat
     return sorted(ordner.glob("kampagne_*.json"))[-anzahl:]
 
 
+def _strukturfehler(aw: dict[str, Any]) -> str | None:
+    """Befund Astra 19.12.: Eine nicht auswertbare Datengrundlage (keine Liste, leer, Eintraege ohne
+    dict, ir_fenster kein dict) liess _grundlage mit AttributeError/TypeError abbrechen, bevor
+    _positionen sperren konnte. Deshalb vor allen Auswertungen pruefen; None = Struktur in Ordnung."""
+    dg = aw.get("datengrundlage")
+    if not isinstance(dg, list) or not dg:
+        return "keine Datengrundlage"
+    if not all(isinstance(d, dict) for d in dg):
+        return "Eintraege der Datengrundlage sind keine Messungsangaben"
+    if not all(isinstance(d.get("ir_fenster") or {}, dict) for d in dg):
+        return "IR-Fenster nicht als Angabe lesbar"
+    return None
+
+
 def _grundlage(bericht: dict[str, Any]) -> set[str]:
     aus = bericht.get("auswertung") or {}
     werte = set()
@@ -113,6 +127,11 @@ def pruefe_vergleichbarkeit(a: dict[str, Any], b: dict[str, Any]) -> tuple[list[
         if not aw.get("beurteilbar"):
             gruende.append(f"Kampagne {name} hat keine beurteilbare Auswertung"
                            + (f": {aw.get('grund')}" if aw.get("grund") else "."))
+    if gruende:
+        return gruende, hinweise
+    for name, aw in (("vorher", aa), ("nachher", ab)):
+        if (fehler := _strukturfehler(aw)) is not None:
+            gruende.append(f"Kampagne {name}: Datengrundlage nicht auswertbar ({fehler}).")
     if gruende:
         return gruende, hinweise
     if aa.get("art") != ab.get("art"):
