@@ -101,5 +101,85 @@
    "Topt": 15.507825447412307
   }
  },
- "glaettung": "REW-Glättungswerte = Positivliste (11); FR und GD ohne Parameter melden in jedem Zustand dieselbe Glättung; smoothing=None immer linear/None. Standardglättung neuer Messungen nur in GUI, nicht prüfbar (steht auf None)"
+ "glaettung": "REW-Glättungswerte = Positivliste (11); FR und GD ohne Parameter melden in jedem Zustand dieselbe Glättung; smoothing=None immer linear/None. Standardglättung neuer Messungen nur in GUI, nicht prüfbar (steht auf None)",
+ "process_smooth": {
+  "post": [
+   200,
+   "{\n  \"message\": \"Smooth ID 13 completed\"\n}"
+  ],
+  "process_result": {
+   "processName": "Smooth ID 13",
+   "message": "Completed"
+  },
+  "anzahl_messungen": 1,
+  "ohne_param": {
+   "unit": "SPL",
+   "smoothing": "1/6",
+   "startFreq": 5.859375,
+   "ppo": 96
+  },
+  "none_unveraendert": true,
+  "befund": "process-measurements Smooth: HTTP 200 synchron, Messung erhält 1/6, keine neue Messung, smoothing=None unverändert"
+ },
+ "ir_fenster": {
+  "auto": {
+   "leftWindowType": "Tukey 0.25",
+   "rightWindowType": "Tukey 0.25",
+   "leftWindowWidthms": 6.249999999999999,
+   "rightWindowWidthms": 164.39583333333331,
+   "refTimems": 6.249999999999999,
+   "addFDW": false,
+   "addMTW": false
+  },
+  "post": [
+   200,
+   "{\n  \"message\": \"Update processed\"\n}"
+  ],
+  "zurueck": {
+   "leftWindowType": "Rectangular",
+   "rightWindowType": "Rectangular",
+   "leftWindowWidthms": 6.249999999999999,
+   "rightWindowWidthms": 164.39583333333331,
+   "refTimems": 6.25,
+   "addFDW": false,
+   "addMTW": false
+  },
+  "zurueck_gleich": false,
+  "rechteck_p95_db": 3.910120612182766e-06,
+  "rechteck_offset_db": -3.0103000648622604,
+  "kurz_zurueck": {
+   "leftWindowType": "Rectangular",
+   "rightWindowType": "Rectangular",
+   "leftWindowWidthms": 6.249999999999999,
+   "rightWindowWidthms": 10.0,
+   "refTimems": 6.25,
+   "addFDW": false,
+   "addMTW": false
+  },
+  "kurz_p95_db_gegen_abgeschnitten": 3.804079592173437e-06,
+  "kurz_p95_db_gegen_voll": 11.670370325289385,
+  "kurz_freqStep": 0.3662109076976776,
+  "rew_danach": {},
+  "befund": "POST ir-windows 200; Rechteck über ganze IR -> FR = FFT der IR (p95 4e-6 dB); rechts 10 ms -> FR = FFT der bei 10 ms abgeschnittenen IR (p95 4e-6 dB, gegen volle IR 11,7 dB). REW kürzt rechte Breite auf verfügbare Länge (-1 Sample) und rundet refTime auf das Sample; Import setzt Automatik-Fenster Tukey 0.25"
+ },
+ "spatial_live_E2": {
+  "profil": "5.40 Beta 156 API 0.9.9",
+  "import_identitaet_fenster_ok": true,
+  "fenster": {
+   "leftWindowType": "Rectangular",
+   "rightWindowType": "Rectangular",
+   "leftWindowWidthms": 2.0833333333333335,
+   "rightWindowWidthms": 83.22916666666666,
+   "refTimems": 2.0833333333333335,
+   "addFDW": false,
+   "addMTW": false
+  },
+  "fr_glaettung": "None",
+  "titel": [
+   "[SPATIAL LIVE-E2] Sonde"
+  ],
+  "rest_nach_ende": [],
+  "rew_danach": {},
+  "befund": "RewWorkspace.import_ir live an b156 (Profil rew_5_40_b156.json per Version gewählt): Import, IR-Identität (percent), Rechteckfenster bis letztes Sample, Rücklesen, FR None; Aufräumen beim Ende. Vorher zwei Live-Blocker gefunden: rechte Fensterbreite +1 Sample, UUID-Kennungen fehlten im Profil"
+ }
 }

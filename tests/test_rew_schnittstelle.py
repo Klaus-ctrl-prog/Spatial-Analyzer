@@ -6,7 +6,7 @@ import pytest
 
 from spatial_analyzer.rew_schnittstelle import erstelle_stand, lade_stand, pruefe_stand
 from spatial_analyzer.tool_discovery import endpunkt
-from spatial_analyzer.tool_profile import REW_PROFIL, ToolProfile, load_profile
+from spatial_analyzer.tool_profile import ToolProfile, load_profile
 
 _E = {"status": "belegt", "zugriff": "-", "datengrundlage": "-", "pflichtzustand": "-",
       "fallen": [], "beleg": "x"}
@@ -88,10 +88,11 @@ def test_zyklische_definition_bricht_nicht():
     assert pruefe_stand(s, "5.40", erstelle_stand(s, "5.40", _profil()))["ok"]
 
 
-def test_gespeicherter_stand_deckt_alle_profilendpunkte():
+@pytest.mark.parametrize("datei", ["rew_5_40_b154.json", "rew_5_40_b156.json"])
+def test_gespeicherter_stand_deckt_alle_profilendpunkte(datei):
     # Wer dem Profil eine path-Kennung hinzufuegt, muss den Referenzstand neu erzeugen.
-    profil = load_profile(REW_PROFIL)
-    stand = lade_stand("rew_5_40_b154_schnittstelle.json")
+    profil = load_profile(datei)
+    stand = lade_stand(datei.replace(".json", "_schnittstelle.json"))
     genutzt = {endpunkt(k) for e in profil.funktionen.values() for k in e.get("kennungen", [])
                if k.startswith("path:")}
     assert genutzt == set(stand["endpunkte"])

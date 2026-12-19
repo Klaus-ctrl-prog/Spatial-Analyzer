@@ -38,7 +38,7 @@ import numpy as np
 from spatial_analyzer.rew_client import (
     _Level, _Release, _WorkspaceHttp, _check_uuid, _permission, decode_impulse_response,
 )
-from spatial_analyzer.tool_profile import REW_PROFIL, ToolProfile, ToolProfileError, load_profile
+from spatial_analyzer.tool_profile import REW_PROFIL, ToolProfile, ToolProfileError, load_profile, profil_fuer_version
 
 Transport = Callable[[str, str, Any], Any]
 
@@ -110,6 +110,7 @@ class RewWorkspace:
         self.anwender: dict[str, str] = {}  # uuid -> Titel (nur gelesen)
         self.unklar: dict[str, str] = {}  # uuid -> Schritt; neu, aber Zuordnung unbelegt (nie geloescht)
         self.reste: dict[str, str] = {}  # uuid -> Titel (Spatial-Reste frueherer Laeufe, unberuehrt)
+        self._profil_fest = profil is not None
         self.profil = profil or load_profile(REW_PROFIL)
         self._warte_s, self._max_warten_s = warte_s, max_warten_s
         self._setz_warten_s = min(5.0, max_warten_s)
@@ -150,6 +151,8 @@ class RewWorkspace:
     def __enter__(self) -> RewWorkspace:
         msg = self._t("GET", "/version", None)
         self.version = (msg.get("message", "") if isinstance(msg, dict) else str(msg)).strip()
+        if not self._profil_fest and self.profil.version != self.version:
+            self.profil = profil_fuer_version(self.version)  # unbekannte Version -> require scheitert
         self._meldungen = {p: {_key(e) for e in self._meldeliste(p)}
                            for p in ("/application/warnings", "/application/errors")}
         self._voreinst = {p: self._lies(p) for p in VOREINSTELLUNGEN}
@@ -530,7 +533,9 @@ class RewWorkspace:
         pk = int(np.argmax(np.abs(h)))
         self.setze(f"/measurements/{uuid}/ir-windows", {
             "leftWindowType": "Rectangular", "rightWindowType": "Rectangular",
-            "leftWindowWidthms": pk / fs * 1000, "rightWindowWidthms": (h.size - pk) / fs * 1000,
+            # Rechts bis zum letzten Sample: REW kuerzt laenger angeforderte Breiten auf (n - 1 - pk) / fs
+            # (live b156, docs/belege/rew_rohdaten_b156_20261219.json), das Ruecklesen wuerde sonst abweichen.
+            "leftWindowWidthms": pk / fs * 1000, "rightWindowWidthms": (h.size - 1 - pk) / fs * 1000,
             "refTimems": pk / fs * 1000, "addFDW": False, "addMTW": False}, "ir_fenster_setzen")
         return uuid
 

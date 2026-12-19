@@ -19,7 +19,13 @@ from urllib.parse import urlsplit
 import numpy as np
 import requests
 
-from spatial_analyzer.tool_profile import REW_PROFIL, ToolProfileError, load_profile
+from spatial_analyzer.tool_profile import (
+    ToolProfile,
+    ToolProfileError,
+    alle_profile,
+    load_profile,
+    profil_fuer_version,
+)
 
 DEFAULT_BASE_URL = "http://localhost:4735"
 _ALLOWED_METHOD = "GET"
@@ -149,6 +155,20 @@ def _check_uuid(value: Any) -> None:
         raise ValueError("Messungen brauchen eine eindeutige UUID, keinen Index oder Pfad")
 
 
+
+def _profil_treffer(profile: ToolProfile, method: str, key: str) -> tuple[str, list[str]]:
+    """Profilfunktionen zu einer Kennung (UUID-Kennungen vor generischen Pfaden)."""
+    if method == "GET" and "/measurements/{id}" in key:
+        # Explizite UUID-Kennungen (Workspace) haben Vorrang vor generischen Pfaden.
+        specific = key.replace("{id}", "{uuid}")
+        if any(specific in e.get("kennungen", []) for e in profile.funktionen.values()):
+            key = specific
+    matches = [name for name, e in profile.funktionen.items() if key in e.get("kennungen", [])]
+    # Derselbe Profilpfad mit ppo ist eine andere, gesperrte Funktion.
+    if key == "path:GET /measurements/{id}/frequency-response":
+        matches = [name for name in matches if name == "fr_abruf_ohne_parameter"]
+    return key, matches
+
 def _http_uuid(value: str) -> None:
     # REW verwendet UUIDs in Standardform. Insbesondere sind reservierte
     # Routen wie /measurements/selected-uuid keine Messungsziele.
@@ -255,26 +275,25 @@ def _send(session: Any, base: str, timeout: float, method: str, path: str,
         if path == "/measurements/process-measurements" and method == "POST":
             for uuid in body["measurementUUIDs"]:
                 _http_uuid(uuid)
-        profile = load_profile(REW_PROFIL)
-        if method == "GET" and "/measurements/{id}" in key:
-            # Explizite UUID-Kennungen (Workspace) haben Vorrang vor generischen Pfaden.
-            specific = key.replace("{id}", "{uuid}")
-            if any(specific in e.get("kennungen", []) for e in profile.funktionen.values()):
-                key = specific
-        matches = [name for name, e in profile.funktionen.items() if key in e.get("kennungen", [])]
-        # Derselbe Profilpfad mit ppo ist eine andere, gesperrte Funktion.
-        if key == "path:GET /measurements/{id}/frequency-response":
-            matches = [name for name in matches if name == "fr_abruf_ohne_parameter"]
-        if not matches:
+        # Vorpruefung ohne Netz: ist die Kennung in irgendeinem Profil freigegeben?
+        if not any(_profil_treffer(pr, method, key)[1] for pr in alle_profile(lader=load_profile)):
             raise RewApiError(f"REW: {key} ohne Profilfreigabe")
         version = _send(session, base, timeout, "GET", "/version")
         try:
             msg = version.json() if version.status_code == 200 else None
-            if not isinstance(msg, dict) or not isinstance(msg.get("message"), str):
-                raise RewApiError("REW-Version nicht belegbar")
+        except ValueError as exc:
+            raise RewApiError("REW-Version nicht belegbar") from exc
+        if not isinstance(msg, dict) or not isinstance(msg.get("message"), str):
+            raise RewApiError("REW-Version nicht belegbar")
+        # Profil der laufenden Version; unbekannte Version -> require scheitert (fail-closed).
+        profile = profil_fuer_version(msg["message"], lader=load_profile)
+        key, matches = _profil_treffer(profile, method, key)
+        if not matches:
+            raise RewApiError(f"REW: {key} ohne Profilfreigabe")
+        try:
             for name in matches:
                 profile.require(name, msg["message"])
-        except (ToolProfileError, ValueError) as exc:
+        except ToolProfileError as exc:
             raise RewApiError(str(exc)) from exc
     try:
         return session.request(method=method, url=base + path, timeout=timeout, allow_redirects=False,

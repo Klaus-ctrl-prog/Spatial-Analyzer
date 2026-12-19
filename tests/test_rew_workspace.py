@@ -76,6 +76,14 @@ class FakeRew:
             wert = body
             if self.verfaelsche and isinstance(body, dict):
                 wert = {**body, "extra": 1, **{k: "falsch" for k in list(body)[:1]}}
+            if path.endswith("/ir-windows") and isinstance(wert, dict) and "rightWindowWidthms" in wert:
+                # Wie das echte REW (live b156, 19.12.2026): rechte Breite hoechstens bis zum
+                # letzten Sample, (n - 1) / fs - refTime (docs/belege/rew_rohdaten_b156_20261219.json).
+                ir = self.ir.get(path.split("/")[2])
+                if ir is not None:
+                    n = len(base64.b64decode(ir["data"])) // 4
+                    grenze = (n - 1) / ir["sampleRate"] * 1000 - wert.get("refTimems", 0.0)
+                    wert = {**wert, "rightWindowWidthms": min(wert["rightWindowWidthms"], grenze)}
             self.settings[path] = wert
             return None
         if method == "GET":
