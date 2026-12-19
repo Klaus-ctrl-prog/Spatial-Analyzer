@@ -82,7 +82,7 @@ def test_process_uuids_only(http, key, ids, monkeypatch):
     profile.funktionen["uuid"]["kennungen"].append("path:GET /measurements")
     monkeypatch.setattr(rc, "load_profile", lambda _: profile)
     ws = RewWorkspace(http_transport(rc.DEFAULT_BASE_URL))
-    monkeypatch.setattr(ws, "sichern", lambda: None)
+    monkeypatch.setattr(ws, "_sichern", lambda: None)
     with ws._sperre:
         with pytest.raises((ValueError, rc.RewApiError)):
             ws._schreibe(rc._Level.S1, "POST", PROCESS, {"processName": "RMS average", key: ids})
@@ -118,7 +118,7 @@ def test_workspace_protects_original_even_with_explicit_s2():
 def test_central_denial_prevents_real_http_write(http, monkeypatch):
     transport = http_transport(rc.DEFAULT_BASE_URL)
     ws = RewWorkspace(transport)
-    monkeypatch.setattr(ws, "sichern", lambda: None)
+    monkeypatch.setattr(ws, "_sichern", lambda: None)
     with ws._sperre:
         ws._gesichert["/audio/samplerate"] = 44100
         ws._schreibe(rc._Level.S2, "POST", "/audio/samplerate", 48000)
@@ -171,7 +171,7 @@ def test_http_layer_rechecks_process_membership(http, monkeypatch):
     profile.funktionen["uuid"]["kennungen"].append("path:GET /measurements")
     monkeypatch.setattr(rc, "load_profile", lambda _: profile)
     ws = RewWorkspace(http_transport(rc.DEFAULT_BASE_URL))
-    monkeypatch.setattr(ws, "sichern", lambda: None)
+    monkeypatch.setattr(ws, "_sichern", lambda: None)
     with ws._sperre:
         body = {"processName": "RMS average", "measurementUUIDs": [UID[:-1] + "2"]}
         with pytest.raises(RewStepError, match="UUID"):
