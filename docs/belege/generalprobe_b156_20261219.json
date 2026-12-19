@@ -108,5 +108,10 @@
   "Sweep, Pegel, Mikrofon, Zeitreferenz ohne Schall nicht pruefbar",
   "SNR/Timing-Pruefung fuer echte Messungen nicht live belegt (Importe liefern beides nicht)",
   "Geraetewahl an b156 Handgriff (Setzen unbelegt)"
- ]
+ ],
+ "nachtrag_astra_review": {
+  "R1": "JBL-Vorabtest: Teilbericht ueberschrieb den JBL-Bericht nach Abbruch -> behoben (Bericht nur in _jbl_reihe)",
+  "R2": "Zeitablauf hinter Schreibstopp nicht erkannt; Meldung behauptete Teilbericht/Nutzerzustand unbelegt -> Fehlerkette ausgewertet, Meldung nur Belegtes",
+  "live_nachtest": "abbruch Exit 130 + Teilbericht 1/3; haengt Exit 2 + neue Meldung + Teilbericht 1/3; Vorbestand unveraendert"
+ }
 }
