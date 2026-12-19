@@ -53,7 +53,11 @@ class FakeRew:
                                    "sampleInterval": 1 / body["sampleRate"], "startTime": body["startTime"]}
             return None
         if method == "GET" and path.endswith("/impulse-response?normalised=false"):
-            return self.ir[path.split("/")[2]]
+            # Wie das echte REW (live b156, 19.12.2026): Einheit "percent", Werte float32(h) * 100.
+            ir = self.ir[path.split("/")[2]]
+            h = np.frombuffer(base64.b64decode(ir["data"]), ">f4")
+            return {**ir, "unit": "percent",
+                    "data": base64.b64encode((h * np.float32(100)).astype(">f4").tobytes()).decode()}
         if method == "DELETE":
             uuid = path.rsplit("/", 1)[1]
             self.messungen = {k: v for k, v in self.messungen.items() if v["uuid"] != uuid}

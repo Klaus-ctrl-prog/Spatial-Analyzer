@@ -43,6 +43,10 @@ from spatial_analyzer.tool_profile import REW_PROFIL, ToolProfile, ToolProfileEr
 Transport = Callable[[str, str, Any], Any]
 
 
+
+#: REW-Einheit 'percent' der unnormierten IR (GET ...?normalised=false), Faktor exakt in float32.
+_IR_PROZENT = np.float32(100)
+
 class RewStepError(RuntimeError):
     """Ein Schritt ist ungueltig (REW-Fehler, Ruecklesen weicht ab, Ergebnis nicht eindeutig)."""
 
@@ -516,8 +520,12 @@ class RewWorkspace:
         self._schreibe(_Level.S1, "POST", "/import/impulse-response-data", {
             "identifier": self.praefix + name, "startTime": 0.0, "sampleRate": int(fs), "splOffset": 0, "applyCal": False,
             "data": base64.b64encode(roh).decode()})
+        # REW liefert die IR bei normalised=false in "percent": bitgenau float32(h) * 100
+        # (live belegt an b156, 48/44,1 kHz, docs/belege/rew_rohdaten_b156_20261219.json).
+        # Der Identitaetsvergleich erwartet deshalb diese Werte, weiter exakt per SHA-256.
+        erwartet = (h.astype(np.float32) * _IR_PROZENT).astype(">f4").tobytes()
         uuid = self._neue_messung(vorher, f"import {name}", erwarteter_titel=self.praefix + name,
-                                  quelle=(hashlib.sha256(roh).digest(), int(fs)))
+                                  quelle=(hashlib.sha256(erwartet).digest(), int(fs)))
         self._pruefe_meldungen(f"import {name}")
         pk = int(np.argmax(np.abs(h)))
         self.setze(f"/measurements/{uuid}/ir-windows", {
