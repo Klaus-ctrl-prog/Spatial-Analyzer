@@ -282,5 +282,131 @@
    "danach": {}
   },
   "datei_bytes": 2246412
+ },
+ "rms_average": {
+  "befund": "process-measurements 'RMS average' 202 asynchron, Ergebnis in process-result results (neue UUID). Mittel = energetisch 10*log10(mean(10^(L/10))) der ungeglätteten FR der Eingänge (3 importierte IRs, Rechteckfenster): p95 1,0e-4 dB, max 5,7e-4 dB; gegen Betragsmittel p95 1,9 dB (trennscharf). Raster des Mittels beginnt 16 Bins später (11,72 Hz), FR ohne Parameter = None. Eingänge unverändert (IR, FR, Fenster). Mittelwert hat KEINE IR (GET impulse-response und ir-windows -> HTTP 400 'does not have an impulse response'); ebenso importierte Frequenzgänge.",
+  "post": [
+   202,
+   "{\n  \"message\": \"RMS average ID 10 in progress\"\n}"
+  ],
+  "process_result": {
+   "processName": "RMS average ID 10",
+   "message": "Completed"
+  },
+  "results": {
+   "4": {
+    "New measurement": "RMS-Mittelwert 1",
+    "UUID": "c6963708-0ace-4547-bc10-fc5e94b31ee5"
+   }
+  },
+  "eingaenge_unveraendert": true,
+  "avg_ir_status": 400,
+  "vergleich": {
+   "eingang_raster": [
+    [
+     5.859375,
+     0.3662109076976776,
+     65520
+    ],
+    [
+     5.859375,
+     0.3662109076976776,
+     65520
+    ],
+    [
+     5.859375,
+     0.3662109076976776,
+     65520
+    ]
+   ],
+   "mittel_raster": [
+    11.71875,
+    0.3662109076976776,
+    65503
+   ],
+   "energetisch_p95_db": 0.000101482581042589,
+   "energetisch_max_db": 0.0005739579002881356,
+   "gegen_betragsmittel_p95_db": 1.9235276849341643,
+   "danach": {}
+  },
+  "ohne_ir": {
+   "avg_post": [
+    202,
+    "{\n  \"message\": \"RMS average ID 3 in progress\"\n}"
+   ],
+   "fr_import": [
+    202,
+    "{\n  \"message\": \"Import frequency response ID 4 in progress\"\n}"
+   ],
+   "T1": {
+    "ir_status": 200,
+    "ir_kurz": {
+     "unit": "percent",
+     "startTime": 0.0,
+     "sampleInterval": 2.0833333333333333e-05,
+     "sampleRate": 48000.0,
+     "timingReference": "Keine Timing-Referenz"
+    },
+    "fenster_status": 200,
+    "fenster": "{\n  \"leftWindowType\": \"Tukey 0.25\",\n  \"rightWindowType\": \"Tukey 0.25\",\n  \"leftWindowWidthms\": 2.0833333333333335,\n  \"rig"
+   },
+   "T2": {
+    "ir_status": 200,
+    "ir_kurz": {
+     "unit": "percent",
+     "startTime": 0.0,
+     "sampleInterval": 2.0833333333333333e-05,
+     "sampleRate": 48000.0,
+     "timingReference": "Keine Timing-Referenz"
+    },
+    "fenster_status": 200,
+    "fenster": "{\n  \"leftWindowType\": \"Tukey 0.25\",\n  \"rightWindowType\": \"Tukey 0.25\",\n  \"leftWindowWidthms\": 2.0833333333333335,\n  \"rig"
+   },
+   "RMS-Mittelwert 1": {
+    "ir_status": 400,
+    "ir_kurz": "{\n  \"message\": \"RMS-Mittelwert 1 at index 3 uuid cee59344-e7cd-4d86-b4cf-7e04d64794d1 does not have an impulse response\"\n}",
+    "fenster_status": 400,
+    "fenster": "{\n  \"message\": \"RMS-Mittelwert 1 at index 3 uuid cee59344-e7cd-4d86-b4cf-7e04d64794d1 does not have an impulse response\""
+   },
+   "fr": {
+    "ir_status": 400,
+    "ir_kurz": "{\n  \"message\": \"fr at index 4 uuid 81c3b275-f813-4659-8a8d-5778659e9d2d does not have an impulse response\"\n}",
+    "fenster_status": 400,
+    "fenster": "{\n  \"message\": \"fr at index 4 uuid 81c3b275-f813-4659-8a8d-5778659e9d2d does not have an impulse response\"\n}"
+   }
+  }
+ },
+ "umbenennen": {
+  "[SPATIAL T] Neu": {
+   "status": 200,
+   "zurueck": "[SPATIAL T] Neu",
+   "gleich": true,
+   "laenge": [
+    15,
+    15
+   ]
+  },
+  "xxxxxxxxxxxxxxxxxxxx": {
+   "status": 200,
+   "zurueck": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "gleich": true,
+   "laenge": [
+    60,
+    60
+   ]
+  },
+  "Ä Ö ü ß – 1/6": {
+   "status": 200,
+   "zurueck": "Ä Ö ü ß – 1/6",
+   "gleich": true,
+   "laenge": [
+    13,
+    13
+   ]
+  },
+  "ir_unveraendert": true,
+  "uuid_gleich": true,
+  "danach": {},
+  "befund": "PUT /measurements/{uuid} {title} 200; Titel exakt zurück (auch 60 Zeichen, Umlaute, Gedankenstrich, Schrägstrich), IR und UUID unverändert; keine Kürzung über die API"
  }
 }

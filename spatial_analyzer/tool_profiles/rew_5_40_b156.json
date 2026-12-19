@@ -10,7 +10,7 @@
    "datengrundlage": "Kurve im aktuellen Zustand der Messung; bei Import mit Rechteckfenster linear 0,3662 Hz ungeglaettet",
    "pflichtzustand": "keine Abrufparameter; Glaettungszustand der Messung protokollieren",
    "fallen": [],
-   "beleg": "Opus 19.12.2026, direkte HTTP-Anfragen au\u00dferhalb Spatial an REW 5.40 Beta 156 mit synthetischen IRs (bekannte Wahrheit): docs/belege/rew_rohdaten_b156_20261219.json sha256 5f7a2bd3aa1e66403a8b5cda20f65ba4f3ec27dda15b17c18c6799c56dfa36ea; ohne Parameter: frisch None/linear, nach Smooth Gl\u00e4ttung der Messung mit ppo 96",
+   "beleg": "Opus 19.12.2026, direkte HTTP-Anfragen au\u00dferhalb Spatial an REW 5.40 Beta 156 mit synthetischen IRs (bekannte Wahrheit): docs/belege/rew_rohdaten_b156_20261219.json sha256 a596f1d800ce025ee1c499db1ab21ec93b188f989ed81f9674ffbe94c194ff34; ohne Parameter: frisch None/linear, nach Smooth Gl\u00e4ttung der Messung mit ppo 96",
    "kennungen": [
     "path:GET /measurements/{id}/frequency-response"
    ]
@@ -38,21 +38,21 @@
     "Einheit 'percent' wirkt als Faktor 100 (+40 dB)",
     "Standardfenster nach Import Tukey 0,25 / 500 ms"
    ],
-   "beleg": "Opus 19.12.2026, direkte HTTP-Anfragen au\u00dferhalb Spatial an REW 5.40 Beta 156 mit synthetischen IRs (bekannte Wahrheit): docs/belege/rew_rohdaten_b156_20261219.json sha256 5f7a2bd3aa1e66403a8b5cda20f65ba4f3ec27dda15b17c18c6799c56dfa36ea; Import bei 48 und 44,1 kHz, R\u00fcckweg bitgenau float32(h)*100, t=0 und L\u00e4nge unver\u00e4ndert",
+   "beleg": "Opus 19.12.2026, direkte HTTP-Anfragen au\u00dferhalb Spatial an REW 5.40 Beta 156 mit synthetischen IRs (bekannte Wahrheit): docs/belege/rew_rohdaten_b156_20261219.json sha256 a596f1d800ce025ee1c499db1ab21ec93b188f989ed81f9674ffbe94c194ff34; Import bei 48 und 44,1 kHz, R\u00fcckweg bitgenau float32(h)*100, t=0 und L\u00e4nge unver\u00e4ndert",
    "kennungen": [
     "path:POST /import/impulse-response-data"
    ]
   },
   "rms_average": {
-   "status": "unbelegt",
+   "status": "belegt",
    "zugriff": "POST /measurements/process-measurements processName 'RMS average'",
    "datengrundlage": "geladene mdat: energetisches Mittel der 1/48-geglaetteten ppo96-Kurven, gespeichert ppo96; importierte IRs: linear, ungeglaettet",
    "pflichtzustand": "Abruf ohne ppo; nach Fenster-/Kalibrieraenderung der Eingaenge neu bilden",
    "fallen": [
     "statische Momentaufnahme: folgt spaeteren Fensteraenderungen nicht",
-    "an b154 belegt (externe Validierung 13.12.2026); an b156 nicht neu gepr\u00fcft"
+    "Ergebnis hat keine IR (impulse-response/ir-windows -> HTTP 400); Raster beginnt 16 Bins spaeter als die Eingaenge"
    ],
-   "beleg": "-",
+   "beleg": "Opus 19.12.2026, extern an REW 5.40 Beta 156 (Instanz 4736, 3 synthetische IRs mit Rechteckfenster): docs/belege/rew_rohdaten_b156_20261219.json sha256 a596f1d800ce025ee1c499db1ab21ec93b188f989ed81f9674ffbe94c194ff34; energetisches Mittel p95 1e-4 dB, Eingaenge unveraendert",
    "kennungen": [
     "process:RMS average"
    ],
@@ -79,7 +79,7 @@
    "fallen": [
     "Feld 'smoothing' der Antwort spiegelt bei Abruf mit Parameter nur die Anfrage"
    ],
-   "beleg": "Opus 19.12.2026, direkte HTTP-Anfragen au\u00dferhalb Spatial an REW 5.40 Beta 156 mit synthetischen IRs (bekannte Wahrheit): docs/belege/rew_rohdaten_b156_20261219.json sha256 5f7a2bd3aa1e66403a8b5cda20f65ba4f3ec27dda15b17c18c6799c56dfa36ea; mcmd:Smooth (202 asynchron) und process:Smooth (200 synchron) setzen die Messungsgl\u00e4ttung, keine neue Messung, smoothing=None unver\u00e4ndert",
+   "beleg": "Opus 19.12.2026, direkte HTTP-Anfragen au\u00dferhalb Spatial an REW 5.40 Beta 156 mit synthetischen IRs (bekannte Wahrheit): docs/belege/rew_rohdaten_b156_20261219.json sha256 a596f1d800ce025ee1c499db1ab21ec93b188f989ed81f9674ffbe94c194ff34; mcmd:Smooth (202 asynchron) und process:Smooth (200 synchron) setzen die Messungsgl\u00e4ttung, keine neue Messung, smoothing=None unver\u00e4ndert",
    "kennungen": [
     "mcmd:Smooth",
     "process:Smooth"
@@ -161,7 +161,7 @@
    "datengrundlage": "Listen je REW-Sitzung; API-Fehlerantworten erscheinen dort nicht",
    "pflichtzustand": "vor und nach jedem Schritt lesen, neue Eintraege protokollieren; neuer Fehler macht den Schritt ungueltig",
    "fallen": [],
-   "beleg": "Opus 19.12.2026, direkte HTTP-Anfragen au\u00dferhalb Spatial an REW 5.40 Beta 156 mit synthetischen IRs (bekannte Wahrheit): docs/belege/rew_rohdaten_b156_20261219.json sha256 5f7a2bd3aa1e66403a8b5cda20f65ba4f3ec27dda15b17c18c6799c56dfa36ea; /application/warnings und /errors HTTP 200",
+   "beleg": "Opus 19.12.2026, direkte HTTP-Anfragen au\u00dferhalb Spatial an REW 5.40 Beta 156 mit synthetischen IRs (bekannte Wahrheit): docs/belege/rew_rohdaten_b156_20261219.json sha256 a596f1d800ce025ee1c499db1ab21ec93b188f989ed81f9674ffbe94c194ff34; /application/warnings und /errors HTTP 200",
    "kennungen": [
     "path:GET /application/warnings",
     "path:GET /application/errors"
@@ -175,7 +175,7 @@
    "fallen": [
     "UUID als Daueridentitaet verwenden"
    ],
-   "beleg": "Opus 19.12.2026, direkte HTTP-Anfragen au\u00dferhalb Spatial an REW 5.40 Beta 156 mit synthetischen IRs (bekannte Wahrheit): docs/belege/rew_rohdaten_b156_20261219.json sha256 5f7a2bd3aa1e66403a8b5cda20f65ba4f3ec27dda15b17c18c6799c56dfa36ea; alle Zugriffe je UUID",
+   "beleg": "Opus 19.12.2026, direkte HTTP-Anfragen au\u00dferhalb Spatial an REW 5.40 Beta 156 mit synthetischen IRs (bekannte Wahrheit): docs/belege/rew_rohdaten_b156_20261219.json sha256 a596f1d800ce025ee1c499db1ab21ec93b188f989ed81f9674ffbe94c194ff34; alle Zugriffe je UUID",
    "kennungen": []
   },
   "eq_einstellungen": {
@@ -218,7 +218,7 @@
    "fallen": [
     "REW kuerzt die rechte Breite auf die verfuegbare IR-Laenge (-1 Sample) und rundet refTime auf das Sample: Rueckleseabgleich mit Toleranz 1 Sample"
    ],
-   "beleg": "Opus 19.12.2026, extern an REW 5.40 Beta 156 mit synthetischer IR: docs/belege/rew_rohdaten_b156_20261219.json sha256 5f7a2bd3aa1e66403a8b5cda20f65ba4f3ec27dda15b17c18c6799c56dfa36ea; Rechteck ganz = FFT der IR, rechts 10 ms = FFT der abgeschnittenen IR (p95 4e-6 dB); UUID-Pfade POST/GET ir-windows und GET impulse-response?normalised=false live per UUID aufgerufen",
+   "beleg": "Opus 19.12.2026, extern an REW 5.40 Beta 156 mit synthetischer IR: docs/belege/rew_rohdaten_b156_20261219.json sha256 a596f1d800ce025ee1c499db1ab21ec93b188f989ed81f9674ffbe94c194ff34; Rechteck ganz = FFT der IR, rechts 10 ms = FFT der abgeschnittenen IR (p95 4e-6 dB); UUID-Pfade POST/GET ir-windows und GET impulse-response?normalised=false live per UUID aufgerufen",
    "kennungen": [
     "path:POST /measurements/{id}/ir-windows",
     "path:POST /measurements/{uuid}/ir-windows",
@@ -247,7 +247,7 @@
    "fallen": [
     "Index verschiebt sich nach dem Loeschen"
    ],
-   "beleg": "Opus 19.12.2026, direkte HTTP-Anfragen au\u00dferhalb Spatial an REW 5.40 Beta 156 mit synthetischen IRs (bekannte Wahrheit): docs/belege/rew_rohdaten_b156_20261219.json sha256 5f7a2bd3aa1e66403a8b5cda20f65ba4f3ec27dda15b17c18c6799c56dfa36ea; DELETE je UUID, REW danach leer",
+   "beleg": "Opus 19.12.2026, direkte HTTP-Anfragen au\u00dferhalb Spatial an REW 5.40 Beta 156 mit synthetischen IRs (bekannte Wahrheit): docs/belege/rew_rohdaten_b156_20261219.json sha256 a596f1d800ce025ee1c499db1ab21ec93b188f989ed81f9674ffbe94c194ff34; DELETE je UUID, REW danach leer",
    "kennungen": [
     "path:DELETE /measurements/{id}"
    ]
@@ -269,14 +269,12 @@
    ]
   },
   "messung_umbenennen": {
-   "status": "unbelegt",
+   "status": "belegt",
    "zugriff": "PUT /measurements/{uuid} {'title': ...}",
    "datengrundlage": "aendert nur Name (und Notes); Ruecklesen per GET",
    "pflichtzustand": "nur eigene Messungen; danach zuruecklesen",
-   "fallen": [
-    "an b154 belegt (Live-Pruefung 05.12.2026 (Name/Notes zurueckgelesen, Umlaute, mehrzeilig)); an b156 nicht neu gepr\u00fcft"
-   ],
-   "beleg": "-",
+   "fallen": [],
+   "beleg": "Opus 19.12.2026, extern an REW 5.40 Beta 156 (Instanz 4736): docs/belege/rew_rohdaten_b156_20261219.json sha256 a596f1d800ce025ee1c499db1ab21ec93b188f989ed81f9674ffbe94c194ff34; Titel exakt zurueck, IR/UUID unveraendert",
    "kennungen": [
     "path:PUT /measurements/{id}"
    ]
@@ -401,7 +399,7 @@
    "fallen": [
     "ASIO-Pfade liefern HTTP 400, wenn REW nicht mit ASIO-Treiber laeuft (nicht aufgenommen)"
    ],
-   "beleg": "Opus 19.12.2026, direkte HTTP-Anfragen au\u00dferhalb Spatial an REW 5.40 Beta 156 mit synthetischen IRs (bekannte Wahrheit): docs/belege/rew_rohdaten_b156_20261219.json sha256 5f7a2bd3aa1e66403a8b5cda20f65ba4f3ec27dda15b17c18c6799c56dfa36ea; alle 60 Pfade HTTP 200 wie b154 (Liste docs/belege/rew_get_live_20261219.json sha256 d2748b89bfda932aa4027000ac0ceac8ec75eec70047ce9a166d19d5ae53c929)",
+   "beleg": "Opus 19.12.2026, direkte HTTP-Anfragen au\u00dferhalb Spatial an REW 5.40 Beta 156 mit synthetischen IRs (bekannte Wahrheit): docs/belege/rew_rohdaten_b156_20261219.json sha256 a596f1d800ce025ee1c499db1ab21ec93b188f989ed81f9674ffbe94c194ff34; alle 60 Pfade HTTP 200 wie b154 (Liste docs/belege/rew_get_live_20261219.json sha256 d2748b89bfda932aa4027000ac0ceac8ec75eec70047ce9a166d19d5ae53c929)",
    "kennungen": [
     "path:GET /alignment-tool/commands",
     "path:GET /application/commands",
@@ -473,7 +471,7 @@
    "fallen": [
     "Ohne Parameter liefert REW die in der Messung eingestellte Glaettung (belegt 19.12.: nach Smooth 1/6 ppo 96 statt linear)"
    ],
-   "beleg": "Opus 19.12.2026, direkte HTTP-Anfragen au\u00dferhalb Spatial an REW 5.40 Beta 156 mit synthetischen IRs (bekannte Wahrheit): docs/belege/rew_rohdaten_b156_20261219.json sha256 5f7a2bd3aa1e66403a8b5cda20f65ba4f3ec27dda15b17c18c6799c56dfa36ea; IR-R\u00fcckweg normalised=false = float32(h)*100 ('percent'), FR smoothing=None = FFT der IR (p95 3e-6 dB), GD wie b154",
+   "beleg": "Opus 19.12.2026, direkte HTTP-Anfragen au\u00dferhalb Spatial an REW 5.40 Beta 156 mit synthetischen IRs (bekannte Wahrheit): docs/belege/rew_rohdaten_b156_20261219.json sha256 a596f1d800ce025ee1c499db1ab21ec93b188f989ed81f9674ffbe94c194ff34; IR-R\u00fcckweg normalised=false = float32(h)*100 ('percent'), FR smoothing=None = FFT der IR (p95 3e-6 dB), GD wie b154",
    "kennungen": [
     "path:GET /measurements/{id}",
     "path:GET /measurements/{id}/ir-windows",
@@ -504,7 +502,7 @@
    "fallen": [
     "Pfad als Windows-Pfad; ueberschreibt vorhandene Datei vermutlich ungefragt (nicht geprueft): nur neue Dateinamen verwenden"
    ],
-   "beleg": "Opus 19.12.2026, extern an REW 5.40 Beta 156 (Instanz 4736, eigene Testdaten): docs/belege/rew_rohdaten_b156_20261219.json sha256 5f7a2bd3aa1e66403a8b5cda20f65ba4f3ec27dda15b17c18c6799c56dfa36ea",
+   "beleg": "Opus 19.12.2026, extern an REW 5.40 Beta 156 (Instanz 4736, eigene Testdaten): docs/belege/rew_rohdaten_b156_20261219.json sha256 a596f1d800ce025ee1c499db1ab21ec93b188f989ed81f9674ffbe94c194ff34",
    "kennungen": [
     "mscmd:Save all"
    ]
@@ -518,7 +516,7 @@
     "ersetzt nicht, fuegt hinzu: dieselbe Datei zweimal = Messungen mit gleicher UUID",
     "mdat aus REW 5.20 ohne UUID erhaelt je Laden neue UUIDs (b154-Befund)"
    ],
-   "beleg": "Opus 19.12.2026, extern an REW 5.40 Beta 156 (Instanz 4736, eigene Testdaten): docs/belege/rew_rohdaten_b156_20261219.json sha256 5f7a2bd3aa1e66403a8b5cda20f65ba4f3ec27dda15b17c18c6799c56dfa36ea",
+   "beleg": "Opus 19.12.2026, extern an REW 5.40 Beta 156 (Instanz 4736, eigene Testdaten): docs/belege/rew_rohdaten_b156_20261219.json sha256 a596f1d800ce025ee1c499db1ab21ec93b188f989ed81f9674ffbe94c194ff34",
    "kennungen": [
     "mscmd:Load"
    ]
