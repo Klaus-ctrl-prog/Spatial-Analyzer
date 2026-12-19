@@ -450,13 +450,13 @@
   },
   "lesen_messung": {
    "status": "belegt",
-   "zugriff": "GET /measurements/{id}, /ir-windows, /impulse-response?normalised=true|false, /frequency-response?smoothing=None, /filters, /equaliser",
+   "zugriff": "GET /measurements/{id}, /ir-windows, /impulse-response?normalised=true|false, /frequency-response?smoothing=None, /filters, /equaliser, /group-delay?smoothing=None",
    "datengrundlage": "Metadaten, IR-Fenster, IR (normalised=true Peak 1,0; false unnormiert), FR ungeglaettet linear (smoothing=None, unabhaengig von der in REW gesetzten Glaettung), EQ/Filter als Provenienz",
-   "pflichtzustand": "normalised immer ausdruecklich senden; FR immer mit smoothing=None",
+   "pflichtzustand": "normalised immer ausdruecklich senden; FR und GD immer mit smoothing=None, Antwort muss smoothing 'None' und freqStep melden (Client prueft)",
    "fallen": [
     "Ohne Parameter liefert REW die in der Messung eingestellte Glaettung (belegt 19.12.: nach Smooth 1/6 ppo 96 statt linear)"
    ],
-   "beleg": "Live an REW 5.40 Beta 154: Metadaten/IR-Fenster PR #38/#129; IR normalised=true/false 09.12.2026 (PR #118, rew_client.get_impulse_response); filters/equaliser 09.12.2026 (PR #124, rew_client.get_measurement_eq); smoothing=None Opus 19.12.2026 docs/belege/rew_smoothing_none_20261219.json sha256 69a5281f446b1273581217883f89ff2e271b6a0aa0e3a59960830bcdd268fe89",
+   "beleg": "Live an REW 5.40 Beta 154: Metadaten/IR-Fenster PR #38/#129; IR normalised=true/false 09.12.2026 (PR #118, rew_client.get_impulse_response); filters/equaliser 09.12.2026 (PR #124, rew_client.get_measurement_eq); smoothing=None Opus 19.12.2026 docs/belege/rew_smoothing_none_20261219.json sha256 69a5281f446b1273581217883f89ff2e271b6a0aa0e3a59960830bcdd268fe89; group-delay smoothing=None Opus 19.12.2026 docs/belege/rew_group_delay_20261219.json sha256 cfd2960030228f9f763f7df415678c849ec9bf8febc9b7adfc003cb699967f83",
    "kennungen": [
     "path:GET /measurements/{id}",
     "path:GET /measurements/{id}/ir-windows",
@@ -464,7 +464,8 @@
     "path:GET /measurements/{id}/impulse-response?normalised=true",
     "path:GET /measurements/{id}/frequency-response?smoothing=None",
     "path:GET /measurements/{id}/filters",
-    "path:GET /measurements/{id}/equaliser"
+    "path:GET /measurements/{id}/equaliser",
+    "path:GET /measurements/{id}/group-delay?smoothing=None"
    ]
   },
   "lesen_messung_befehlsliste": {

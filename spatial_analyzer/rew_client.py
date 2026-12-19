@@ -533,7 +533,30 @@ class ReadOnlyRewClient:
         """
         _check_uuid(uuid)
         data = self._request(f"/measurements/{uuid}/frequency-response?smoothing=None")
+        _require_unsmoothed(data, "Frequenzgang")
         return decode_frequency_response(data)
+
+    def get_group_delay(self, uuid: str) -> dict[str, Any]:
+        """Ungeglaettete Gruppenlaufzeit einer Messung per UUID, dekodiert.
+
+        Format live an REW 5.40 b154 belegt (19.12.2026,
+        docs/belege/rew_group_delay_20261219.json): wie der Frequenzgang, aber
+        nur `magnitude` (Laufzeit in `unit` "s"), kein `phase`. Ohne Parameter
+        liefert REW die in der Messung eingestellte Glaettung (nach Smooth 1/6:
+        ppo 96) - daher immer `smoothing=None`, und die Antwort wird geprueft.
+
+        Rueckgabe: `freq_hz`, `group_delay_s`, `smoothing`, `unit`.
+        """
+        _check_uuid(uuid)
+        data = self._request(f"/measurements/{uuid}/group-delay?smoothing=None")
+        _require_unsmoothed(data, "Gruppenlaufzeit")
+        if not isinstance(data, dict) or data.get("unit") != "s":
+            raise RewApiError(f"Gruppenlaufzeit: Einheit {data.get('unit') if isinstance(data, dict) else None!r} statt 's'")
+        if data.get("phase") is not None:
+            raise RewApiError("Gruppenlaufzeit-Antwort enthaelt unerwartet 'phase'")
+        fr = decode_frequency_response(data)
+        return {"freq_hz": fr["freq_hz"], "group_delay_s": fr["spl_db"],
+                "smoothing": fr["smoothing"], "unit": fr["unit"]}
 
     def get_ir_windows(self, uuid: str) -> dict[str, Any]:
         """IR-Fenstereinstellungen einer Messung per UUID, dekodiert.
@@ -606,6 +629,21 @@ def _require_number(data: dict[str, Any], key: str) -> float:
     if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
         raise RewApiError(f"REW-Feld {key!r} fehlt oder ist keine endliche Zahl")
     return float(value)
+
+
+def _require_unsmoothed(data: Any, was: str) -> None:
+    """Glaettung immer pruefen: angefordert ist smoothing=None.
+
+    REW muss `smoothing` == "None" melden und ein lineares Raster (`freqStep`)
+    liefern. Ein `ppo`-Raster ist an b154 das Zeichen einer Glaettung (belegt
+    19.12.2026); geglaettete Daten werden nie still weitergereicht.
+    """
+    if not isinstance(data, dict):
+        raise RewApiError(f"{was}-Antwort ist kein JSON-Objekt")
+    if data.get("smoothing") != "None":
+        raise RewApiError(f"{was}: REW meldet Glaettung {data.get('smoothing')!r} statt 'None'")
+    if data.get("ppo") is not None or data.get("freqStep") is None:
+        raise RewApiError(f"{was}: kein lineares Raster (ppo={data.get('ppo')!r}) - ungeglaettet erwartet")
 
 
 def decode_frequency_response(data: Any) -> dict[str, Any]:
