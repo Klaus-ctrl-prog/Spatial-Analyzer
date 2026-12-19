@@ -65,7 +65,7 @@ class FakeRew:
                            "results": {str(self.n): {}}}
             return {"message": "Started ID 17"}
         if method == "POST" and path.endswith("/command") and "/measurements/" in path:
-            if body["command"] == "Fehler":
+            if body["command"] == "Smooth" and getattr(self, "fehler_beim_glaetten", False):
                 self.errors.append({"title": "x", "message": "kaputt"})
             return None
         if method == "POST":
@@ -125,12 +125,12 @@ def test_ruecklesen_weicht_ab():
 def test_neuer_rew_fehler_macht_schritt_ungueltig():
     rew = FakeRew()
     ws = RewWorkspace(rew, profil=_testprofil(), warte_s=0)
-    ws.profil.funktionen["minimum_phase_version"]["status"] = "belegt"  # nur fuer diesen Test
-    ws.profil.funktionen["minimum_phase_version"]["kennungen"] = ["mcmd:Fehler", "uuid:mcmd:Fehler"]
+    # Der Transport laesst auch mit Testprofil keine erfundenen Befehle durch.
+    rew.fehler_beim_glaetten = True
     with pytest.raises(RewStepError, match="REW meldet Fehler"):
         with ws:
             u = ws.import_ir("Sonde", H, 48000)
-            ws.messungsbefehl(u, "Fehler")
+            ws.messungsbefehl(u, "Smooth", {"smoothing": "1/6"})
 
 
 def test_unbelegte_funktion_abgelehnt():

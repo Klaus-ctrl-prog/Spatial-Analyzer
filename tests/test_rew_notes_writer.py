@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 
 from spatial_analyzer.guided_session import PROFILES, load_manifest, run_guided_session
 from spatial_analyzer.rew_client import RewApiError
 from spatial_analyzer.rew_notes_writer import RewNotesWriter
 from tests.test_guided_session import _scripted_client
+
+
+UID = "00000000-0000-4000-8000-000000000001"
 
 
 class _Resp:
@@ -22,6 +27,9 @@ class _Session:
         self._status = status_code
 
     def request(self, **kwargs):
+        if kwargs["method"] == "GET":
+            assert kwargs["url"].endswith("/version")
+            return SimpleNamespace(status_code=200, json=lambda: {"message": "5.40 Beta 154 API 0.9.9"})
         self.calls.append(kwargs)
         return _Resp(self._status, "boom")
 
@@ -31,37 +39,67 @@ class _Reader:
         self._meta = meta or {}
         self._error = error
 
+    ids = ()
+
+    def measurement_ids(self):
+        return set(self.ids)
+
     def get_measurement_meta(self, uuid):
         if self._error:
             raise self._error
         return self._meta
 
 
+def _new(writer, uuid):
+    writer.begin_step()
+    writer._reader.ids = (uuid,)
+
+
 class TestRewNotesWriter:
+    @pytest.mark.parametrize("before, after", [
+        (None, (UID,)), ((UID,), (UID,)), ((), (UID, "another")), (("old",), (UID,)),
+    ])
+    def test_no_put_without_unique_new_measurement(self, before, after):
+        session = _Session()
+        reader = _Reader()
+        writer = RewNotesWriter(reader=reader, session=session)
+        if before is not None:
+            reader.ids = before
+            writer.begin_step()
+        reader.ids = after
+        assert not writer.write_title_and_notes(UID, "T", "N").ok
+        assert not session.calls
+
     def test_put_only_title_and_notes_by_uuid_and_verify(self):
         session = _Session()
         writer = RewNotesWriter(reader=_Reader({"title": "BD-01", "notes": "a\r\nb"}), session=session)
-        result = writer.write_title_and_notes("uuid-1", "BD-01", "a\nb")
+        _new(writer, UID)
+        result = writer.write_title_and_notes(UID, "BD-01", "a\nb")
         assert result.ok and result.status_text() == "ok"
         assert len(session.calls) == 1
         call = session.calls[0]
         assert call["method"] == "PUT"
-        assert call["url"] == "http://localhost:4735/measurements/uuid-1"
+        assert call["url"] == "http://localhost:4735/measurements/00000000-0000-4000-8000-000000000001"
         assert call["json"] == {"title": "BD-01", "notes": "a\nb"}
+        assert not writer.write_title_and_notes(UID, "T", "N").ok
+        assert len(session.calls) == 1
 
     def test_readback_mismatch_is_failure(self):
         writer = RewNotesWriter(reader=_Reader({"title": "BD-01", "notes": "anders"}), session=_Session())
-        result = writer.write_title_and_notes("u", "BD-01", "text")
+        _new(writer, UID)
+        result = writer.write_title_and_notes(UID, "BD-01", "text")
         assert not result.ok and "weichen" in result.message
 
     def test_http_error_is_failure(self):
         writer = RewNotesWriter(reader=_Reader({"title": "x", "notes": "y"}), session=_Session(status_code=500))
-        result = writer.write_title_and_notes("u", "x", "y")
+        _new(writer, UID)
+        result = writer.write_title_and_notes(UID, "x", "y")
         assert not result.ok and "HTTP 500" in result.message
 
     def test_readback_error_is_failure(self):
         writer = RewNotesWriter(reader=_Reader(error=RewApiError("weg")), session=_Session())
-        assert not writer.write_title_and_notes("u", "x", "y").ok
+        _new(writer, UID)
+        assert not writer.write_title_and_notes(UID, "x", "y").ok
 
     def test_empty_uuid_never_sends(self):
         session = _Session()
@@ -72,7 +110,7 @@ class TestRewNotesWriter:
     def test_other_fields_rejected(self):
         writer = RewNotesWriter(reader=_Reader(), session=_Session())
         with pytest.raises(ValueError):
-            writer._put("u", {"title": "x", "micCalPath": "c"})
+            writer._put(UID, {"title": "x", "micCalPath": "c"})
 
 
 class _RecordingWriter:
@@ -196,7 +234,8 @@ class TestRewNotesWriterLocalOnly:
     def test_put_disables_redirects(self):
         session = _Session()
         writer = RewNotesWriter(reader=_Reader({"title": "T", "notes": "N"}), session=session)
-        writer.write_title_and_notes("u1", "T", "N")
+        _new(writer, UID)
+        writer.write_title_and_notes(UID, "T", "N")
         assert session.calls[0]["allow_redirects"] is False
 
     def test_default_session_ignores_environment_proxies(self):
