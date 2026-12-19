@@ -1,5 +1,6 @@
 """G2. Echte b156-Antworten aus den Belegen, Dateiinhalte aus dem synthetischen MDAT-Test."""
 
+import base64
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -21,7 +22,7 @@ BASE = "http://127.0.0.1:4735"
 
 
 @pytest.fixture
-def setup(monkeypatch, tmp_path):
+def http_setup(monkeypatch, tmp_path):
     # b156 ist laut LIVE["schnittstelle"] identisch zu diesem Mitschnitt.
     referenz = json.loads((BELEGE / "rew_schnittstelle_b154_voll_20261219.json").read_bytes())
     monkeypatch.setattr(rs, "ordner", lambda: tmp_path)
@@ -29,6 +30,12 @@ def setup(monkeypatch, tmp_path):
     daten = {UID: {"ir": rs.ir_digest(np.array([0, .1, 1, -.3, .05], np.float32) * np.float32(100)),
                    "rate": 48000, "start": -.001}}
     zustand.daten = daten
+    zustand.meta = {"uuid": UID, "title": "P01_L", "notes": "Sofa"}
+    zustand.datei = {"uuid2": UID}
+    zustand.ir = None
+    zustand.fr = {"startFreq": 20.0, "freqStep": 0.5, "magnitude": _b64([80, 81, 82]),
+                  "phase": _b64([0, 1, 2]), "smoothing": "None", "unit": "dB SPL"}
+    zustand.fehler = (400, f"P01_L at index 1 uuid {UID} does not have an impulse response")
 
     def request(method, url, **kw):
         pfad = url.removeprefix(BASE)
@@ -38,12 +45,26 @@ def setup(monkeypatch, tmp_path):
             body = kw["json"]
             zustand.posts.append(body["command"])
             if body["command"] == "Save all":
-                Path(body["parameters"][0]).write_bytes(_file({"uuid2": UID}))
+                Path(body["parameters"][0]).write_bytes(_file(zustand.datei))
             else:
                 assert body["command"] == "Load"
                 zustand.liste = {"1": {"uuid": UID, "title": "OPUS-S1"}}
             code, text = zustand.antwort
             data = json.loads(text)
+        elif method == "DELETE" and pfad == f"/measurements/{UID}":
+            zustand.posts.append("DELETE")
+            zustand.liste.clear()
+            data = {}
+        elif pfad == f"/measurements/{UID}":
+            data = zustand.meta
+        elif pfad in (f"/measurements/{UID}/impulse-response?normalised=false", f"/measurements/{UID}/ir-windows"):
+            if zustand.ir is None:
+                code, message = zustand.fehler
+                data = {"message": message}
+            else:
+                data = zustand.ir if "impulse-response" in pfad else {}
+        elif pfad == f"/measurements/{UID}/frequency-response?smoothing=None":
+            data = zustand.fr
         elif pfad == "/version":
             data = {"message": LIVE["rew_version"]}
         elif pfad == "/doc.json":
@@ -56,14 +77,19 @@ def setup(monkeypatch, tmp_path):
             data = []
         else:
             raise rc.RewApiError("Ausfall der ungenutzten Voreinstellung")
-        return SimpleNamespace(status_code=code, content=b"json", json=lambda: data)
+        return SimpleNamespace(status_code=code, content=b"json", text=json.dumps(data), json=lambda: data)
 
     t = http_transport(BASE)
     t.session = SimpleNamespace(request=request)
     ws = RewWorkspace(t, max_warten_s=0)
-    monkeypatch.setattr(ws, "_fingerabdruecke", lambda: zustand.daten if zustand.liste else {})
     zustand.ws = ws
     return zustand
+
+
+@pytest.fixture
+def setup(http_setup, monkeypatch):
+    monkeypatch.setattr(http_setup.ws, "_fingerabdruecke", lambda: http_setup.daten if http_setup.liste else {})
+    return http_setup
 
 
 @pytest.mark.parametrize("pfad", ["/doc.json", *BEFEHLSLISTEN])
@@ -175,3 +201,67 @@ def test_notes_bei_sicherungsfehler_ohne_put(monkeypatch):
     monkeypatch.setattr(writer, "_sichere", fehler)
     result = writer.write_title_and_notes(UID, "test", "test")
     assert not result.ok and "keine Sicherung" in result.message and not session.calls
+
+
+def _b64(values):
+    return base64.b64encode(np.asarray(values, dtype=">f4").tobytes()).decode()
+
+
+@pytest.mark.parametrize("log", [False, True])
+def test_ohne_ir_sichern_und_phase_pruefen(http_setup, log):
+    http_setup.liste = {"1": http_setup.meta}
+    http_setup.datei.update(with_ir=False, log=log)
+    if log:
+        del http_setup.fr["freqStep"]
+        http_setup.fr["ppo"] = 96
+        http_setup.fr.pop("phase")
+    with pytest.raises(RewStepError, match="Anwendermessung"), http_setup.ws as ws:
+        assert ws.sichern().is_file()
+        http_setup.fr["phase"] = _b64([0, 1, 3])
+        ws.sichern()
+    assert http_setup.posts == ["Save all"]
+
+
+@pytest.mark.parametrize("code,message", [(400, "other error"), (500, None),
+                                          (400, "x at index 1 uuid other does not have an impulse response")])
+def test_kein_ir_ersatz_bei_anderem_fehler(http_setup, code, message):
+    http_setup.liste = {"1": http_setup.meta}
+    http_setup.fehler = (code, message or http_setup.fehler[1])
+    with pytest.raises(rc.RewApiError, match="HTTP"):
+        with http_setup.ws:
+            pytest.fail("Fehler ignoriert")
+
+
+@pytest.mark.parametrize("falsch", [{"spl": (80, 81, 83)}, {"step": 1.0}, {"with_ir": True}])
+def test_ohne_ir_falsche_datei_sperrt(http_setup, falsch):
+    http_setup.liste = {"1": http_setup.meta}
+    http_setup.datei.update(with_ir=False, log=False)
+    http_setup.datei.update(falsch)
+    with pytest.raises(RewStepError, match="Sicherung"), http_setup.ws as ws:
+        ws.sichern()
+
+
+@pytest.mark.parametrize("abweichung", [None, "ir", "titel", "ohne_quelle", "bindung"])
+def test_aufraeumen_nach_save_fehler_nur_mit_eigentum(http_setup, abweichung):
+    http_setup.antwort = [202, DATEI["save"][1]]
+    with pytest.raises(RewStepError, match="Sicherung"), http_setup.ws as ws:
+        http_setup.meta["title"] = ws.praefix + "Sonde"
+        http_setup.liste = {"1": http_setup.meta}
+        http_setup.ir = {"data": _b64([0, 100]), "unit": "percent", "startTime": 0,
+                    "sampleRate": 48000, "sampleInterval": 1 / 48000}
+        ws.eigene[UID] = http_setup.meta["title"]
+        ws._quellen[UID] = (bytes.fromhex(rs.ir_digest(np.array([0, 100]))), 48000)
+        with pytest.raises(RewStepError, match="Status"):
+            ws.sichern()
+        with pytest.raises(RewStepError, match="Sicherung"):
+            ws.loesche(UID)
+        if abweichung == "ir":
+            http_setup.ir["data"] = _b64([1, 100])
+        elif abweichung == "titel":
+            http_setup.meta["title"] = "Fremd"
+        elif abweichung == "ohne_quelle":
+            ws._quellen.clear()
+        elif abweichung == "bindung":
+            ws._t.base = "http://127.0.0.1:4736"
+    assert http_setup.posts == (["Save all"] if abweichung else ["Save all", "DELETE"])
+    assert bool(http_setup.liste) == bool(abweichung)

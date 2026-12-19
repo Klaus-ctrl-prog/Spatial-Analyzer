@@ -41,7 +41,7 @@ import numpy as np
 from spatial_analyzer import rew_sicherung as rs
 from spatial_analyzer.atomic_io import atomic_write_text
 from spatial_analyzer.rew_client import (
-    _Level, _Release, _WorkspaceHttp, _check_uuid, _permission, decode_impulse_response,
+    RewOhneIR, _Level, _Release, _WorkspaceHttp, _check_uuid, _permission, decode_impulse_response,
 )
 from spatial_analyzer.rew_sperre import Schreibsperre
 from spatial_analyzer.tool_profile import REW_PROFIL, ToolProfile, ToolProfileError, load_profile, profil_fuer_version
@@ -140,17 +140,19 @@ class RewWorkspace:
         self._gesichert: dict[str, Any] = {}
         self._erwartet: dict[str, str] = {}  # exakter Zustand, unabhaengig von mutablen Antworten
         self._stopp: str | None = None
+        self._sicherungsstopp = False
         self._meldungen: dict[str, set[str]] = {}
         self.protokoll: list[dict[str, Any]] = []
 
     def _stoppe(self, pfad: str, grund: str) -> Never:
+        self._sicherungsstopp = pfad == "Sicherung" and self._stopp is None
         self._stopp = f"REW-Schreibstopp bei {pfad}: {grund}. Einstellungen von Hand pruefen."
         self._log("schreibstopp", pfad=pfad, grund=grund)
         raise RewSchreibstopp(self._stopp)
 
-    def _pruefe_einstellungen(self) -> None:
+    def _pruefe_einstellungen(self, *, aufraeumen: bool = False) -> None:
         """Auch zwischen zwei Wiederherstellungen kann ein Mensch REW bedienen."""
-        if self._stopp:
+        if self._stopp and not (aufraeumen and self._sicherungsstopp):
             raise RewSchreibstopp(self._stopp)
         if not self._erwartet:
             return
@@ -171,7 +173,7 @@ class RewWorkspace:
                 self._stoppe(pfad, "Einstellung seit dem letzten Schritt veraendert")
 
     def _schreibe(self, stufe: _Level, methode: str, pfad: str, wert: Any,
-                  *, ziel: str | None = None, neu: bool = False) -> Any:
+                  *, ziel: str | None = None, neu: bool = False, abschluss: bool = False) -> Any:
         self._sperre.pruefe()
         if ziel is not None:
             if ziel in self.anwender or ziel in self.reste:
@@ -184,14 +186,26 @@ class RewWorkspace:
                 self._nur_eigene(ziel)
         elif stufe is _Level.S2 and pfad not in self._gesichert:
             raise RewStepError("Keine gesicherte Einstellung")
-        self._pruefe_einstellungen()
+        # Nur eigene, reproduzierbare IR-Importe brauchen beim Loeschen kein Save all.
+        aufraeumen = (abschluss and isinstance(self._t, _WorkspaceHttp) and methode == "DELETE"
+                      and ziel is not None and ziel in self._quellen and ziel in self.eigene
+                      and ziel not in self.kampagne and ziel not in self.nutzer_neu
+                      and pfad == f"/measurements/{ziel}")
+        self._pruefe_einstellungen(aufraeumen=aufraeumen)
         freigabe = _Release(stufe, ziel, issuer=self)
         kennung = _permission(methode, pfad, wert, freigabe)
         if isinstance(self._t, _WorkspaceHttp):
             if pfad == "/measurements/command":
                 raise RewStepError("Dateibefehl nur ueber Sicherung")
-            self.sichern()
-            self._pruefe_einstellungen()
+            if aufraeumen and ziel is not None:
+                self._pruefe_bindung(aufraeumen=True)
+                meta = self._t("GET", pfad, None)
+                if meta.get("uuid") != ziel or meta.get("title") != self.eigene[ziel]:
+                    raise RewStepError(f"Messung {ziel}: Eigentum nicht mehr nachweisbar")
+                self._pruefe_ziel(ziel, self._bestand())
+            else:
+                self.sichern()
+                self._pruefe_einstellungen()
         self._log("schreibfreigabe", stufe=stufe.name, kennung=kennung, uuid=ziel)
         if pfad in self._erwartet:
             # Bei Abbruch zwischen Senden und Ruecklesen darf nur der exakte
@@ -255,11 +269,11 @@ class RewWorkspace:
             self._stoppe("/doc.json", f"Schnittstelle weicht ab: {status}")
         self._bindung = (self._t.base, self._t.session, self.version) if isinstance(self._t, _WorkspaceHttp) else None
 
-    def _pruefe_bindung(self) -> None:
+    def _pruefe_bindung(self, *, aufraeumen: bool = False) -> None:
         self._sperre.pruefe()
         if not isinstance(self._t, _WorkspaceHttp) or self._bindung != (self._t.base, self._t.session, self.version):
             self._stoppe("/version", "keine gepruefte REW-Instanz")
-        if self._stopp:
+        if self._stopp and not (aufraeumen and self._sicherungsstopp):
             raise RewSchreibstopp(self._stopp)
 
     def _dateibefehl(self, name: str, datei: Path) -> Any:
@@ -295,8 +309,15 @@ class RewWorkspace:
             self._pruefe_uuid(uid, bestand)
             pfad = f"/measurements/{uid}"
             meta = self._t("GET", pfad, None)
-            ir = decode_impulse_response(self._t("GET", pfad + "/impulse-response?normalised=false", None))
-            if meta.get("uuid") != uid or ir["unit"] != "percent" or not ir["sample_rate_hz"]:
+            if meta.get("uuid") != uid:
+                raise RewStepError(f"Messung {uid} nicht sicher identifizierbar")
+            try:
+                ir = decode_impulse_response(self._t("GET", pfad + "/impulse-response?normalised=false", None))
+            except RewOhneIR:
+                fr = self._t("GET", pfad + "/frequency-response?smoothing=None", None)
+                daten[uid] = rs.fr_fingerabdruck(fr, meta)
+                continue
+            if ir["unit"] != "percent" or not ir["sample_rate_hz"]:
                 raise RewStepError(f"Messung {uid} nicht sicher identifizierbar")
             daten[uid] = {
                 "ir": rs.ir_digest(ir["samples"]), "start": ir["start_time_s"], "rate": ir["sample_rate_hz"],
@@ -430,7 +451,7 @@ class RewWorkspace:
         meldungen("vor Aufraeumen")
         for uuid in list(self.eigene):
             try:
-                self._loesche_eigene(uuid)
+                self._loesche_eigene(uuid, abschluss=True)
             except Exception as x:  # noqa: BLE001 - Aufraeumen soll weiterlaufen
                 fehler.append(f"loeschen {uuid}: {x}")
         wiederhergestellt = self._stopp is None
@@ -934,13 +955,13 @@ class RewWorkspace:
         self._pruefe_meldungen("vor loeschen")
         self._loesche_eigene(uuid)
 
-    def _loesche_eigene(self, uuid: str) -> None:
+    def _loesche_eigene(self, uuid: str, *, abschluss: bool = False) -> None:
         self._nur_eigene(uuid)
         self._erlaube("messung_loeschen")
         self._pruefe_uuid(uuid, self._bestand())
-        if uuid in self._quellen:
+        if uuid in self._quellen and not (abschluss and isinstance(self._t, _WorkspaceHttp)):
             self._pruefe_ir(uuid, self._quellen[uuid])
-        self._schreibe(_Level.S2, "DELETE", f"/measurements/{uuid}", None, ziel=uuid)
+        self._schreibe(_Level.S2, "DELETE", f"/measurements/{uuid}", None, ziel=uuid, abschluss=abschluss)
         # Abnahme l (externer Befund 19.12.): Eigentum erst nach bestaetigter Loeschung aufgeben;
         # sonst geht der Nachweis verloren, wenn REW die Messung behaelt oder die Liste nicht lesbar ist.
         if any(str(m.get("uuid")) == uuid for m in self._liste().values()):

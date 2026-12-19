@@ -37,6 +37,10 @@ class RewApiError(RuntimeError):
     """Fehler bei der Kommunikation mit der REW-API."""
 
 
+class RewOhneIR(RewApiError):
+    """b156: HTTP 400 fuer Messungen ohne Impulsantwort."""
+
+
 # REW weicht auf einen hoeheren Port aus, wenn 4735 belegt ist (beobachtet
 # 05.12.2026: "API server laeuft auf Port 4737").
 CANDIDATE_PORTS = tuple(range(4735, 4746))
@@ -334,6 +338,17 @@ class _WorkspaceHttp:
         r = _send(self.session, self.base, self.timeout, method, path, body, release)
         if path == "/measurements/command" and r.status_code != {"Save all": 200, "Load": 202}[body["command"]]:
             raise RewApiError(f"Unerwarteter Status beim Dateibefehl: {r.status_code}")
+        if (method == "GET" and r.status_code == 400
+                and path.endswith(("/impulse-response?normalised=false", "/ir-windows"))):
+            try:
+                error = r.json()
+            except ValueError:
+                error = None
+            message = error.get("message") if isinstance(error, dict) else None
+            uid = path.split("/")[2]
+            if isinstance(message, str) and re.search(
+                    rf" at index [0-9]+ uuid {re.escape(uid)} does not have an impulse response\Z", message):
+                raise RewOhneIR(f"HTTP 400: {message}")
         if r.status_code not in (200, 201, 202):
             raise RewApiError(f"{method} {path} -> HTTP {r.status_code}: {r.text[:200]}")
         return r.json() if r.content else None
