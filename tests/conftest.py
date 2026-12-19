@@ -1,6 +1,52 @@
 """Gemeinsame Test-Einstellungen."""
 
+import socket
+from urllib.parse import urlsplit
+
 import pytest
+import requests
+
+# G1 i: Bereits vor der Test-Collection sperren, auch wenn eine Session-Fabrik
+# vorher in einen anderen Namensraum importiert wurde. Keine echten REW-Ports.
+_test_servers: set[tuple[str, int]] = set()
+
+
+def pytest_configure(config):
+    patch = pytest.MonkeyPatch()
+    config.add_cleanup(patch.undo)
+    send = requests.Session.send
+
+    def checked_send(session, request, **kwargs):
+        url = urlsplit(request.url)
+        if (request.method != "GET" or url.scheme != "http"
+                or (url.hostname, url.port) not in _test_servers):
+            pytest.fail("HTTP ausserhalb des lokalen Testservers gesperrt")
+        return send(session, request, **kwargs)
+
+    def protect(connect):
+        def checked(sock, address):
+            if sock.family in (socket.AF_INET, socket.AF_INET6) and address[:2] not in _test_servers:
+                pytest.fail("Socket ausserhalb des lokalen Testservers gesperrt")
+            return connect(sock, address)
+        return checked
+
+    patch.setattr(requests.Session, "send", checked_send)
+    for method in ("connect", "connect_ex"):
+        patch.setattr(socket.socket, method, protect(getattr(socket.socket, method)))
+
+
+@pytest.fixture
+def allow_test_server():
+    """Nur den gebundenen HTTP-Testserver auf einem dynamischen Loopback-Port zulassen."""
+    def allow(server):
+        host, port = server.socket.getsockname()
+        assert host == "127.0.0.1" and port >= 1024 and not 4735 <= port <= 4745
+        _test_servers.add((host, port))
+
+    try:
+        yield allow
+    finally:
+        _test_servers.clear()
 
 
 @pytest.fixture(autouse=True)
