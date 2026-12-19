@@ -164,6 +164,12 @@ _COLLECTION_GET = frozenset({
 })
 
 
+#: Abnahme k (externer Befund 19.12.): Der Wert von "smoothing" ging ungeprueft an REW.
+#: REW /doc.json (b154) nennt nur das Beispiel "1/12"; zugelassen sind die Glaettungsstufen
+#: der REW-Oberflaeche. Andere Werte bleiben gesperrt, bis sie belegt sind.
+_SMOOTHING_WERTE = frozenset({"None", "1/1", "1/2", "1/3", "1/6", "1/12", "1/24", "1/48", "Var", "Psy", "ERB"})
+
+
 def _permission(method: str, path: str, body: Any, release: _Release | None) -> str:
     """Exakte Profilkennung; keine Ableitung einer Schreibfreigabe aus dem HTTP-Verb."""
     if method == "GET" and body is None and release is None:
@@ -200,7 +206,8 @@ def _permission(method: str, path: str, body: Any, release: _Release | None) -> 
                 if (path == target + "/command" and body.get("command") == "Smooth"
                         and set(body) <= {"command", "parameters"}
                         and isinstance(body.get("parameters", {}), dict)
-                        and set(body.get("parameters", {})) <= {"smoothing"}):
+                        and set(body.get("parameters", {})) <= {"smoothing"}
+                        and body.get("parameters", {}).get("smoothing", "None") in _SMOOTHING_WERTE):
                     return "uuid:mcmd:Smooth"
         if (release.level is _Level.S1 and not release.notes and method == "POST"
                 and path == target + "/command" and isinstance(body, dict)

@@ -224,3 +224,90 @@ def test_notes_use_one_transport_for_inventory_write_and_readback(monkeypatch):
     data["1"] = {"uuid": UID}
     assert writer.write_title_and_notes(UID, "T", "N").ok
     assert calls == [("GET", "/measurements"), ("GET", "/measurements"), ("PUT", TARGET), ("GET", TARGET)]
+
+
+# --- Abnahme j-m (externe Befunde 19.12., umgesetzt von Opus) ---
+
+class FakeRewLoeschtNicht(FakeRew):
+    def __call__(self, method, path, body):
+        if method == "DELETE":
+            self.aufrufe.append((method, path))
+            return None
+        return super().__call__(method, path, body)
+
+
+def test_l_eigentum_bleibt_bei_fehlgeschlagener_loeschung():
+    fake = FakeRewLoeschtNicht()
+    with pytest.raises(RewStepError, match="noch vorhanden"):
+        with RewWorkspace(fake, profil=_testprofil(), warte_s=0) as ws:
+            u = ws.import_ir("Sonde", H, 48000)
+            with pytest.raises(RewStepError, match="noch vorhanden"):
+                ws.loesche(u)
+            assert u in ws.eigene and u in ws._quellen
+    # __exit__ versucht die weiter eigene Messung erneut zu loeschen und meldet das Scheitern.
+    assert sum(1 for m, p in fake.aufrufe if m == "DELETE" and p == f"/measurements/{u}") == 2
+
+
+class FakeRewZweiErgebnisse(FakeRew):
+    def __call__(self, method, path, body):
+        if path == "/measurements/process-measurements":
+            self.aufrufe.append((method, path))
+            for _ in range(2):
+                self.n += 1
+                self.messungen[str(self.n)] = {"uuid": f"u{self.n}", "title": body["processName"]}
+            self.result = {"processName": f"{body['processName']} ID 17", "message": "Completed",
+                           "results": {str(self.n - 1): {}, str(self.n): {}}}
+            return {"message": "Started ID 17"}
+        return super().__call__(method, path, body)
+
+
+def test_j_mehrdeutiges_ergebnis_wird_gemeldet_und_nicht_geloescht():
+    fake = FakeRewZweiErgebnisse()
+    with pytest.raises(RewStepError, match="ohne eindeutige Zuordnung"):
+        with RewWorkspace(fake, profil=_testprofil(), warte_s=0) as ws:
+            with pytest.raises(RewStepError, match="nicht eindeutig"):
+                ws.prozess(["fremd-1"], "RMS average")
+            assert set(ws.unklar) == {"u2", "u3"}
+            assert not (set(ws.unklar) & set(ws.eigene))
+    assert {m["uuid"] for m in fake.messungen.values()} == {"fremd-1", "u2", "u3"}
+    assert not any(m == "DELETE" for m, _ in fake.aufrufe)
+
+
+def test_j_mehrere_neue_messungen_in_neue_messung():
+    fake = FakeRew()
+    with pytest.raises(RewStepError, match="ohne eindeutige Zuordnung"):
+        with RewWorkspace(fake, profil=_testprofil(), warte_s=0) as ws:
+            vorher = ws._bestand()
+            fake.messungen["7"] = {"uuid": "x7", "title": "a"}
+            fake.messungen["8"] = {"uuid": "x8", "title": "b"}
+            with pytest.raises(RewStepError, match="2 neue Messungen"):
+                ws._neue_messung(vorher, "probe")
+            assert set(ws.unklar) == {"x7", "x8"}
+
+
+def test_m_kampagnenmessung_am_ende_geprueft():
+    fake = FakeRew()
+    with pytest.raises(RewStepError, match="Kampagnenmessungen veraendert"):
+        with RewWorkspace(fake, profil=_testprofil(), warte_s=0) as ws:
+            ws.kampagnenbestand()
+            fake.messungen["3"] = {"uuid": "neu", "title": "sweep"}
+            ws.benenne_kampagnenmessung("neu", "Pos1")
+            fake.messungen["3"]["title"] = "vom Nutzer umbenannt"
+    fake2 = FakeRew()
+    with RewWorkspace(fake2, profil=_testprofil(), warte_s=0) as ws:
+        ws.kampagnenbestand()
+        fake2.messungen["3"] = {"uuid": "neu", "title": "sweep"}
+        ws.benenne_kampagnenmessung("neu", "Pos1")
+
+
+@pytest.mark.parametrize("wert, erlaubt", [("1/6", True), ("Var", True), ("1/7", False), (6, False), ("", False)])
+def test_k_smoothing_wert_auf_positivliste(wert, erlaubt):
+    fake = FakeRew()
+    with RewWorkspace(fake, profil=_testprofil(), warte_s=0) as ws:
+        u = ws.import_ir("Sonde", H, 48000)
+        if erlaubt:
+            ws.messungsbefehl(u, "Smooth", {"smoothing": wert})
+        else:
+            with pytest.raises(rc.RewApiError):
+                ws.messungsbefehl(u, "Smooth", {"smoothing": wert})
+            assert ("POST", f"/measurements/{u}/command") not in fake.aufrufe

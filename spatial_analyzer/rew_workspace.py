@@ -104,6 +104,7 @@ class RewWorkspace:
         self.lauf = lauf or time.strftime("%Y%m%d-%H%M%S")
         self.praefix = f"{self.KENNUNG}{self.lauf}] "
         self.anwender: dict[str, str] = {}  # uuid -> Titel (nur gelesen)
+        self.unklar: dict[str, str] = {}  # uuid -> Schritt; neu, aber Zuordnung unbelegt (nie geloescht)
         self.reste: dict[str, str] = {}  # uuid -> Titel (Spatial-Reste frueherer Laeufe, unberuehrt)
         self.profil = profil or load_profile(REW_PROFIL)
         self._warte_s, self._max_warten_s = warte_s, max_warten_s
@@ -211,6 +212,14 @@ class RewWorkspace:
             if veraendert:
                 fehler.append(f"Anwendermessungen veraendert oder fehlend: {veraendert}")
             anwender_ok = not veraendert
+            # Abnahme m (externer Befund 19.12.): Kampagnenmessungen am Ende auf Existenz und Titel pruefen.
+            kampagne_falsch = [u for u, t in self.kampagne.items() if jetzt.get(u) != t]
+            if kampagne_falsch:
+                fehler.append(f"Kampagnenmessungen veraendert oder fehlend: {kampagne_falsch}")
+            # Abnahme j: nicht zugeordnete neue Messungen bleiben in REW (nicht geloescht) und werden gemeldet.
+            verwaist = sorted(u for u in self.unklar if u in jetzt)
+            if verwaist:
+                fehler.append(f"Neue Messungen ohne eindeutige Zuordnung in REW belassen (nicht geloescht): {verwaist}")
         except Exception as x:
             fehler.append(f"Messungsliste am Ende: {x}")
         version = self._lies("/version")
@@ -302,9 +311,26 @@ class RewWorkspace:
                 self._log("neue_messung", bei=schritt, index=index, uuid=uuid, titel=titel)
                 return uuid
             if neu:
+                self._merke_unklar(neu, schritt)
                 raise RewStepError(f"{schritt}: {len(neu)} neue Messungen statt genau einer")
             time.sleep(self._warte_s)
         raise RewStepError(f"{schritt}: keine neue Messung")
+
+    def _merke_unklar(self, uuids: set[str], schritt: str) -> None:
+        """Abnahme j (externer Befund 19.12.): Neue Messungen ohne eindeutige Zuordnung festhalten.
+        Sie werden nie geloescht (Eigentum unbelegt), aber am Sitzungsende gemeldet."""
+        for u in uuids:
+            if u not in self.eigene and u not in self.kampagne:
+                self.unklar[u] = schritt
+                self._log("unklare_neue_messung", uuid=u, bei=schritt)
+
+    def _merke_unklar_seit(self, vorher: dict[str, str], schritt: str) -> None:
+        try:
+            neu = set(self._bestand().values()) - set(vorher.values())
+        except Exception:  # noqa: BLE001 - Bestand nicht lesbar: am Ende erneut gemeldet
+            self._log("unklare_neue_messung", uuid=None, bei=schritt, grund="Bestand nicht lesbar")
+            return
+        self._merke_unklar(neu, schritt)
 
     def _umbenennen(self, uuid: str, titel: str, vorher: set[str]) -> str:
         self._erlaube("messung_umbenennen")
@@ -574,9 +600,11 @@ class RewWorkspace:
             self._pruefe_meldungen(name)
             time.sleep(self._warte_s)
         else:
+            self._merke_unklar_seit(vorher, name)
             raise RewStepError(f"{name}: kein passendes Prozessergebnis")
         ergebnisse = res.get("results")
         if not isinstance(ergebnisse, dict) or len(ergebnisse) != 1:
+            self._merke_unklar_seit(vorher, name)
             raise RewStepError(f"{name}: Prozessergebnis nicht eindeutig")
         neu = self._neue_messung(vorher, name, ergebnisindex=next(iter(ergebnisse)))
         self._pruefe_meldungen(name)
@@ -598,10 +626,12 @@ class RewWorkspace:
         if uuid in self._quellen:
             self._pruefe_ir(uuid, self._quellen[uuid])
         self._schreibe(_Level.S2, "DELETE", f"/measurements/{uuid}", None, ziel=uuid)
-        self.eigene.pop(uuid, None)
-        self._quellen.pop(uuid, None)
+        # Abnahme l (externer Befund 19.12.): Eigentum erst nach bestaetigter Loeschung aufgeben;
+        # sonst geht der Nachweis verloren, wenn REW die Messung behaelt oder die Liste nicht lesbar ist.
         if any(str(m.get("uuid")) == uuid for m in self._liste().values()):
             raise RewStepError(f"loeschen {uuid}: Messung noch vorhanden")
+        self.eigene.pop(uuid, None)
+        self._quellen.pop(uuid, None)
         self._log("geloescht", uuid=uuid)
         self._pruefe_meldungen("loeschen")
 
