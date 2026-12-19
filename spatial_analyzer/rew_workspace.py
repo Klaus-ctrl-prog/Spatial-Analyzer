@@ -543,6 +543,10 @@ class RewWorkspace:
         Verarbeitung erzeugt eine neue Messung und laesst die Eingaenge unveraendert).
         """
         self._erlaube_kennung(f"process:{name}")
+        if (not isinstance(uuids, list) or not uuids or not all(isinstance(u, str) for u in uuids)
+                or len(set(uuids)) != len(uuids)):
+            raise RewStepError("Prozess braucht eine nichtleere Liste eindeutiger UUIDs")
+        uuids = uuids.copy()
         eintraege = [e for e in self.profil.funktionen.values() if f"process:{name}" in e.get("kennungen", [])]
         lesend = all(e.get("eingang_unveraendert") is True for e in eintraege)
         for u in uuids:

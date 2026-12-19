@@ -112,7 +112,7 @@ class _Release:
     notes: bool = False
     issuer: Any = None
 
-    def consume(self) -> None:
+    def consume(self, session: Any, base: str, path: str, body: Any) -> None:
         """Nur der ausstellende Fachweg kann eine einmalige Sendung freigeben."""
         from .rew_notes_writer import RewNotesWriter
         from .rew_workspace import RewWorkspace
@@ -121,6 +121,25 @@ class _Release:
         if not isinstance(self.issuer, expected) or self.issuer._active_release is not self:
             raise RewApiError("Keine aktive Freigabe des Fachwegs")
         self.issuer._active_release = None
+        if isinstance(self.issuer, RewNotesWriter):
+            if self.issuer._session is not session or self.issuer._base_url != base:
+                raise RewApiError("Notes-Freigabe fuer andere REW-Instanz")
+            return
+        ws = self.issuer
+        if not isinstance(ws._t, _WorkspaceHttp) or ws._t.session is not session or ws._t.base != base:
+            raise RewApiError("Workspace-Freigabe fuer andere REW-Instanz")
+        if self.target is not None:
+            if (self.target in ws.anwender or self.target in ws.reste
+                    or self.target not in ws.eigene and self.target not in ws.kampagne
+                    and self.target != ws._new_target):
+                raise RewApiError("Keine eigene Messungs-UUID fuer diesen Schreibzugriff")
+            ws._pruefe_uuid(self.target, ws._bestand())
+        elif path == "/measurements/process-measurements":
+            bestand = ws._bestand()
+            for uuid in body["measurementUUIDs"]:
+                ws._pruefe_uuid(uuid, bestand)
+        elif self.level is _Level.S2 and path not in ws._gesichert:
+            raise RewApiError("Einstellung nicht gesichert")
 
 
 def _check_uuid(value: Any) -> None:
@@ -190,6 +209,8 @@ def _permission(method: str, path: str, body: Any, release: _Release | None) -> 
                 and body["measurementUUIDs"]):
             for uuid in body["measurementUUIDs"]:
                 _check_uuid(uuid)
+            if len(set(body["measurementUUIDs"])) != len(body["measurementUUIDs"]):
+                raise RewApiError("Doppelte Prozess-UUID")
             return "process:RMS average"
     elif release.level is _Level.S2 and (method, path) in _SETTINGS:
         return f"path:{method} {path}"
@@ -210,7 +231,7 @@ def _send(session: Any, base: str, timeout: float, method: str, path: str,
     base = require_local_base_url(base)
     key = _permission(method, path, body, release)
     if release is not None:
-        release.consume()
+        release.consume(session, base, path, body)
     if key != "version":
         if path.startswith("/measurements/") and path not in {
                 "/measurements/selected-uuid", "/measurements/process-result", "/measurements/process-measurements"}:
