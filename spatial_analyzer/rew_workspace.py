@@ -280,10 +280,12 @@ class RewWorkspace:
             bestand = self._bestand()
             if any(bestand.get(i) != u for i, u in vorher.items()):
                 raise RewStepError(f"{schritt}: Messungsbestand hat sich geaendert")
-            neu = set(bestand) - set(vorher)
+            # Der Ergebnisindex ist nur eine zusaetzliche Konsistenzkontrolle
+            # der Prozessantwort. Das Ziel stammt aus der UUID-Differenz.
+            neu = set(bestand.values()) - set(vorher.values())
             if len(neu) == 1:
-                index = neu.pop()
-                uuid = bestand[index]
+                uuid = neu.pop()
+                index = next(i for i, u in bestand.items() if u == uuid)
                 self._pruefe_uuid(uuid, bestand)
                 messung = self._t("GET", f"/measurements/{uuid}", None)
                 titel = messung.get("title") if isinstance(messung, dict) else None
@@ -295,7 +297,7 @@ class RewWorkspace:
                     self._pruefe_ir(uuid, quelle)
                     self._quellen[uuid] = quelle
                 if not titel.startswith(self.praefix):
-                    titel = self._umbenennen(uuid, self.praefix + titel)
+                    titel = self._umbenennen(uuid, self.praefix + titel, set(vorher.values()))
                 self.eigene[uuid] = titel
                 self._log("neue_messung", bei=schritt, index=index, uuid=uuid, titel=titel)
                 return uuid
@@ -304,10 +306,13 @@ class RewWorkspace:
             time.sleep(self._warte_s)
         raise RewStepError(f"{schritt}: keine neue Messung")
 
-    def _umbenennen(self, uuid: str, titel: str) -> str:
+    def _umbenennen(self, uuid: str, titel: str, vorher: set[str]) -> str:
         self._erlaube("messung_umbenennen")
         self._pruefe_meldungen("vor umbenennen")
-        self._pruefe_uuid(uuid, self._bestand())
+        bestand = self._bestand()
+        self._pruefe_uuid(uuid, bestand)
+        if uuid in vorher or set(bestand.values()) != vorher | {uuid}:
+            raise RewStepError("Keine eindeutige neue Messung")
         self._new_target = uuid
         try:
             self._schreibe(_Level.S2, "PUT", f"/measurements/{uuid}", {"title": titel}, ziel=uuid, neu=True)
@@ -364,9 +369,9 @@ class RewWorkspace:
         if uuid in self.anwender or uuid in self.reste or uuid in self.eigene:
             raise RewStepError(f"Messung {uuid} bestand vor der Kampagne oder ist Spatial-Rechengut - nicht umbenennen")
         vorher, self._vor_sweep = self._vor_sweep, None
-        if vorher is None or uuid in vorher or set(self._bestand().values()) != vorher | {uuid}:
+        if vorher is None:
             raise RewStepError("Keine eindeutige neue Kampagnenmessung")
-        titel = self._umbenennen(uuid, f"{self.praefix}{kurzname}")
+        titel = self._umbenennen(uuid, f"{self.praefix}{kurzname}", vorher)
         self.kampagne[uuid] = titel
         self._log("kampagnenmessung_benannt", uuid=uuid, titel=titel)
         return titel

@@ -76,11 +76,10 @@ def test_wrong_combination_blocked(method, path, body):
                                       ("measurementUUIDs", ["-1"]), ("measurementUUIDs", [1]),
                                       ("measurementUUIDs", ["../version"])])
 def test_process_uuids_only(http, key, ids):
-    grant = rc._Release(rc._Level.S1)
-    with pytest.raises((ValueError, rc.RewApiError)):
-        rc._send(http, rc.DEFAULT_BASE_URL, 1, "POST", PROCESS, {"processName": "RMS average", key: ids}, grant)
-    assert not http.calls
     ws = RewWorkspace(http_transport(rc.DEFAULT_BASE_URL))
+    with pytest.raises((ValueError, rc.RewApiError)):
+        ws._schreibe(rc._Level.S1, "POST", PROCESS, {"processName": "RMS average", key: ids})
+    assert not http.calls
     ws._schreibe(rc._Level.S1, "POST", PROCESS, {"processName": "RMS average", "measurementUUIDs": [UID]})
     assert http.calls[-1] == ("POST", rc.DEFAULT_BASE_URL + PROCESS)
 
@@ -92,7 +91,7 @@ def test_self_issued_grant_never_reaches_http(http):
 
 
 def test_s3_denied_even_with_explicit_level(http):
-    with pytest.raises(rc.RewApiError):
+    with pytest.raises(rc.RewApiError, match="S3"):
         rc._send(http, rc.DEFAULT_BASE_URL, 1, "POST", "/measure/command",
                  {"command": "Start"}, rc._Release(rc._Level.S3))
     assert not http.calls
@@ -124,3 +123,25 @@ def test_central_denial_prevents_real_http_write(http, monkeypatch):
 
 def deny(*args):
     raise rc.RewApiError("gesperrt")
+
+@pytest.mark.parametrize("alias", ["selected-uuid", "process-result", "process-measurements"])
+def test_reserved_endpoints_are_not_measurement_ids(http, alias):
+    with pytest.raises(ValueError, match="UUID"):
+        rc.ReadOnlyRewClient().get_measurement_meta(alias)
+    assert not http.calls
+
+
+def test_campaign_requires_unique_new_uuid():
+    fake = FakeRew()
+    with RewWorkspace(fake) as ws:
+        fake.messungen["2"] = {"uuid": "later", "title": "foreign"}
+        with pytest.raises(RewStepError):
+            ws.benenne_kampagnenmessung("later", "Pos1")
+        ws.kampagnenbestand()
+        with pytest.raises(RewStepError):
+            ws.benenne_kampagnenmessung("later", "Pos1")
+        ws.kampagnenbestand()
+        fake.messungen["3"] = {"uuid": "new", "title": "sweep"}
+        ws.benenne_kampagnenmessung("new", "Pos1")
+        assert ("PUT", "/measurements/later") not in fake.aufrufe
+        assert ("PUT", "/measurements/new") in fake.aufrufe

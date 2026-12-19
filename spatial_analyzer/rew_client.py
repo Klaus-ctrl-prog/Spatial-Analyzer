@@ -2,6 +2,7 @@
 
 Schreibende Fachoperationen nur in RewWorkspace und RewNotesWriter.
 UUIDs sind Sitzungsschluessel. Der Versionsabruf ist der einzige Bootstrap.
+Siehe docs/SPECIFICATION.md Abschnitte 2 und 3.H sowie docs/REW_G1.md.
 """
 
 from __future__ import annotations
@@ -218,6 +219,11 @@ def _send(session: Any, base: str, timeout: float, method: str, path: str,
             for uuid in body["measurementUUIDs"]:
                 _http_uuid(uuid)
         profile = load_profile(REW_PROFIL)
+        if method == "GET" and "/measurements/{id}" in key:
+            # Explizite UUID-Kennungen (Workspace) haben Vorrang vor generischen Pfaden.
+            specific = key.replace("{id}", "{uuid}")
+            if any(specific in e.get("kennungen", []) for e in profile.funktionen.values()):
+                key = specific
         matches = [name for name, e in profile.funktionen.items() if key in e.get("kennungen", [])]
         # Derselbe Profilpfad mit ppo ist eine andere, gesperrte Funktion.
         if key == "path:GET /measurements/{id}/frequency-response":
@@ -464,7 +470,7 @@ class ReadOnlyRewClient:
         `/filters` eine Liste mit `type` "None" fuer leere Plaetze; nur belegte
         Filter werden uebernommen. Belegt am echten REW 5.40 Beta 154, 09.12.2026.
         """
-        self._require_uuid(uuid)
+        _check_uuid(uuid)
         equaliser = self._request(f"/measurements/{uuid}/equaliser")
         filters = self._request(f"/measurements/{uuid}/filters")
         if not isinstance(filters, list):
@@ -473,7 +479,7 @@ class ReadOnlyRewClient:
         return {"equaliser": equaliser if isinstance(equaliser, dict) else None, "filters": active}
 
     def get_measurement_meta(self, uuid: str) -> dict[str, Any]:
-        self._require_uuid(uuid)
+        _check_uuid(uuid)
         return self._request(f"/measurements/{uuid}")
 
     def get_frequency_response(self, uuid: str) -> dict[str, Any]:
@@ -488,7 +494,7 @@ class ReadOnlyRewClient:
         Rueckgabe: `freq_hz`, `spl_db`, `phase_deg` (oder None), `smoothing`,
         `unit`.
         """
-        self._require_uuid(uuid)
+        _check_uuid(uuid)
         data = self._request(f"/measurements/{uuid}/frequency-response?smoothing=None")
         return decode_frequency_response(data)
 
@@ -503,7 +509,7 @@ class ReadOnlyRewClient:
         Rueckgabe: `add_fdw`, `add_mtw` (je bool oder None, wenn nicht als
         bool geliefert) und `raw` (unveraenderte Antwort).
         """
-        self._require_uuid(uuid)
+        _check_uuid(uuid)
         return decode_ir_windows(self._request(f"/measurements/{uuid}/ir-windows"))
 
     def get_impulse_response(self, uuid: str, normalised: bool = True) -> dict[str, Any]:
@@ -523,7 +529,7 @@ class ReadOnlyRewClient:
         Rueckgabe: `samples`, `sample_interval_s`, `start_time_s`,
         `sample_rate_hz`, `timing_reference`, `unit`, `normalised`.
         """
-        self._require_uuid(uuid)
+        _check_uuid(uuid)
         flag = "true" if normalised else "false"
         data = self._request(f"/measurements/{uuid}/impulse-response?normalised={flag}")
         result = decode_impulse_response(data)
