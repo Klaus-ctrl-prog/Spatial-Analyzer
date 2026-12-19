@@ -27,5 +27,10 @@
  },
  "groesse": {
   "29 IR a 264000 Samples": "Save all 93,0 MB in 1,6 s; MdatParser 0,09 s"
+ },
+ "nachpruefung_r1_r2": {
+  "anlass": "Astra-Gegenpruefung 19.12.: R1 (veraenderter Beleg wiederverwendet), R2 (Ausduennen loescht ersetzte Datei)",
+  "aenderung": "Beleg nur wiederverwenden/entfernen, wenn Ordnerinhalt und SHA-256 von JSON und .mdat laufintern bestaetigt",
+  "live_b156": "gleiches Skript erneut, 8/8 Faelle true, REW danach leer"
  }
 }

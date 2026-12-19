@@ -122,6 +122,8 @@ class RewWorkspace:
         self._laufbelege: list[Path] = []
         self._letzte_sicherung: tuple[Path, dict[str, Any]] | None = None
         self._feste_belege: set[Path] = set()  # explizit angefordert: nie automatisch entfernen
+        # R1/R2 (Astra 19.12.): SHA-256 von JSON und .mdat je selbst geschriebenem Beleg, laufintern.
+        self._beleg_hashes: dict[Path, tuple[str, str | None]] = {}
         self._ladefreigabe: tuple[Path, str] | None = None
         self._active_release: _Release | None = None
         self._new_target: str | None = None
@@ -363,9 +365,13 @@ class RewWorkspace:
                         or uid not in self.eigene):
                     raise RewStepError("Eigene Quelle veraendert oder fehlt")
             if self._letzte_sicherung is not None and self._letzte_sicherung[1] == daten:
-                # Bestand bitgleich zum zuletzt geprueften Beleg: kein neues Save all noetig.
-                self._log("sicherung_unveraendert", beleg=str(self._letzte_sicherung[0]))
-                return self._letzte_sicherung[0]
+                letzte = self._letzte_sicherung[0]
+                if self._beleg_intakt(letzte):
+                    # Bestand bitgleich, Beleg auf der Platte unveraendert: kein neues Save all noetig.
+                    self._log("sicherung_unveraendert", beleg=str(letzte))
+                    return letzte
+                # Beleg verschoben/ersetzt: nicht wiederverwenden, sondern neu sichern.
+                self._log("sicherung_beleg_veraendert", beleg=str(letzte))
             ziel = rs.ordner() / uuid4().hex
             ziel.mkdir(parents=True, exist_ok=False)
             datei = ziel / "sicherung.mdat"
@@ -384,6 +390,7 @@ class RewWorkspace:
             if sha and set(daten) == set(self._quellen) == set(self.eigene):
                 self._eigene_belege[beleg] = sha, self.eigene.copy(), self._quellen.copy()
             self._log("gesichert", beleg=str(beleg), sha256=sha, anzahl=len(daten))
+            self._beleg_hashes[beleg] = (hashlib.sha256(beleg.read_bytes()).hexdigest(), sha)
             self._letzte_sicherung = (beleg, daten)
             self._laufbelege.append(beleg)
             self._raeume_belege()
@@ -391,18 +398,39 @@ class RewWorkspace:
         except Exception as exc:
             self._stoppe("Sicherung", str(exc))
 
+    def _beleg_intakt(self, beleg: Path) -> bool:
+        """Ordner enthaelt genau die selbst geschriebenen Dateien, beide mit unveraenderter SHA-256."""
+        erwartet = self._beleg_hashes.get(beleg)
+        if erwartet is None:
+            return False
+        json_sha, mdat_sha = erwartet
+        mdat = beleg.with_suffix(".mdat")
+        namen = {beleg.name} | ({mdat.name} if mdat_sha else set())
+        try:
+            if ({e.name for e in beleg.parent.iterdir()} != namen
+                    or hashlib.sha256(beleg.read_bytes()).hexdigest() != json_sha):
+                return False
+            return mdat_sha is None or hashlib.sha256(mdat.read_bytes()).hexdigest() == mdat_sha
+        except OSError:
+            return False
+
     def _raeume_belege(self) -> None:
-        """Nur selbst geschriebene, vollstaendige Belege zwischen Start und letzter Sicherung entfernen."""
+        """Nur selbst geschriebene, nachweislich unveraenderte Belege zwischen Start und letzter Sicherung entfernen."""
         behalten = [self._laufbelege[0], self._laufbelege[-1]]
         for beleg in self._laufbelege[1:-1]:
             if beleg in self._feste_belege:
                 behalten.insert(-1, beleg)
+                continue
+            if not self._beleg_intakt(beleg):
+                behalten.insert(-1, beleg)
+                self._log("sicherung_nicht_entfernt", beleg=str(beleg), grund="Ordner oder Inhalt veraendert")
                 continue
             try:
                 for datei in (beleg.with_suffix(".mdat"), beleg):
                     datei.unlink(missing_ok=True)
                 beleg.parent.rmdir()
                 self._eigene_belege.pop(beleg, None)
+                self._beleg_hashes.pop(beleg, None)
                 self._log("sicherung_entfernt", beleg=str(beleg))
             except OSError as exc:  # bleibt liegen, kein Grund fuer einen Schreibstopp
                 behalten.insert(-1, beleg)

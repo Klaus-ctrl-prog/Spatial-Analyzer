@@ -1,6 +1,7 @@
 """G2. Echte b156-Antworten aus den Belegen, Dateiinhalte aus dem synthetischen MDAT-Test."""
 
 import base64
+import hashlib
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -317,7 +318,7 @@ def test_b4_ablage_konfigurierbar(monkeypatch, tmp_path):
 
 
 def test_b5_nur_bei_aenderung_sichern_und_start_plus_letzte_behalten(setup, monkeypatch):
-    monkeypatch.setattr(rs, "pruefe_datei", lambda pfad, daten: "a" * 64)
+    monkeypatch.setattr(rs, "pruefe_datei", lambda pfad, daten: hashlib.sha256(pfad.read_bytes()).hexdigest())
     with setup.ws as ws:
         setup.liste = {"1": {"uuid": UID, "title": "OPUS-S1"}}
         ws.registriere_nutzermessungen([UID], "Messfenster")
@@ -336,3 +337,61 @@ def test_b5_nur_bei_aenderung_sichern_und_start_plus_letzte_behalten(setup, monk
         assert not mitte.parent.exists()
         assert len(list(start.parent.parent.iterdir())) == 3
         setup.liste.clear()
+
+
+# --- Astra-Gegenpruefung 19.12.2026 (R1/R2, B4-Hinweis)
+
+@pytest.mark.parametrize("eingriff", ["verschoben", "ersetzt", "json"])
+def test_r1_veraenderter_beleg_wird_nicht_wiederverwendet(setup, monkeypatch, eingriff):
+    monkeypatch.setattr(rs, "pruefe_datei", lambda pfad, daten: hashlib.sha256(pfad.read_bytes()).hexdigest())
+    with setup.ws as ws:
+        setup.liste = {"1": {"uuid": UID, "title": "OPUS-S1"}}
+        ws.registriere_nutzermessungen([UID], "Messfenster")
+        erste = ws.sichern()
+        mdat = erste.with_suffix(".mdat")
+        if eingriff == "verschoben":
+            mdat.rename(erste.parent.parent / "woanders.mdat")
+        elif eingriff == "ersetzt":
+            mdat.write_bytes(b"andere Datei")
+        else:
+            erste.write_text("{}", encoding="utf8")
+        zweite = ws._sichern()
+        assert zweite != erste and zweite.with_suffix(".mdat").is_file()
+        assert setup.posts == ["Save all", "Save all"]
+        assert any(e.get("schritt") == "sicherung_beleg_veraendert" or "sicherung_beleg_veraendert" in str(e)
+                   for e in ws.protokoll)
+        setup.liste.clear()
+
+
+def test_r2_ersetzte_datei_wird_beim_ausduennen_nicht_geloescht(setup, monkeypatch):
+    monkeypatch.setattr(rs, "pruefe_datei", lambda pfad, daten: hashlib.sha256(pfad.read_bytes()).hexdigest())
+    with setup.ws as ws:
+        start = ws._sichern()  # leer
+        setup.liste = {"1": {"uuid": UID, "title": "OPUS-S1"}}
+        ws.registriere_nutzermessungen([UID], "Messfenster")
+        mitte = ws._sichern()
+        mitte.with_suffix(".mdat").write_bytes(b"Ersatzdatei des Nutzers")
+        setup.liste.clear()
+        letzte = ws._sichern()  # wieder leer -> mitte waere zu entfernen
+        assert start.is_file() and letzte.is_file()
+        assert mitte.with_suffix(".mdat").read_bytes() == b"Ersatzdatei des Nutzers" and mitte.is_file()
+        assert "sicherung_nicht_entfernt" in str(ws.protokoll)
+
+
+def test_r2_fremde_datei_im_ordner_bleibt(setup, monkeypatch):
+    monkeypatch.setattr(rs, "pruefe_datei", lambda pfad, daten: hashlib.sha256(pfad.read_bytes()).hexdigest())
+    with setup.ws as ws:
+        ws._sichern()
+        setup.liste = {"1": {"uuid": UID, "title": "OPUS-S1"}}
+        ws.registriere_nutzermessungen([UID], "Messfenster")
+        mitte = ws._sichern()
+        (mitte.parent / "notiz.txt").write_text("vom Nutzer", encoding="utf8")
+        setup.liste.clear()
+        ws._sichern()
+        assert (mitte.parent / "notiz.txt").is_file() and mitte.with_suffix(".mdat").is_file()
+
+
+def test_b4_pfad_mit_punkt_punkt_abgelehnt(monkeypatch, tmp_path):
+    monkeypatch.setenv("SPATIAL_SICHERUNGEN", str(tmp_path / ".." / "x"))
+    with pytest.raises(rc.RewApiError, match=r"\.\."):
+        rs.ordner()

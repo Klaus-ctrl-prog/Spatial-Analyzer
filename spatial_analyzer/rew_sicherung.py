@@ -23,8 +23,8 @@ def ordner() -> Path:
     if not wert:
         return STANDARD_ORDNER
     pfad = Path(wert)
-    if not pfad.is_absolute():
-        raise RewApiError("SPATIAL_SICHERUNGEN muss ein absoluter Pfad sein")
+    if not pfad.is_absolute() or ".." in pfad.parts:
+        raise RewApiError("SPATIAL_SICHERUNGEN muss ein absoluter Pfad ohne '..' sein")
     return pfad
 
 
