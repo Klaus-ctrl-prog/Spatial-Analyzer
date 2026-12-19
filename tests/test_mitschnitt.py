@@ -208,3 +208,37 @@ def test_stopfehler_sichert_aufnahme_und_meldet(tmp_path):
     meta = json.loads((tmp_path / "F2.json").read_text(encoding="utf-8"))
     assert "Stopp fehlgeschlagen" in meta["quelle_fehler"]
     assert (tmp_path / "F2.wav").exists()
+
+
+def test_ueberlappende_kennung_vor_quellenstart_gesperrt(tmp_path):
+    class ZweiteQuelle(Ersatzquelle):
+        def start(self, rueckruf):
+            pytest.fail("zweite Quelle trotz belegter Kennung gestartet")
+
+    with Mitschnitt(Ersatzquelle([_signal(480)]), tmp_path, "P01") as erster:
+        with pytest.raises(FileExistsError):
+            with Mitschnitt(ZweiteQuelle([]), tmp_path, "P01"):
+                pass
+        with Mitschnitt(Ersatzquelle([]), tmp_path, "P02"):
+            pass
+    assert erster.ergebnis.sha256 == hashlib.sha256((tmp_path / "P01.wav").read_bytes()).hexdigest()
+    assert {x.name for x in tmp_path.iterdir()} == {"P01.wav", "P01.json", "P02.wav", "P02.json"}
+
+
+def test_startfehler_gibt_kennung_frei(tmp_path):
+    with pytest.raises(OSError, match="Geraet belegt"):
+        with Mitschnitt(_Startfehler([]), tmp_path, "P01"):
+            pass
+    with Mitschnitt(Ersatzquelle([]), tmp_path, "P01"):
+        pass
+    assert (tmp_path / "P01.json").exists()
+
+
+@pytest.mark.parametrize("endung", ["wav", "json"])
+def test_zwischenzeitlich_erstellte_datei_bleibt_erhalten(tmp_path, endung):
+    datei = tmp_path / f"P01.{endung}"
+    with pytest.raises(FileExistsError):
+        with Mitschnitt(Ersatzquelle([_signal(480)]), tmp_path, "P01"):
+            datei.write_bytes(b"fremd")
+    assert datei.read_bytes() == b"fremd"
+    assert not (tmp_path / "P01.lock").exists()

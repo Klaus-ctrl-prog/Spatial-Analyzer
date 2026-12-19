@@ -113,7 +113,7 @@ class SounddeviceQuelle:
 def _schreibe_wav24(pfad: Path, x: np.ndarray, rate: int) -> None:
     ganz = np.round(np.clip(x, -1.0, 1.0 - 2.0**-23) * 2.0**23).astype("<i4")
     roh = ganz.view(np.uint8).reshape(-1, 4)[:, :3].tobytes()
-    with wave.open(str(pfad), "wb") as w:
+    with pfad.open("xb") as datei, wave.open(datei, "wb") as w:
         w.setnchannels(1)
         w.setsampwidth(3)
         w.setframerate(rate)
@@ -151,6 +151,7 @@ class Mitschnitt:
         self._quelle = quelle
         self._ziel = Path(ziel)
         self._kennung = kennung
+        self._reservierung = self._ziel / f"{kennung}.lock"
         self._rate = abtastrate_hz
         self._n = int(round(stueck_s * abtastrate_hz))
         self._bei_stueck = bei_stueck
@@ -213,6 +214,16 @@ class Mitschnitt:
 
     def __enter__(self) -> Mitschnitt:
         self._ziel.mkdir(parents=True, exist_ok=True)
+        # mkdir reserviert die Kennung auch gegen einen zweiten Prozess.
+        # Erst nach erfolgreichem mkdir darf dieser Aufruf sie wieder freigeben.
+        self._reservierung.mkdir()
+        try:
+            return self._start()
+        except BaseException:
+            self._reservierung.rmdir()
+            raise
+
+    def _start(self) -> Mitschnitt:
         # Nie eine fruehere Aufnahme ueberschreiben (Befund Astra 19.12.): Kennung je Sweep eindeutig.
         if any(d.exists() for d in self._dateien()):
             raise FileExistsError(f"Mitschnitt {self._kennung!r} existiert bereits in {self._ziel}")
@@ -227,6 +238,12 @@ class Mitschnitt:
         return self
 
     def __exit__(self, *exc: object) -> None:
+        try:
+            self._abschliessen()
+        finally:
+            self._reservierung.rmdir()
+
+    def _abschliessen(self) -> None:
         quelle_fehler: BaseException | None = None
         try:
             self._quelle.stop()
@@ -251,7 +268,7 @@ class Mitschnitt:
             start_utc=self._start_utc, stuecke=self._stuecke, ueberlauf_gesamt=self._ueberlauf,
             empfaenger_fehler=list(self.fehler_rueckruf), empfaenger_vollstaendig=vollstaendig,
             quelle_fehler=None if quelle_fehler is None else f"{type(quelle_fehler).__name__}: {quelle_fehler}")
-        meta.write_text(
-            json.dumps(asdict(self.ergebnis), indent=1, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
+        with meta.open("x", encoding="utf-8", newline="\n") as datei:
+            datei.write(json.dumps(asdict(self.ergebnis), indent=1, ensure_ascii=False) + "\n")
         if quelle_fehler is not None:
             raise quelle_fehler
