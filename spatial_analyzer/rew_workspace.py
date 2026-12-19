@@ -157,7 +157,14 @@ class RewWorkspace:
         self._meldungen = {p: {_key(e) for e in self._meldeliste(p)}
                            for p in ("/application/warnings", "/application/errors")}
         self._voreinst = {p: self._lies(p) for p in VOREINSTELLUNGEN}
-        for m in self._liste().values():
+        liste = self._liste()
+        uuids = [str(m.get("uuid")) for m in liste.values()]
+        if len(set(uuids)) != len(uuids):
+            # Live b156 (19.12.2026): dieselbe .mdat zweimal geladen ergibt Messungen mit gleicher UUID.
+            doppelt = sorted({u for u in uuids if uuids.count(u) > 1})
+            raise RewStepError(f"REW enthaelt Messungen mit gleicher UUID {doppelt} (Datei doppelt geladen?). "
+                               "Doppelte Messungen in REW selbst entfernen, dann neu starten.")
+        for m in liste.values():
             uuid, titel = str(m.get("uuid")), str(m.get("title", ""))
             (self.reste if titel.startswith(self.KENNUNG) else self.anwender)[uuid] = titel
         self._log("start", version=self.version, lauf=self.lauf, anwender=dict(self.anwender),

@@ -58,6 +58,7 @@ BEFEHLS_ENDPUNKTE = {
     "process": ("path:POST /measurements/process-measurements", "path:GET /measurements/process-commands",
                 "path:GET /measurements/process-result"),
     "eq": ("path:POST /measurements/{id}/eq/command", "path:GET /measurements/eq/commands"),
+    "mscmd": ("path:POST /measurements/command", "path:GET /measurements/commands"),
 }
 #: Live-Befehlslisten, deren Inhalt mitgeprueft wird (Befehlsnamen und Parameter stehen nur dort).
 BEFEHLSLISTEN = ("/measurements/commands", "/measurements/process-commands", "/measurements/eq/commands")

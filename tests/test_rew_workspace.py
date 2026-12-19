@@ -625,3 +625,13 @@ def test_timeout_nach_erfolgreicher_anlage_wird_gemeldet_nie_geloescht(schritt):
     neu = [x["uuid"] for x in rew.messungen.values() if x["uuid"] != "fremd-1"]
     assert neu and all(n in str(info.value) for n in neu)  # gemeldet und in REW belassen
     assert all(n in ws.unklar for n in neu)
+
+
+def test_start_bricht_bei_doppelter_uuid_ab():
+    # Live b156 (19.12.2026): dieselbe .mdat zweimal geladen ergibt gleiche UUIDs in REW.
+    rew = FakeRew()
+    rew.messungen["2"] = dict(rew.messungen["1"])
+    with pytest.raises(RewStepError, match="gleicher UUID"):
+        with RewWorkspace(rew, warte_s=0):
+            pass
+    assert not [a for a in rew.aufrufe if a[0] != "GET"]

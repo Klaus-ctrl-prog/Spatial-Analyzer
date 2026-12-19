@@ -181,5 +181,106 @@
   "rest_nach_ende": [],
   "rew_danach": {},
   "befund": "RewWorkspace.import_ir live an b156 (Profil rew_5_40_b156.json per Version gewählt): Import, IR-Identität (percent), Rechteckfenster bis letztes Sample, Rücklesen, FR None; Aufräumen beim Ende. Vorher zwei Live-Blocker gefunden: rechte Fensterbreite +1 Sample, UUID-Kennungen fehlten im Profil"
+ },
+ "instanzen": {
+  "version": {
+   "http://127.0.0.1:4735": {
+    "message": "5.40 Beta 156 API 0.9.9"
+   },
+   "http://127.0.0.1:4736": {
+    "message": "5.40 Beta 156 API 0.9.9"
+   }
+  },
+  "vorher": {
+   "http://127.0.0.1:4735": {},
+   "http://127.0.0.1:4736": {}
+  },
+  "nach_import_in_4736": {
+   "http://127.0.0.1:4735": [],
+   "http://127.0.0.1:4736": [
+    "OPUS-INSTANZ2"
+   ]
+  },
+  "eingang": {
+   "http://127.0.0.1:4735": {
+    "device": "Standardgerät"
+   },
+   "http://127.0.0.1:4736": {
+    "device": "Standardgerät"
+   }
+  },
+  "danach": {
+   "http://127.0.0.1:4735": {},
+   "http://127.0.0.1:4736": {}
+  },
+  "spec_gleich": true,
+  "befund": "zweite Instanz (per Explorer gestartet) erhält Port 4736, erste behält 4735; Messungslisten getrennt, Version und doc.json gleich. Spatial spricht fest 4735 an = zuerst gestartete Instanz"
+ },
+ "sicherung_mdat": {
+  "befund": "POST /measurements/command 'Save all' [Pfad] synchron 200, Datei geschrieben; 'Load' [Pfad] asynchron 202. Rundweg bitgenau: UUID, IR (normalised=false), startTime, Fenster, FR, Notizen. Load fügt hinzu (ersetzt nicht): zweimal geladen = Messungen mit gleicher UUID (GET je UUID liefert eine davon). Nur in leere REW-Sitzung laden. Test an Instanz 4736 mit eigenen Testdaten.",
+  "save": [
+   200,
+   "{\n  \"message\": \"Saved all measurements\"\n}"
+  ],
+  "load": [
+   202,
+   "{\n  \"message\": \"Load ID 4 in progress\"\n}"
+  ],
+  "vergleich": {
+   "OPUS-S1": {
+    "uuid": true,
+    "ir_sha": true,
+    "startTime": true,
+    "fenster": true,
+    "fr_sha": true,
+    "notes": true
+   },
+   "OPUS-S2": {
+    "uuid": true,
+    "ir_sha": true,
+    "startTime": true,
+    "fenster": true,
+    "fr_sha": true,
+    "notes": true
+   }
+  },
+  "doppelladen": {
+   "nach_load_1": {
+    "1": [
+     "OPUS-S1",
+     "b504770c-a21e-40f0-be33-54d4a8e6364c"
+    ],
+    "2": [
+     "OPUS-S2",
+     "6e7a4fc4-3a17-4814-9b1c-bfcc3a6ba44e"
+    ]
+   },
+   "nach_load_2": {
+    "1": [
+     "OPUS-S1",
+     "b504770c-a21e-40f0-be33-54d4a8e6364c"
+    ],
+    "2": [
+     "OPUS-S2",
+     "6e7a4fc4-3a17-4814-9b1c-bfcc3a6ba44e"
+    ],
+    "3": [
+     "OPUS-S1",
+     "b504770c-a21e-40f0-be33-54d4a8e6364c"
+    ],
+    "4": [
+     "OPUS-S2",
+     "6e7a4fc4-3a17-4814-9b1c-bfcc3a6ba44e"
+    ]
+   },
+   "uuid_doppelt": true,
+   "get_doppelte_uuid": [
+    200,
+    "{\n  \"title\": \"OPUS-S1\",\n  \"notes\": \"Opus Notiz 19.12.\",\n  \"date\": \"2026-Dez.-19 13:57:37\",\n  \"uuid\": \"b504770c-a21e-40f0-be33-54d4a8e6364c\",\n  \"contai"
+   ],
+   "rest_nach_loeschen_je_uuid": {},
+   "danach": {}
+  },
+  "datei_bytes": 2246412
  }
 }
