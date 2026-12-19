@@ -1,6 +1,7 @@
 """Gemeinsame Test-Einstellungen."""
 
 import socket
+from contextvars import ContextVar
 from urllib.parse import urlsplit
 
 import pytest
@@ -15,6 +16,19 @@ def pytest_configure(config):
     patch = pytest.MonkeyPatch()
     config.add_cleanup(patch.undo)
     send = requests.Session.send
+    # Windows baut das interne asyncio-Socketpaar über einen vom System
+    # zugewiesenen Loopback-Port auf. Nur innerhalb dieses Aufrufs zulassen.
+    in_pair = ContextVar("in_socketpair", default=False)
+    socketpair = socket.socketpair
+
+    def local_pair(*args, **kwargs):
+        token = in_pair.set(True)
+        try:
+            return socketpair(*args, **kwargs)
+        finally:
+            in_pair.reset(token)
+
+    patch.setattr(socket, "socketpair", local_pair)
 
     def checked_send(session, request, **kwargs):
         url = urlsplit(request.url)
@@ -26,7 +40,9 @@ def pytest_configure(config):
     def protect(connect):
         def checked(sock, address):
             if sock.family in (socket.AF_INET, socket.AF_INET6) and address[:2] not in _test_servers:
-                pytest.fail("Socket ausserhalb des lokalen Testservers gesperrt")
+                host, port = address[:2]
+                if not (in_pair.get() and host in ("127.0.0.1", "::1") and port >= 1024 and not 4735 <= port <= 4745):
+                    pytest.fail("Socket ausserhalb des lokalen Testservers gesperrt")
             return connect(sock, address)
         return checked
 
