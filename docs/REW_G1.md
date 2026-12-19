@@ -2,7 +2,7 @@
 
 Der Architekturtest erlaubt eine HTTP-Sendestelle in rew_client.py.
 Auch die Portsuche, das Warten auf REW, die Werkzeugerkennung und die
-Wiederherstellung gesicherter Einstellungen laufen ?ber diese Stelle.
+Wiederherstellung gesicherter Einstellungen laufen über diese Stelle.
 Der Transport bleibt lokal, ignoriert Umgebungsproxys und folgt keinen
 Weiterleitungen.
 
@@ -21,19 +21,20 @@ adressiert. Bei Prozessen enthält der Auftrag nur `measurementUUIDs`.
 Der Ergebnisindex der REW-Antwort dient der zusätzlichen Kontrolle
 der über die UUID-Differenz erkannten neuen Messung.
 
-## Vor dem Livebetrieb
+## Profilabgleich (Opus, 19.12.2026)
 
-Im mitgelieferten Profil für REW 5.40 Beta 154 fehlen unter anderem
-Kennungen für Messungsliste, Einzelmessung, IR-Fenster, Impulsantwort,
-Frequenzgang mit `smoothing=None`, Messkette und das Rücklesen von
-Einstellungen. Damit sind unter anderem Kampagne, Notes und Import
-bis zum unabhängigen Profilabgleich eingeschränkt. Ein erfolgreicher
-Porttest bestätigt nur die Erreichbarkeit. Für GETs mit UUID hat
+Das Profil für REW 5.40 Beta 154 enthält jetzt die Lesekennungen, die Spatial nutzt:
+
+- `lesen_einstellungen_und_listen` (belegt): 60 Pfade ohne UUID, also Messkette, Messeinstellungen, EQ-Voreinstellungen, Messungsliste, `selected-uuid`, `process-result`, Befehlslisten, Verzerrungs-, Generatorschutz- und Stufenmessungs-Einstellungen. Belegt durch direkte GET-Anfragen außerhalb von Spatial, alle mit HTTP 200 (`docs/belege/rew_get_live_20261219.json`). Die ASIO-Pfade antworten ohne ASIO-Treiber mit HTTP 400 und sind nicht aufgenommen.
+- `lesen_messung` (belegt): Metadaten, IR-Fenster, IR mit `normalised=true` und `false`, Frequenzgang mit `smoothing=None`, Filter und Equalizer. Die Belege stammen aus #38, #118, #124 und #129. `smoothing=None` hat Opus am 19.12. neu belegt (`docs/belege/rew_smoothing_none_20261219.json`): Betrag und Phase bleiben nach einem REW-Smooth 1/6 bitgenau gleich. Ohne Parameter liefert REW dagegen die eingestellte Glättung.
+- `lesen_messung_befehlsliste` (unbelegt): `GET /measurements/{id}/commands` bleibt gesperrt.
+
+Ein erfolgreicher Porttest bestätigt nur die Erreichbarkeit. Für GETs mit UUID hat
 `path:GET /measurements/{uuid}/…` Vorrang vor der allgemeinen
 `{id}`-Kennung. Abfrageparameter gehören zur Kennung.
 
 Die Tests verwenden synthetische Daten und simulierte Antworten.
-G1 setzt keine Profilfunktion auf `belegt`. Die Sperren gelten für die
+Der G1-Code setzt keine Profilfunktion auf `belegt`. Das geschieht nur mit einem Beleg außerhalb von Spatial. Die Sperren gelten für die
 vorgesehenen Aufrufwege innerhalb von Spatial. Sie verhindern keine
 Zugriffe anderer lokaler Programme. Zwischen Bestandsabfrage und
 Schreiben kann sich REW ändern. Die weitergehende Bestandssicherung
