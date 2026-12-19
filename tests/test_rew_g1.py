@@ -22,6 +22,8 @@ class Http:
         assert not allow_redirects
         self.calls.append((method, url))
         data = {"message": self.version} if url.endswith("/version") else []
+        if url.endswith("/measurements"):
+            data = {"1": {"uuid": UID}}
         return SimpleNamespace(status_code=200, content=b"json", json=lambda: data)
 
 
@@ -75,7 +77,10 @@ def test_wrong_combination_blocked(method, path, body):
 @pytest.mark.parametrize("key,ids", [("measurementIndices", [1]), ("measurementUUIDs", ["1"]),
                                       ("measurementUUIDs", ["-1"]), ("measurementUUIDs", [1]),
                                       ("measurementUUIDs", ["../version"])])
-def test_process_uuids_only(http, key, ids):
+def test_process_uuids_only(http, key, ids, monkeypatch):
+    profile = _testprofil()
+    profile.funktionen["uuid"]["kennungen"].append("path:GET /measurements")
+    monkeypatch.setattr(rc, "load_profile", lambda _: profile)
     ws = RewWorkspace(http_transport(rc.DEFAULT_BASE_URL))
     with pytest.raises((ValueError, rc.RewApiError)):
         ws._schreibe(rc._Level.S1, "POST", PROCESS, {"processName": "RMS average", key: ids})
@@ -145,3 +150,32 @@ def test_campaign_requires_unique_new_uuid():
         ws.benenne_kampagnenmessung("new", "Pos1")
         assert ("PUT", "/measurements/later") not in fake.aufrufe
         assert ("PUT", "/measurements/new") in fake.aufrufe
+
+@pytest.mark.parametrize("ids", [[], ["1"], ["fremd-1", "fremd-1"], ["nonexistent"], [None], ["-1"]])
+def test_read_only_process_inputs_must_be_unique_and_present(ids):
+    fake = FakeRew()
+    with RewWorkspace(fake) as ws:
+        with pytest.raises(RewStepError, match="UUID"):
+            ws.prozess(ids, "RMS average")
+        assert ("POST", PROCESS) not in fake.aufrufe
+
+
+def test_http_layer_rechecks_process_membership(http, monkeypatch):
+    profile = _testprofil()
+    profile.funktionen["uuid"]["kennungen"].append("path:GET /measurements")
+    monkeypatch.setattr(rc, "load_profile", lambda _: profile)
+    ws = RewWorkspace(http_transport(rc.DEFAULT_BASE_URL))
+    body = {"processName": "RMS average", "measurementUUIDs": [UID[:-1] + "2"]}
+    with pytest.raises(RewStepError, match="UUID"):
+        ws._schreibe(rc._Level.S1, "POST", PROCESS, body)
+    assert http.calls and all(method == "GET" for method, _ in http.calls)
+
+
+def test_http_layer_checks_ownership_even_with_active_release(http):
+    transport = rc._WorkspaceHttp(rc.DEFAULT_BASE_URL)
+    ws = RewWorkspace(transport)
+    grant = rc._Release(rc._Level.S2, UID, issuer=ws)
+    ws._active_release = grant
+    with pytest.raises(rc.RewApiError, match="eigene Messungs-UUID"):
+        transport._call("DELETE", TARGET, None, grant)
+    assert not http.calls
