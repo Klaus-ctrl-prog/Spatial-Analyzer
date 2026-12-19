@@ -266,7 +266,13 @@ def test_warte_auf_rew_gibt_nach_frist_auf(capsys):
     assert "nicht erreichbar" in capsys.readouterr().out
 
 
-def test_rew_erreichbar_ohne_server_false():
+def test_rew_erreichbar_ohne_server_false(monkeypatch):
+    import requests
+
+    def unreachable(*args, **kwargs):
+        raise requests.ConnectionError("Test ohne Server")
+
+    monkeypatch.setattr(requests.Session, "request", unreachable)
     from spatial_analyzer.messkampagne import rew_erreichbar
 
     assert rew_erreichbar("http://localhost:1", timeout_s=0.5) is False
@@ -459,7 +465,7 @@ def test_pegelfehler_trotz_richtiger_reihenfolge(schutz, messgrenze):
         sollzustand("A", "B", None, schutz_db=schutz, messgrenze_db=messgrenze)
 
 
-def test_rew_erreichbar_folgt_keiner_weiterleitung():
+def test_rew_erreichbar_folgt_keiner_weiterleitung(allow_test_server):
     """Zugriffsinventur 17.12.: ein 302 auf einen anderen Port darf keine zweite Anfrage ausloesen."""
     import http.server
     import threading
@@ -491,6 +497,7 @@ def test_rew_erreichbar_folgt_keiner_weiterleitung():
 
     quelle = http.server.HTTPServer(("127.0.0.1", 0), Umleitung)
     for srv in (ziel, quelle):
+        allow_test_server(srv)
         threading.Thread(target=srv.serve_forever, daemon=True).start()
     try:
         assert rew_erreichbar(f"http://127.0.0.1:{quelle.server_address[1]}", timeout_s=2.0) is False
