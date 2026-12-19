@@ -32,8 +32,12 @@ REW_LISTEN = {
 HTTP_METHODEN = ("get", "post", "put", "delete", "patch")
 
 
-def discover_rew(get: Callable[[str], Any]) -> dict[str, Any]:
+def discover_rew(get: Callable[[str], Any] | None = None) -> dict[str, Any]:
     """Inventar aus der laufenden REW-Instanz. `get(path)` liefert dekodiertes JSON (nur GET)."""
+    if get is None:
+        from .rew_client import ReadOnlyRewClient
+
+        get = ReadOnlyRewClient()._request
     version = get("/version")
     version = version.get("message", "") if isinstance(version, dict) else str(version)
     kennungen: set[str] = set()

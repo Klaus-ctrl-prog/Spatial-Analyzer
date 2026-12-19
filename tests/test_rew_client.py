@@ -378,7 +378,8 @@ def _patch_port_finder_session(monkeypatch, fake_get):
     from spatial_analyzer import rew_client
 
     class _Session:
-        def get(self, url, timeout, allow_redirects):
+        def request(self, method, url, timeout, allow_redirects):
+            assert method == "GET"
             assert allow_redirects is False
             return fake_get(url, timeout)
 
@@ -498,7 +499,8 @@ class TestLocalOnlyTransport:
         class _Session:
             trust_env = True
 
-            def get(self, url, **kwargs):
+            def request(self, method, url, **kwargs):
+                assert method == "GET"
                 seen.append((url, kwargs))
                 return _Resp()
 

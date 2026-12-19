@@ -1,10 +1,10 @@
 # REW-Zugriffe in G1 (#233)
 
-Der Architekturtest zählt zwei HTTP-Sendestellen in `rew_client.py`.
-Die Portsuche sendet ausschließlich `GET /version`. Alle anderen Abrufe
-laufen über `_send`, auch beim Warten auf REW und beim Wiederherstellen
-gesicherter Einstellungen. Beide Wege bleiben lokal, ignorieren
-Umgebungsproxys und folgen keinen Weiterleitungen.
+Der Architekturtest erlaubt eine HTTP-Sendestelle in rew_client.py.
+Auch die Portsuche, das Warten auf REW, die Werkzeugerkennung und die
+Wiederherstellung gesicherter Einstellungen laufen ?ber diese Stelle.
+Der Transport bleibt lokal, ignoriert Umgebungsproxys und folgt keinen
+Weiterleitungen.
 
 | Stufe | Zulässiger Weg |
 | --- | --- |

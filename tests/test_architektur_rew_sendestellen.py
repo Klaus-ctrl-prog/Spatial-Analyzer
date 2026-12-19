@@ -1,6 +1,6 @@
 """Architekturtest (#233, Gateway-Bauvoraussetzung 3): keine neue REW-Sendestelle ohne Pruefung.
 
-G1: Nur Portsuche (GET /version) und zentral gepruefter Transport in rew_client.
+G1: Alle Zugriffe einschliesslich Portsuche laufen ueber den zentralen Transport in rew_client.
 
 Erkannt werden (statische AST-Pruefung):
 - Importe von Netzwerkbibliotheken, auch als ``from urllib import request`` oder ``import urllib``.
@@ -30,7 +30,6 @@ NETZ_WURZELN = {"requests", "httpx", "urllib3", "aiohttp"}
 
 # (Datei relativ zum Paket, umschliessende Funktion) -> erlaubte Anzahl Sendeaufrufe
 ERLAUBTE_SENDESTELLEN = {
-    ("rew_client.py", "find_rew_base_url"): 1,
     ("rew_client.py", "_send"): 1,
 }
 ERLAUBTE_NETZ_IMPORTE = {"rew_client.py"}
