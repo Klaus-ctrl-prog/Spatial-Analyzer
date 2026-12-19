@@ -227,3 +227,27 @@ def test_nicht_auswertbare_grundlage_ueber_vergleiche_gesperrt(grundlage):
     assert not v.vergleichbar
     assert any("nicht auswertbar" in g for g in v.gruende)
 
+
+def _fenster_setzen(bericht, wert):
+    for d in bericht["auswertung"]["datengrundlage"]:
+        d["ir_fenster"] = wert
+
+
+@pytest.mark.parametrize("wa, wb", [
+    (False, []), (None, 0), ("", {}), ({}, {}),
+    ({k: v for k, v in FENSTER.items() if k != "addFDW"},) * 2,
+    (dict(FENSTER, leftWindowType=None),) * 2,
+])
+def test_beidseitig_ungueltige_fenster_gesperrt(wa, wb):
+    # Befund Astra 19.12. (2): beidseitig ungueltige Fenster galten nach "or {}" als gleich.
+    a, b = _pos(["Pos1", "Pos2", "Pos3"]), _pos(["Pos1", "Pos2", "Pos3"])
+    _fenster_setzen(a, wa)
+    _fenster_setzen(b, wb)
+    v = kv.vergleiche(a, b)
+    assert not v.vergleichbar
+    assert any("nicht auswertbar" in g and "IR-Fenster" in g for g in v.gruende)
+
+
+def test_gueltiges_paar_bleibt_vergleichbar():
+    assert kv.vergleiche(_pos(["Pos1", "Pos2", "Pos3"]), _pos(["Pos1", "Pos2", "Pos3"])).vergleichbar
+

@@ -64,8 +64,15 @@ def _strukturfehler(aw: dict[str, Any]) -> str | None:
         return "keine Datengrundlage"
     if not all(isinstance(d, dict) for d in dg):
         return "Eintraege der Datengrundlage sind keine Messungsangaben"
-    if not all(isinstance(d.get("ir_fenster") or {}, dict) for d in dg):
-        return "IR-Fenster nicht als Angabe lesbar"
+    # Befund Astra 19.12. (2): "or {}" machte aus False/[]/None/0/"" ein leeres Fenster; zwei
+    # ungueltige Berichte galten dann als gleich gefenstert. Rohwert muss ein dict mit allen
+    # Vergleichsfeldern sein (alle echten Berichte seit #206 fuehren sie).
+    for d in dg:
+        fenster = d.get("ir_fenster")
+        if not isinstance(fenster, dict):
+            return "IR-Fenster fehlt oder ist nicht lesbar"
+        if any(fenster.get(k) is None for k in _FENSTER_FELDER):
+            return "IR-Fenster unvollstaendig"
     return None
 
 
@@ -73,7 +80,7 @@ def _grundlage(bericht: dict[str, Any]) -> set[str]:
     aus = bericht.get("auswertung") or {}
     werte = set()
     for d in aus.get("datengrundlage", []):
-        fenster = d.get("ir_fenster") or {}
+        fenster = d["ir_fenster"]  # von _strukturfehler als vollstaendiges dict geprueft
         werte.add(json.dumps({**{k: d.get(k) for k in _GRUNDLAGE_FELDER},
                               **{k: fenster.get(k) for k in _FENSTER_FELDER}}, sort_keys=True))
     return werte
