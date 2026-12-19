@@ -45,6 +45,10 @@ class RewStepError(RuntimeError):
     """Ein Schritt ist ungueltig (REW-Fehler, Ruecklesen weicht ab, Ergebnis nicht eindeutig)."""
 
 
+#: REW fuehrt sampleRate als Java-int (Darstellbarkeitsgrenze fuer import_ir, kein Fachgrenzwert).
+_JAVA_INT_MAX = 2**31 - 1
+
+
 def http_transport(base_url: str, timeout_s: float = 60.0) -> Transport:
     base = require_local_base_url(base_url)
     session = local_http_session()
@@ -399,9 +403,27 @@ class RewWorkspace:
         """Befund 19.12. (extern): Ungepruefte Eingaben erreichten REW. Bei fs=0 landete die IR
         erst in REW, danach brach pk / fs ab und liess eine halb angelegte Messung zurueck.
         Deshalb alles vor dem ersten REW-Zugriff pruefen."""
-        if isinstance(fs, (bool, np.bool_)) or not isinstance(fs, (int, np.integer)) or fs <= 0:
-            raise ValueError(f"Abtastrate muss eine positive ganze Zahl sein, war {fs!r}")
-        arr = np.asarray(h)
+        # Befund Astra 19.12. (2): fs=10**400 ist eine positive ganze Zahl, REW rechnet daraus aber
+        # kein gueltiges sampleInterval (Abbruch nach dem Import, ohne Bereinigung). REW fuehrt
+        # sampleRate als Java-int -> obere Grenze 2**31 - 1 (Darstellbarkeit, kein Fachgrenzwert).
+        if (isinstance(fs, (bool, np.bool_)) or not isinstance(fs, (int, np.integer))
+                or not 0 < fs <= _JAVA_INT_MAX):
+            raise ValueError(f"Abtastrate muss eine positive ganze Zahl bis {_JAVA_INT_MAX} sein, war {fs!r}")
+        if isinstance(h, np.ndarray):
+            arr = h
+        else:
+            # Befund Astra 19.12. (2): np.asarray([True, 0.]) ergibt [1., 0.]; bool und str daher
+            # vor der Typableitung pro Wert pruefen (wie ImpulseResponseData, #253).
+            roh = np.asarray(h, dtype=object)
+            if roh.ndim != 1:
+                raise ValueError("IR muss ein nichtleeres 1D-Signal sein")
+            for x in roh:
+                if isinstance(x, (bool, np.bool_)) or not isinstance(x, (int, float, np.integer, np.floating)):
+                    raise ValueError(f"IR muss reelle Zahlen enthalten (war {x!r})")
+            try:
+                arr = np.array([float(x) for x in roh], dtype=np.float64)
+            except OverflowError:
+                raise ValueError("IR liegt ausserhalb des float32-Bereichs (Ueberlauf beim Import)") from None
         if arr.dtype.kind not in "iuf":
             raise ValueError(f"IR muss reelle Zahlen enthalten (dtype {arr.dtype})")
         arr = arr.astype(np.float64)

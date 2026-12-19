@@ -558,6 +558,15 @@ def test_import_ohne_identitaet_keine_folgeschritte(fehler):
     (np.array([0.0, 1.0]), 48000.5),
     (np.array([0.0, 1.0]), True),
     (np.array([0.0, 1.0]), "48000"),
+    # Befund Astra 19.12. (2): nicht darstellbare Abtastrate und bool in gemischten Listen
+    ([0.0, 1.0], 10**400),
+    ([0.0, 1.0], 2**31),
+    ([True, 0.0], 48000),
+    ([0.0, np.bool_(False)], 48000),
+    (["1", 0.0], 48000),
+    ([0.0, 10**400], 48000),
+    ([[0.0, 1.0]], 48000),
+    ([], 48000),
 ])
 def test_import_ir_ungueltige_eingabe_erreicht_rew_nicht(h, fs):
     rew = FakeRew()
@@ -567,3 +576,10 @@ def test_import_ir_ungueltige_eingabe_erreicht_rew_nicht(h, fs):
             ws.import_ir("Sonde", h, fs)
         assert rew.aufrufe[vorher:] == []
     assert set(rew.messungen) == {"1"}
+
+
+@pytest.mark.parametrize("h", [[0.0, 1.0, 0.5], (0, 1, 0), np.array([0.0, 1.0], dtype=np.float32)])
+def test_import_ir_gueltige_liste_und_array(h):
+    rew = FakeRew()
+    with RewWorkspace(rew, profil=_testprofil(), warte_s=0) as ws:
+        assert ws.import_ir("Sonde", h, 48000) in ws.eigene
