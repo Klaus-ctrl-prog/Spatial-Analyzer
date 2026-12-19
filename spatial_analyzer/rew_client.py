@@ -735,8 +735,12 @@ def _require_unsmoothed(data: Any, was: str) -> None:
         raise RewApiError(f"{was}: kein lineares Raster (ppo={data.get('ppo')!r}) - ungeglaettet erwartet")
 
 
-def decode_frequency_response(data: Any) -> dict[str, Any]:
-    """Dekodiert die `/frequency-response`-Antwort (Format siehe Client)."""
+def decode_frequency_response(data: Any, *, null_hz_linear: bool = False) -> dict[str, Any]:
+    """Dekodiert die `/frequency-response`-Antwort (Format siehe Client).
+
+    `null_hz_linear` nur fuer Fingerabdruecke: REW b156 liefert importierte lineare
+    Frequenzgaenge mit startFreq 0 (live 19.12.2026). Analysen bleiben bei start > 0.
+    """
     if not isinstance(data, dict):
         raise RewApiError("Frequenzgang-Antwort ist kein JSON-Objekt")
     spl = decode_base64_float32(data.get("magnitude"), "magnitude")
@@ -752,7 +756,7 @@ def decode_frequency_response(data: Any) -> dict[str, Any]:
                 f"phase ({len(phase)}) und magnitude ({len(spl)}) sind unterschiedlich lang"
             )
     start = _require_number(data, "startFreq")
-    if start <= 0:
+    if start < 0 or (start == 0 and not (null_hz_linear and data.get("ppo") is None)):
         raise RewApiError("startFreq muss positiv sein")
     index = np.arange(len(spl), dtype=np.float64)
     if data.get("ppo") is not None:

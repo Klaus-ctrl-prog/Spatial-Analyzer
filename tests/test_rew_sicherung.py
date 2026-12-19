@@ -265,3 +265,74 @@ def test_aufraeumen_nach_save_fehler_nur_mit_eigentum(http_setup, abweichung):
             ws._t.base = "http://127.0.0.1:4736"
     assert http_setup.posts == (["Save all"] if abweichung else ["Save all", "DELETE"])
     assert bool(http_setup.liste) == bool(abweichung)
+
+
+# --- Opus 19.12.2026: F1 (live b156) und B3-B5 aus dem G2-Review
+
+def test_f1_linearer_fr_ab_null_hz_nur_fuer_fingerabdruck():
+    # Live b156: importierter linearer Frequenzgang kommt mit startFreq 0.0 und freqStep zurueck.
+    roh = {"startFreq": 0.0, "freqStep": 10.0, "magnitude": _b64([75, 76]), "phase": _b64([0, -1]),
+           "smoothing": "None", "unit": "SPL"}
+    with pytest.raises(rc.RewApiError, match="startFreq"):
+        rc.decode_frequency_response(roh)
+    assert rc.decode_frequency_response(roh, null_hz_linear=True)["freq_hz"].tolist() == [0.0, 10.0]
+    log = {**roh, "ppo": 48}
+    del log["freqStep"]
+    with pytest.raises(rc.RewApiError, match="startFreq"):
+        rc.decode_frequency_response(log, null_hz_linear=True)
+    assert rs.fr_fingerabdruck(roh, {"title": "User FR lin"})["raster"]
+
+
+def test_f1_start_mit_fr_import_ab_null_hz(http_setup):
+    http_setup.liste = {"1": http_setup.meta}
+    http_setup.fr["startFreq"] = 0.0
+    with http_setup.ws as ws:
+        assert UID in ws.anwender and "ir" not in ws._originale[UID]
+
+
+def test_b3_schnittstellenstand_aus_profilversion(http_setup, monkeypatch):
+    from spatial_analyzer import rew_schnittstelle
+
+    assert rew_schnittstelle.stand_fuer_version(LIVE["rew_version"])["version"] == LIVE["rew_version"]
+    with pytest.raises(ValueError):
+        rew_schnittstelle.stand_fuer_version("5.40 Beta 999 API 0.9.9")
+
+    def keiner(version):
+        raise ValueError(f"0 Schnittstellenstaende fuer {version!r}")
+
+    monkeypatch.setattr(rew_schnittstelle, "stand_fuer_version", keiner)
+    with pytest.raises(RewStepError, match="Schnittstellenstaende"):
+        with http_setup.ws:
+            pytest.fail("Start ohne Schnittstellenstand")
+
+
+def test_b4_ablage_konfigurierbar(monkeypatch, tmp_path):
+    monkeypatch.delenv("SPATIAL_SICHERUNGEN", raising=False)
+    assert rs.ordner() == Path.home() / "Desktop" / "HiFi-Projekt" / "Spatial-Sicherungen"
+    monkeypatch.setenv("SPATIAL_SICHERUNGEN", str(tmp_path))
+    assert rs.ordner() == tmp_path
+    monkeypatch.setenv("SPATIAL_SICHERUNGEN", "relativ")
+    with pytest.raises(rc.RewApiError, match="absolut"):
+        rs.ordner()
+
+
+def test_b5_nur_bei_aenderung_sichern_und_start_plus_letzte_behalten(setup, monkeypatch):
+    monkeypatch.setattr(rs, "pruefe_datei", lambda pfad, daten: "a" * 64)
+    with setup.ws as ws:
+        setup.liste = {"1": {"uuid": UID, "title": "OPUS-S1"}}
+        ws.registriere_nutzermessungen([UID], "Messfenster")
+        start = ws._sichern()
+        assert ws._sichern() == start and setup.posts == ["Save all"]
+        setup.daten = {UID: {**setup.daten[UID], "ir": "zweite"}}
+        mitte = ws._sichern()
+        setup.daten = {UID: {**setup.daten[UID], "ir": "dritte"}}
+        fest = ws.sichern()  # ausdruecklich angefordert (Live-Befund F2): bleibt
+        setup.daten = {UID: {**setup.daten[UID], "ir": "vierte"}}
+        ws._sichern()
+        setup.daten = {UID: {**setup.daten[UID], "ir": "fuenfte"}}
+        letzte = ws._sichern()
+        assert setup.posts == ["Save all"] * 5
+        assert start.is_file() and fest.is_file() and letzte.is_file()
+        assert not mitte.parent.exists()
+        assert len(list(start.parent.parent.iterdir())) == 3
+        setup.liste.clear()

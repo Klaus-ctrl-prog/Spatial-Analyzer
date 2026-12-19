@@ -118,6 +118,10 @@ class RewWorkspace:
         self._originale: dict[str, Any] = {}
         self._ladeversuch = False
         self._eigene_belege: dict[Path, tuple[str, dict[str, str], dict[str, tuple[bytes, int]]]] = {}
+        # B5: Start- und letzte Sicherung dieses Laufs; dazwischen nur bei geaendertem Bestand.
+        self._laufbelege: list[Path] = []
+        self._letzte_sicherung: tuple[Path, dict[str, Any]] | None = None
+        self._feste_belege: set[Path] = set()  # explizit angefordert: nie automatisch entfernen
         self._ladefreigabe: tuple[Path, str] | None = None
         self._active_release: _Release | None = None
         self._new_target: str | None = None
@@ -204,7 +208,7 @@ class RewWorkspace:
                     raise RewStepError(f"Messung {ziel}: Eigentum nicht mehr nachweisbar")
                 self._pruefe_ziel(ziel, self._bestand())
             else:
-                self.sichern()
+                self._sichern()
                 self._pruefe_einstellungen()
         self._log("schreibfreigabe", stufe=stufe.name, kennung=kennung, uuid=ziel)
         if pfad in self._erwartet:
@@ -257,10 +261,15 @@ class RewWorkspace:
         return self
 
     def _pruefe_stand(self) -> None:
-        from .rew_schnittstelle import BEFEHLSLISTEN, lade_stand, pruefe_stand
+        from .rew_schnittstelle import BEFEHLSLISTEN, pruefe_stand, stand_fuer_version
 
         self._erlaube_kennung("path:GET /doc.json")
-        stand = lade_stand("rew_5_40_b156_schnittstelle.json")
+        if self.profil.version != self.version:
+            self._stoppe("/doc.json", f"Profil {self.profil.version} passt nicht zu REW {self.version}")
+        try:
+            stand = stand_fuer_version(self.profil.version)
+        except ValueError as exc:
+            self._stoppe("/doc.json", str(exc))
         spec = self._t("GET", "/doc.json", None)
         listen = {p: self._t("GET", p, None) for p in BEFEHLSLISTEN}
         status = pruefe_stand(spec, self.version, stand, listen)
@@ -329,6 +338,12 @@ class RewWorkspace:
         return daten
 
     def sichern(self) -> Path:
+        """Stand ausdruecklich sichern. Der Beleg bleibt erhalten (Wiederherstellung mit festgehaltener SHA)."""
+        beleg = self._sichern()
+        self._feste_belege.add(beleg)
+        return beleg
+
+    def _sichern(self) -> Path:
         """Stand unmittelbar vor einer Mutation sichern. Eine leere Sitzung hat nur einen Beleg."""
         self._pruefe_bindung()
         try:
@@ -347,6 +362,10 @@ class RewWorkspace:
                 if (ist.get("ir") != quelle.hex() or ist.get("rate") != rate or ist.get("start") != 0
                         or uid not in self.eigene):
                     raise RewStepError("Eigene Quelle veraendert oder fehlt")
+            if self._letzte_sicherung is not None and self._letzte_sicherung[1] == daten:
+                # Bestand bitgleich zum zuletzt geprueften Beleg: kein neues Save all noetig.
+                self._log("sicherung_unveraendert", beleg=str(self._letzte_sicherung[0]))
+                return self._letzte_sicherung[0]
             ziel = rs.ordner() / uuid4().hex
             ziel.mkdir(parents=True, exist_ok=False)
             datei = ziel / "sicherung.mdat"
@@ -365,9 +384,30 @@ class RewWorkspace:
             if sha and set(daten) == set(self._quellen) == set(self.eigene):
                 self._eigene_belege[beleg] = sha, self.eigene.copy(), self._quellen.copy()
             self._log("gesichert", beleg=str(beleg), sha256=sha, anzahl=len(daten))
+            self._letzte_sicherung = (beleg, daten)
+            self._laufbelege.append(beleg)
+            self._raeume_belege()
             return beleg
         except Exception as exc:
             self._stoppe("Sicherung", str(exc))
+
+    def _raeume_belege(self) -> None:
+        """Nur selbst geschriebene, vollstaendige Belege zwischen Start und letzter Sicherung entfernen."""
+        behalten = [self._laufbelege[0], self._laufbelege[-1]]
+        for beleg in self._laufbelege[1:-1]:
+            if beleg in self._feste_belege:
+                behalten.insert(-1, beleg)
+                continue
+            try:
+                for datei in (beleg.with_suffix(".mdat"), beleg):
+                    datei.unlink(missing_ok=True)
+                beleg.parent.rmdir()
+                self._eigene_belege.pop(beleg, None)
+                self._log("sicherung_entfernt", beleg=str(beleg))
+            except OSError as exc:  # bleibt liegen, kein Grund fuer einen Schreibstopp
+                behalten.insert(-1, beleg)
+                self._log("sicherung_nicht_entfernt", beleg=str(beleg), grund=str(exc))
+        self._laufbelege = list(dict.fromkeys(behalten))
 
     def wiederherstellen(self, beleg: Path, sha256: str, *, eigene_fortsetzen: bool = False) -> None:
         """Expliziter Aufruf in einem frischen, leeren Workspace. Keine Loeschung, kein automatischer Retry."""

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from pathlib import Path
 from typing import Any
 
@@ -13,8 +14,18 @@ from .mdat import MdatParser
 from .rew_client import RewApiError, decode_frequency_response
 
 
+STANDARD_ORDNER = Path.home() / "Desktop" / "HiFi-Projekt" / "Spatial-Sicherungen"
+
+
 def ordner() -> Path:
-    return Path.home() / "Documents" / "Spatial-Sicherungen"
+    """Ablage der Sicherungen. `SPATIAL_SICHERUNGEN` (absoluter Pfad) ersetzt den Standard."""
+    wert = os.environ.get("SPATIAL_SICHERUNGEN", "").strip()
+    if not wert:
+        return STANDARD_ORDNER
+    pfad = Path(wert)
+    if not pfad.is_absolute():
+        raise RewApiError("SPATIAL_SICHERUNGEN muss ein absoluter Pfad sein")
+    return pfad
 
 
 def digest(obj: Any) -> str:
@@ -27,7 +38,7 @@ def ir_digest(samples: np.ndarray) -> str:
 
 
 def fr_fingerabdruck(raw: Any, meta: dict[str, Any]) -> dict[str, Any]:
-    fr = decode_frequency_response(raw)
+    fr = decode_frequency_response(raw, null_hz_linear=True)
     phase = fr["phase_deg"]
     return {
         "fr": ir_digest(fr["spl_db"]),

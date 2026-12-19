@@ -14,10 +14,14 @@ from spatial_analyzer.rew_client import RewApiError
 
 
 def _pfad() -> Path:
-    basis = Path.home()
-    if os.name == "nt":
-        basis /= "Documents"
-    return basis / ".spatial-rew.lock"
+    """Fest je Benutzer, bewusst nicht ueber SPATIAL_SICHERUNGEN verschiebbar:
+    zwei Prozesse mit verschiedener Einstellung muessen dieselbe Sperre sehen."""
+    if os.name != "nt":
+        return Path.home() / ".spatial-rew.lock"
+    from spatial_analyzer.rew_sicherung import STANDARD_ORDNER
+
+    STANDARD_ORDNER.mkdir(parents=True, exist_ok=True)
+    return STANDARD_ORDNER / ".spatial-rew.lock"
 
 
 def _sperren(datei: BinaryIO) -> None:
