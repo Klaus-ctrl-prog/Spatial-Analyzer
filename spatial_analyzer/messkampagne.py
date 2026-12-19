@@ -266,6 +266,7 @@ def windows_checkliste(ws: RewWorkspace, eingabe: Callable[[str], str] = input,
                 "Enter wartete. Diese Messungen zählen nicht und bleiben unverändert in REW. "
                 "Ab jetzt erst nach der Ansage hier messen.")
         ws._log("messungen_vor_start", anzahl=len(zu_frueh))
+        ws.registriere_nutzermessungen(zu_frueh, "vor Start (Checkliste)")
 
 
 def _messungs_ids(ws: RewWorkspace) -> set[str] | None:
@@ -572,6 +573,8 @@ def messen(ws: RewWorkspace, punkte: list[Pruefpunkt], ansage: str, eingabe: Cal
             eingabe("")
         neu = warten(bekannt)
         fenster_nach_vorne()
+        if neu:  # vom Menschen ausgeloest: dem Anwender zuordnen (Abschluss-Abgleich, nie loeschen)
+            ws.registriere_nutzermessungen(list(neu), f"Messung {nummer} Versuch {versuch}")
         if len(neu) != 1:
             befund = Messbefund(None, gruende=["Keine neue Messung gefunden." if not neu else
                                                 f"{len(neu)} neue Messungen gleichzeitig - bitte nur eine Messung starten."])

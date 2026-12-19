@@ -548,10 +548,12 @@ def test_import_ohne_identitaet_keine_folgeschritte(fehler):
                 rew.errors.append({"message": "IR-Abruf fehlgeschlagen"})
         return antwort
 
-    with RewWorkspace(transport, profil=_testprofil()) as ws:
-        with pytest.raises(RewStepError):
-            ws.import_ir("Sonde", H, 48000)
-        assert not ws.eigene
+    # Die Messung liegt schon in REW: nie loeschen, am Ende als unzugeordnet melden (Befund Astra 19.12.).
+    with pytest.raises(RewStepError, match="ohne eindeutige Zuordnung"):
+        with RewWorkspace(transport, profil=_testprofil()) as ws:
+            with pytest.raises(RewStepError):
+                ws.import_ir("Sonde", H, 48000)
+            assert not ws.eigene
     assert [(m, p) for m, p in rew.aufrufe if m != "GET"] == [("POST", "/import/impulse-response-data")]
 
 
@@ -595,3 +597,31 @@ def test_import_ir_gueltige_liste_und_array(h):
     rew = FakeRew()
     with RewWorkspace(rew, profil=_testprofil(), warte_s=0) as ws:
         assert ws.import_ir("Sonde", h, 48000) in ws.eigene
+
+
+@pytest.mark.parametrize("schritt", ["import", "prozess"])
+def test_timeout_nach_erfolgreicher_anlage_wird_gemeldet_nie_geloescht(schritt):
+    # Befund Astra 19.12.: REW legt die Messung an, die Antwort kommt aber nicht (Timeout).
+    rew = FakeRew()
+    ziel = "/import/impulse-response-data" if schritt == "import" else "/measurements/process-measurements"
+
+    def transport(m, p, v):
+        antwort = rew(m, p, v)
+        if m == "POST" and p == ziel and getattr(transport, "scharf", False):
+            raise TimeoutError("keine Antwort")
+        return antwort
+
+    ws = RewWorkspace(transport, profil=_testprofil(), warte_s=0)
+    with pytest.raises(RewStepError, match="ohne eindeutige Zuordnung") as info:
+        with ws:
+            if schritt == "prozess":
+                u = ws.import_ir("Sonde", H, 48000)
+            transport.scharf = True
+            with pytest.raises(TimeoutError):
+                if schritt == "import":
+                    ws.import_ir("Sonde", H, 48000)
+                else:
+                    ws.prozess([u], "RMS average")
+    neu = [x["uuid"] for x in rew.messungen.values() if x["uuid"] != "fremd-1"]
+    assert neu and all(n in str(info.value) for n in neu)  # gemeldet und in REW belassen
+    assert all(n in ws.unklar for n in neu)

@@ -51,26 +51,57 @@ def operation_fingerprint(spec: dict[str, Any], methode: str, pfad: str) -> str 
     return _sha(_aufloesen(op, spec.get("definitions") or {}))
 
 
+# Befehls-Kennungen laufen ueber feste Endpunkte (Befund Astra 19.12.: fehlten im Stand).
+# Je Art: Befehl senden, Befehlsliste (Parameter/Defaults), ggf. Ergebnisabruf.
+BEFEHLS_ENDPUNKTE = {
+    "mcmd": ("path:POST /measurements/{id}/command", "path:GET /measurements/{id}/commands"),
+    "process": ("path:POST /measurements/process-measurements", "path:GET /measurements/process-commands",
+                "path:GET /measurements/process-result"),
+    "eq": ("path:POST /measurements/{id}/eq/command", "path:GET /measurements/eq/commands"),
+}
+#: Live-Befehlslisten, deren Inhalt mitgeprueft wird (Befehlsnamen und Parameter stehen nur dort).
+BEFEHLSLISTEN = ("/measurements/commands", "/measurements/process-commands", "/measurements/eq/commands")
+
+
 def _genutzte_endpunkte(profil: ToolProfile) -> list[str]:
-    return sorted({endpunkt(k) for e in profil.funktionen.values()
-                   for k in e.get("kennungen", []) if k.startswith("path:")})
+    genutzt = set()
+    for e in profil.funktionen.values():
+        for k in e.get("kennungen", []):
+            art = k.removeprefix("uuid:").split(":", 1)[0]
+            if art == "path":
+                genutzt.add(endpunkt(k.removeprefix("uuid:")))
+            else:
+                genutzt.update(BEFEHLS_ENDPUNKTE.get(art, ()))
+    return sorted(genutzt)
 
 
-def erstelle_stand(spec: dict[str, Any], version: str, profil: ToolProfile) -> dict[str, Any]:
-    """Referenzstand: Fingerabdruck je vom Profil genutztem Endpunkt (nur angebotene)."""
+def erstelle_stand(spec: dict[str, Any], version: str, profil: ToolProfile,
+                   befehlslisten: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Referenzstand: Fingerabdruck je vom Profil genutztem Endpunkt (nur angebotene),
+    optional dazu je Live-Befehlsliste (`BEFEHLSLISTEN`, Antwort von GET) ein Fingerabdruck."""
     endpunkte = {}
     for k in _genutzte_endpunkte(profil):
         methode, pfad = k[len("path:"):].split(" ", 1)
         fp = operation_fingerprint(spec, methode, pfad)
         if fp is not None:
             endpunkte[k] = fp
-    return {"werkzeug": profil.werkzeug, "version": version, "spec_sha256": _sha(spec),
-            "endpunkte": endpunkte}
+    stand = {"werkzeug": profil.werkzeug, "version": version, "spec_sha256": _sha(spec),
+             "endpunkte": endpunkte}
+    if befehlslisten is not None:
+        stand["befehlslisten"] = {p: _sha(befehlslisten[p]) for p in BEFEHLSLISTEN if p in befehlslisten}
+    return stand
 
 
-def pruefe_stand(spec: dict[str, Any], version: str, stand: dict[str, Any]) -> dict[str, Any]:
-    """Live-Spezifikation gegen Referenzstand. `ok` nur ohne jede Abweichung genutzter Endpunkte."""
+def pruefe_stand(spec: dict[str, Any], version: str, stand: dict[str, Any],
+                 befehlslisten: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Live-Spezifikation gegen Referenzstand. `ok` nur ohne jede Abweichung genutzter Endpunkte.
+    Enthaelt der Stand Befehlslisten, sind die Live-Listen Pflicht (fehlend = nicht ok)."""
     geaendert, fehlend = [], []
+    for liste, fp_alt in sorted(stand.get("befehlslisten", {}).items()):
+        if befehlslisten is None or liste not in befehlslisten:
+            fehlend.append(f"liste:{liste}")
+        elif _sha(befehlslisten[liste]) != fp_alt:
+            geaendert.append(f"liste:{liste}")
     for k, fp_alt in sorted(stand["endpunkte"].items()):
         methode, pfad = k[len("path:"):].split(" ", 1)
         fp = operation_fingerprint(spec, methode, pfad)

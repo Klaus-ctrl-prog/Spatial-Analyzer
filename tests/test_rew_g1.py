@@ -139,7 +139,8 @@ def test_reserved_endpoints_are_not_measurement_ids(http, alias):
 
 def test_campaign_requires_unique_new_uuid():
     fake = FakeRew()
-    with RewWorkspace(fake) as ws:
+    # 'later' taucht ausserhalb jedes Messfensters auf: bleibt in REW und wird am Ende gemeldet.
+    with pytest.raises(RewStepError, match="ohne eindeutige Zuordnung.*later"), RewWorkspace(fake) as ws:
         fake.messungen["2"] = {"uuid": "later", "title": "foreign"}
         with pytest.raises(RewStepError):
             ws.benenne_kampagnenmessung("later", "Pos1")

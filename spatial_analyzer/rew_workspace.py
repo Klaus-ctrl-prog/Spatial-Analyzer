@@ -108,6 +108,7 @@ class RewWorkspace:
         self.lauf = lauf or time.strftime("%Y%m%d-%H%M%S")
         self.praefix = f"{self.KENNUNG}{self.lauf}] "
         self.anwender: dict[str, str] = {}  # uuid -> Titel (nur gelesen)
+        self.nutzer_neu: dict[str, str] = {}  # uuid -> Schritt; vom Menschen im Messfenster ausgeloest (nie geloescht)
         self.unklar: dict[str, str] = {}  # uuid -> Schritt; neu, aber Zuordnung unbelegt (nie geloescht)
         self.reste: dict[str, str] = {}  # uuid -> Titel (Spatial-Reste frueherer Laeufe, unberuehrt)
         self._profil_fest = profil is not None
@@ -224,6 +225,13 @@ class RewWorkspace:
             if kampagne_falsch:
                 fehler.append(f"Kampagnenmessungen veraendert oder fehlend: {kampagne_falsch}")
             # Abnahme j: nicht zugeordnete neue Messungen bleiben in REW (nicht geloescht) und werden gemeldet.
+            # Befund Astra 19.12.: auch Messungen, deren Anlage nie zugeordnet wurde (z. B. Timeout nach
+            # erfolgreichem Import-POST, spaete Prozessantwort), gegen den Startbestand abgleichen.
+            bekannt = (set(self.anwender) | set(self.reste) | set(self.kampagne) | set(self.eigene)
+                       | set(self.nutzer_neu))
+            for u in jetzt:
+                if u not in bekannt and u not in self.unklar:
+                    self.unklar[u] = "Abschluss: neu seit Start, keinem Schritt zugeordnet"
             verwaist = sorted(u for u in self.unklar if u in jetzt)
             if verwaist:
                 fehler.append(f"Neue Messungen ohne eindeutige Zuordnung in REW belassen (nicht geloescht): {verwaist}")
@@ -395,6 +403,15 @@ class RewWorkspace:
         self._vor_sweep = None
         self._vor_sweep = set(self._bestand().values())
         return self._vor_sweep.copy()
+
+    def registriere_nutzermessungen(self, uuids: list[str], schritt: str) -> None:
+        """Im Messfenster (nach `kampagnenbestand`) neu aufgetauchte, vom Menschen ausgeloeste
+        Messungen festhalten. Sie gehoeren dem Anwender: nie loeschen, am Ende nicht 'unklar'."""
+        for uuid in uuids:
+            if uuid in self.anwender or uuid in self.reste or uuid in self.eigene:
+                raise RewStepError(f"Messung {uuid} ist keine neue Nutzermessung")
+            self.nutzer_neu.setdefault(uuid, schritt)
+        self._log("nutzermessungen", uuids=list(uuids), messschritt=schritt)
 
     def benenne_kampagnenmessung(self, uuid: str, kurzname: str) -> str:
         """Eine waehrend dieser Sitzung vom Menschen ausgeloeste Messung eindeutig benennen

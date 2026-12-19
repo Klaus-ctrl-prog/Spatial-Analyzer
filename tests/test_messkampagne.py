@@ -184,8 +184,10 @@ def test_kein_signal_wird_anders_erklaert_als_knapp():
     rew, call = _fake_mit_liste()
     with RewWorkspace(call, warte_s=0) as ws:
         _klick(rew, 9.0)
+        ws.registriere_nutzermessungen(["m1"], "Test")  # wie messen() nach dem Messfenster
         a = sofortpruefung(ws, "m1", [])
         _klick(rew, 19.0)
+        ws.registriere_nutzermessungen(["m2"], "Test")
         b = sofortpruefung(ws, "m2", [])
     assert "kommt kaum" in a.gruende[0] and "Knapp" in b.gruende[0]
 
@@ -319,6 +321,7 @@ def test_pegelprobe_bei_geringem_snr_erst_stoerquellen_pruefen():
     rew, call = _fake_mit_liste()
     with RewWorkspace(call, warte_s=0) as ws:
         _klick(rew, 19.0)
+        ws.registriere_nutzermessungen(["m1"], "Test")  # wie messen() nach dem Messfenster
         b = sofortpruefung(ws, "m1", [])
     assert "Stoerquellen" in b.gruende[0] and "lauter stellen" not in b.gruende[0]
     assert "NICHT verstellen" in _rat_bei_fester_lautstaerke(b.gruende)[0]
