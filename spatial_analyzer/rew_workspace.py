@@ -394,14 +394,33 @@ class RewWorkspace:
             raise RewStepError(f"setze {pfad}: Ruecklesen weicht ab {abw}")
         return zurueck
 
+    @staticmethod
+    def _pruefe_ir_eingabe(h: Any, fs: Any) -> tuple[np.ndarray, int]:
+        """Befund 19.12. (extern): Ungepruefte Eingaben erreichten REW. Bei fs=0 landete die IR
+        erst in REW, danach brach pk / fs ab und liess eine halb angelegte Messung zurueck.
+        Deshalb alles vor dem ersten REW-Zugriff pruefen."""
+        if isinstance(fs, (bool, np.bool_)) or not isinstance(fs, (int, np.integer)) or fs <= 0:
+            raise ValueError(f"Abtastrate muss eine positive ganze Zahl sein, war {fs!r}")
+        arr = np.asarray(h)
+        if arr.dtype.kind not in "iuf":
+            raise ValueError(f"IR muss reelle Zahlen enthalten (dtype {arr.dtype})")
+        arr = arr.astype(np.float64)
+        if arr.ndim != 1 or arr.size == 0:
+            raise ValueError("IR muss ein nichtleeres 1D-Signal sein")
+        if not np.all(np.isfinite(arr)):
+            raise ValueError("IR enthaelt NaN oder Inf")
+        if np.max(np.abs(arr)) > np.finfo(np.float32).max:
+            raise ValueError("IR liegt ausserhalb des float32-Bereichs (Ueberlauf beim Import)")
+        return arr, int(fs)
+
     def import_ir(self, name: str, h: np.ndarray, fs: int) -> str:
         """IR importieren (float32 big-endian, ohne Kalibrierung), Fenster rechteckig ueber die
         ganze IR mit refTime an der Spitze setzen und zuruecklesen. Gibt die UUID zurueck."""
+        h, fs = self._pruefe_ir_eingabe(h, fs)
         self._erlaube("ir_import")
         self._uuid_einstellung("ir_fenster_setzen", "POST", "/measurements/{id}/ir-windows")
         self._erlaube_kennung(self.IR_ABRUF)
         self._pruefe_meldungen(f"vor import {name}")
-        h = np.asarray(h, dtype=np.float64)
         vorher = self._bestand()
         roh = h.astype(">f4").tobytes()
         self._t("POST", "/import/impulse-response-data", {
