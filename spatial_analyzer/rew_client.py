@@ -122,7 +122,8 @@ class _Release:
             raise RewApiError("Keine aktive Freigabe des Fachwegs")
         self.issuer._active_release = None
         if isinstance(self.issuer, RewNotesWriter):
-            if self.issuer._session is not session or self.issuer._base_url != base:
+            if (self.issuer._session is not session or self.issuer._reader._session is not session
+                    or self.issuer._base_url != base):
                 raise RewApiError("Notes-Freigabe fuer andere REW-Instanz")
             return
         ws = self.issuer
@@ -144,7 +145,7 @@ class _Release:
 
 def _check_uuid(value: Any) -> None:
     ReadOnlyRewClient._require_uuid(value)
-    if value in {"selected-uuid", "process-result", "process-measurements"}:
+    if f"/measurements/{value}" in _COLLECTION_GET or value == "process-measurements":
         raise ValueError("Messungen brauchen eine eindeutige UUID, keinen Index oder Pfad")
 
 
@@ -155,12 +156,20 @@ def _http_uuid(value: str) -> None:
         raise RewApiError("REW-HTTP erfordert eine vollstaendige UUID")
 
 
+# Feste Sammlungspfade sind keine Messungs-UUIDs. Auch sie brauchen eine
+# eigene positive GET-Kennung im Werkzeugprofil.
+_COLLECTION_GET = frozenset({
+    "/measurements/selected-uuid", "/measurements/process-result", "/measurements/commands",
+    "/measurements/process-commands", "/measurements/arithmetic-functions", "/measurements/eq/commands",
+})
+
+
 def _permission(method: str, path: str, body: Any, release: _Release | None) -> str:
     """Exakte Profilkennung; keine Ableitung einer Schreibfreigabe aus dem HTTP-Verb."""
     if method == "GET" and body is None and release is None:
         if path == "/version":
             return "version"
-        if path in ("/measurements/selected-uuid", "/measurements/process-result"):
+        if path in _COLLECTION_GET:
             return "path:GET " + path
         if path.startswith("/measurements/"):
             uuid, sep, suffix = path[len("/measurements/"):].partition("/")
@@ -233,8 +242,8 @@ def _send(session: Any, base: str, timeout: float, method: str, path: str,
     if release is not None:
         release.consume(session, base, path, body)
     if key != "version":
-        if path.startswith("/measurements/") and path not in {
-                "/measurements/selected-uuid", "/measurements/process-result", "/measurements/process-measurements"}:
+        if (path.startswith("/measurements/") and path not in _COLLECTION_GET
+                and path != "/measurements/process-measurements"):
             _http_uuid(path.split("/")[2])
         if path == "/measurements/process-measurements" and method == "POST":
             for uuid in body["measurementUUIDs"]:
@@ -305,8 +314,8 @@ def find_rew_base_url(host: str = "localhost", ports: tuple[int, ...] = CANDIDAT
         for port in ports:
             base = require_local_base_url(f"http://{host}:{port}")
             try:
-                response = session.get(f"{base}/version", timeout=timeout_s, allow_redirects=False)
-            except requests.RequestException:
+                response = _send(session, base, timeout_s, "GET", "/version")
+            except RewApiError:
                 continue
             if response.status_code == 200 and "API" in response.text:
                 return base

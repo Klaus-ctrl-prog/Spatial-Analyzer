@@ -129,6 +129,7 @@ def test_central_denial_prevents_real_http_write(http, monkeypatch):
 def deny(*args):
     raise rc.RewApiError("gesperrt")
 
+
 @pytest.mark.parametrize("alias", ["selected-uuid", "process-result", "process-measurements"])
 def test_reserved_endpoints_are_not_measurement_ids(http, alias):
     with pytest.raises(ValueError, match="UUID"):
@@ -179,3 +180,47 @@ def test_http_layer_checks_ownership_even_with_active_release(http):
     with pytest.raises(rc.RewApiError, match="eigene Messungs-UUID"):
         transport._call("DELETE", TARGET, None, grant)
     assert not http.calls
+
+def test_discovery_uses_profile_checked_get(http):
+    from spatial_analyzer.tool_discovery import discover_rew
+
+    with pytest.raises(rc.RewApiError, match="doc.json"):
+        discover_rew()
+    assert http.calls == [("GET", rc.DEFAULT_BASE_URL + "/version")]
+
+
+def test_notes_use_one_transport_for_inventory_write_and_readback(monkeypatch):
+    from spatial_analyzer.rew_notes_writer import RewNotesWriter
+
+    profile = _testprofil()
+    profile.funktionen["uuid"]["kennungen"].extend([
+        "path:GET /measurements", "path:GET /measurements/{id}",
+    ])
+    monkeypatch.setattr(rc, "load_profile", lambda _: profile)
+    data = {}
+    calls = []
+
+    def request(method, url, **kwargs):
+        path = url.removeprefix(rc.DEFAULT_BASE_URL)
+        if path == "/version":
+            assert method == "GET"
+            result = {"message": profile.version}
+        else:
+            calls.append((method, path))
+            if path == "/measurements":
+                result = data
+            else:
+                assert path == TARGET
+                if method == "PUT":
+                    data["1"].update(kwargs["json"])
+                result = data["1"]
+        return SimpleNamespace(status_code=200, json=lambda: result)
+
+    fake = SimpleNamespace(request=request)
+    monkeypatch.setattr(rc, "local_http_session", lambda: fake)
+    writer = RewNotesWriter()
+    assert writer._session is writer._reader._session is fake
+    writer.begin_step()
+    data["1"] = {"uuid": UID}
+    assert writer.write_title_and_notes(UID, "T", "N").ok
+    assert calls == [("GET", "/measurements"), ("GET", "/measurements"), ("PUT", TARGET), ("GET", TARGET)]
