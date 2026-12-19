@@ -38,6 +38,7 @@ import numpy as np
 from spatial_analyzer.rew_client import (
     _Level, _Release, _WorkspaceHttp, _check_uuid, _permission, decode_impulse_response,
 )
+from spatial_analyzer.rew_sperre import Schreibsperre
 from spatial_analyzer.tool_profile import REW_PROFIL, ToolProfile, ToolProfileError, load_profile, profil_fuer_version
 
 Transport = Callable[[str, str, Any], Any]
@@ -101,6 +102,7 @@ class RewWorkspace:
 
     def __init__(self, transport: Transport, profil: ToolProfile | None = None,
                  warte_s: float = 0.1, max_warten_s: float = 60.0, lauf: str | None = None) -> None:
+        self._sperre = Schreibsperre()
         self._t = transport
         self._active_release: _Release | None = None
         self._new_target: str | None = None
@@ -126,6 +128,7 @@ class RewWorkspace:
 
     def _schreibe(self, stufe: _Level, methode: str, pfad: str, wert: Any,
                   *, ziel: str | None = None, neu: bool = False) -> Any:
+        self._sperre.pruefe()
         if ziel is not None:
             if ziel in self.anwender or ziel in self.reste:
                 raise RewStepError("Anwendermessungen und Reste sind schreibgeschuetzt")
@@ -150,6 +153,14 @@ class RewWorkspace:
 
     # ---------------------------------------------------------------- Rahmen
     def __enter__(self) -> RewWorkspace:
+        self._sperre.__enter__()
+        try:
+            return self._start()
+        except BaseException:
+            self._sperre.__exit__(None, None, None)
+            raise
+
+    def _start(self) -> RewWorkspace:
         msg = self._t("GET", "/version", None)
         self.version = (msg.get("message", "") if isinstance(msg, dict) else str(msg)).strip()
         if not self._profil_fest and self.profil.version != self.version:
@@ -177,6 +188,13 @@ class RewWorkspace:
             raise RewStepError("Referenzlauf erfordert leere REW-Sitzung")
 
     def __exit__(self, *exc: Any) -> None:
+        self._sperre.pruefe()
+        try:
+            self._abschluss(*exc)
+        finally:
+            self._sperre.__exit__(*exc)
+
+    def _abschluss(self, *exc: Any) -> None:
         fehler: list[str] = []
 
         def meldungen(schritt: str) -> None:

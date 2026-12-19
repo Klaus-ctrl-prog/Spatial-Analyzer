@@ -31,6 +31,7 @@ from spatial_analyzer.rew_client import (
     _send,
     require_local_base_url,
 )
+from spatial_analyzer.rew_sperre import Schreibsperre
 
 _WRITE_METHOD = "PUT"
 _ALLOWED_KEYS = frozenset({"title", "notes"})
@@ -64,6 +65,7 @@ class RewNotesWriter:
         self._session = self._reader._session
         if session is not None and session is not self._session:
             raise RewApiError("Getrennte Sessions fuer Bestand und Notes sind gesperrt")
+        self._sperre = Schreibsperre()
         self._before: set[str] | None = None
         self._active_release: _Release | None = None
         if isinstance(self._reader, ReadOnlyRewClient) and self._reader._base_url != self._base_url:
@@ -80,6 +82,7 @@ class RewNotesWriter:
         ReadOnlyRewClient._require_uuid(uuid)
         if set(payload) - _ALLOWED_KEYS or not payload:
             raise ValueError(f"nur {sorted(_ALLOWED_KEYS)} erlaubt, erhalten: {sorted(payload)}")
+        self._sperre.pruefe()
         before, self._before = self._before, None
         if (before is None or self._reader._session is not self._session or uuid in before
                 or self._reader.measurement_ids() != before | {uuid}):
@@ -95,8 +98,9 @@ class RewNotesWriter:
 
     def write_title_and_notes(self, uuid: str, title: str, notes: str) -> RewWriteResult:
         try:
-            self._put(uuid, {"title": title, "notes": notes})
-            meta = self._reader.get_measurement_meta(uuid)
+            with self._sperre:
+                self._put(uuid, {"title": title, "notes": notes})
+                meta = self._reader.get_measurement_meta(uuid)
         except (RewApiError, ValueError) as exc:
             return RewWriteResult(False, str(exc))
         got_title = str(meta.get("title", ""))

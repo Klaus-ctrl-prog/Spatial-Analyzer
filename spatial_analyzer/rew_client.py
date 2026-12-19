@@ -126,6 +126,7 @@ class _Release:
         expected = RewNotesWriter if self.notes else RewWorkspace
         if not isinstance(self.issuer, expected) or self.issuer._active_release is not self:
             raise RewApiError("Keine aktive Freigabe des Fachwegs")
+        self.issuer._sperre.pruefe()
         self.issuer._active_release = None
         if isinstance(self.issuer, RewNotesWriter):
             if (self.issuer._session is not session or self.issuer._reader._session is not session
