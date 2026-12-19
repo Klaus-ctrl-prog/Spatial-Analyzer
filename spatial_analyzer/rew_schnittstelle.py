@@ -1,5 +1,6 @@
 """Schnittstellen-Stand von REW pruefen (#233 G4, Regel 22 P1: stille REW-Updates).
-nSpezifikation: docs/SPECIFICATION.md Abschnitt 3.H (Werkzeugprofil und Entdecken).
+
+Spezifikation: docs/SPECIFICATION.md Abschnitt 3.H (Werkzeugprofil und Entdecken).
 
 Die Discovery (tool_discovery) vergleicht nur, welche Endpunkte es gibt. Ein Update,
 das bei einem genutzten Endpunkt einen Parameter umbenennt (belegt: micCalFilePath ->
