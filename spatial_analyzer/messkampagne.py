@@ -750,10 +750,11 @@ def main(argv: list[str] | None = None) -> int:
                              schutz_db=a.schutz_db, messgrenze_db=a.messgrenze_db)
         if not warte_auf_rew(a.url, a.rew_warten):
             return 3
+        rew_client.pruefe_einzelinstanz(a.url)
         fenster_anordnen()  # Nutzertest 14.12.2026: schon bei Vorbereitung und Checkliste nebeneinander
         fenster_nach_vorne()
         return _kampagne(a, punkte, befunde)
-    except (SchutzFehler, RewApiError, RewStepError) as exc:
+    except (SchutzFehler, RewApiError, RewStepError, ToolProfileError) as exc:
         print(f"STOPP: {exc}")
         for hinweis in getattr(exc, "__notes__", ()):
             if hinweis.startswith("REW-Abschluss:"):

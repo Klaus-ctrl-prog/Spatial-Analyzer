@@ -78,6 +78,28 @@ class RewNotesWriter:
             raise RewApiError("Session vor Bestandspruefung gewechselt")
         self._before = self._reader.measurement_ids()
 
+    def _sichere(self, ids: set[str]) -> None:
+        """Dieselbe lokale Sitzung und bereits gehaltene Sperre wie beim PUT."""
+        from .rew_client import _WorkspaceHttp
+        from .rew_workspace import RewStepError, RewWorkspace
+        from .tool_profile import ToolProfileError
+
+        transport = _WorkspaceHttp(self._base_url, self._timeout_s)
+        transport.session = self._session
+        ws = RewWorkspace(transport)
+        ws._sperre = self._sperre
+        try:
+            ws._start()
+            self.version = ws.version
+            ws._erlaube_kennung("path:PUT /measurements/{id}")
+            if set(ws._originale) != ids:
+                raise RewApiError("Bestand vor Notes-Sicherung geaendert")
+            self.letzte_sicherung = ws.sichern()
+            if self._reader.measurement_ids() != ids:
+                raise RewApiError("Bestand nach Notes-Sicherung geaendert")
+        except (RewStepError, ToolProfileError) as exc:
+            raise RewApiError(str(exc)) from exc
+
     def _put(self, uuid: str, payload: dict[str, str]) -> None:
         ReadOnlyRewClient._require_uuid(uuid)
         if set(payload) - _ALLOWED_KEYS or not payload:
@@ -87,6 +109,7 @@ class RewNotesWriter:
         if (before is None or self._reader._session is not self._session or uuid in before
                 or self._reader.measurement_ids() != before | {uuid}):
             raise RewApiError("Keine eindeutige neue Messung fuer Notes")
+        self._sichere(before | {uuid})
         self._active_release = _Release(_Level.S1, uuid, notes=True, issuer=self)
         try:
             response = _send(self._session, self._base_url, self._timeout_s, _WRITE_METHOD,

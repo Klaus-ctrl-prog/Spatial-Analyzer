@@ -82,6 +82,7 @@ def test_process_uuids_only(http, key, ids, monkeypatch):
     profile.funktionen["uuid"]["kennungen"].append("path:GET /measurements")
     monkeypatch.setattr(rc, "load_profile", lambda _: profile)
     ws = RewWorkspace(http_transport(rc.DEFAULT_BASE_URL))
+    monkeypatch.setattr(ws, "sichern", lambda: None)
     with ws._sperre:
         with pytest.raises((ValueError, rc.RewApiError)):
             ws._schreibe(rc._Level.S1, "POST", PROCESS, {"processName": "RMS average", key: ids})
@@ -117,6 +118,7 @@ def test_workspace_protects_original_even_with_explicit_s2():
 def test_central_denial_prevents_real_http_write(http, monkeypatch):
     transport = http_transport(rc.DEFAULT_BASE_URL)
     ws = RewWorkspace(transport)
+    monkeypatch.setattr(ws, "sichern", lambda: None)
     with ws._sperre:
         ws._gesichert["/audio/samplerate"] = 44100
         ws._schreibe(rc._Level.S2, "POST", "/audio/samplerate", 48000)
@@ -169,6 +171,7 @@ def test_http_layer_rechecks_process_membership(http, monkeypatch):
     profile.funktionen["uuid"]["kennungen"].append("path:GET /measurements")
     monkeypatch.setattr(rc, "load_profile", lambda _: profile)
     ws = RewWorkspace(http_transport(rc.DEFAULT_BASE_URL))
+    monkeypatch.setattr(ws, "sichern", lambda: None)
     with ws._sperre:
         body = {"processName": "RMS average", "measurementUUIDs": [UID[:-1] + "2"]}
         with pytest.raises(RewStepError, match="UUID"):
@@ -191,7 +194,8 @@ def test_discovery_uses_profile_checked_get(http):
 
     with pytest.raises(rc.RewApiError, match="doc.json"):
         discover_rew()
-    assert http.calls == [("GET", rc.DEFAULT_BASE_URL + "/version")]
+    # b156 belegt /doc.json. Vor dem Abruf wird die Version nochmals geprueft.
+    assert http.calls == [("GET", rc.DEFAULT_BASE_URL + "/version")] * 2
 
 
 def test_notes_use_one_transport_for_inventory_write_and_readback(monkeypatch):
@@ -224,6 +228,7 @@ def test_notes_use_one_transport_for_inventory_write_and_readback(monkeypatch):
     fake = SimpleNamespace(request=request)
     monkeypatch.setattr(rc, "local_http_session", lambda: fake)
     writer = RewNotesWriter()
+    monkeypatch.setattr(writer, "_sichere", lambda ids: None)
     assert writer._session is writer._reader._session is fake
     writer.begin_step()
     data["1"] = {"uuid": UID}

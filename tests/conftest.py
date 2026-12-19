@@ -80,7 +80,10 @@ def _no_rew_port_probe(monkeypatch):
     und ein lokal laufendes REW wuerde das Ergebnis beeinflussen)."""
     from spatial_analyzer import guided_session
 
-    monkeypatch.setattr(guided_session, "find_rew_base_url", lambda *a, **k: None)
+    from spatial_analyzer import rew_client
+
+    monkeypatch.setattr(guided_session, "find_rew_base_url", lambda *a, **k: rew_client.DEFAULT_BASE_URL)
+    monkeypatch.setattr(rew_client, "pruefe_einzelinstanz", lambda url: None)
 
 @pytest.fixture(scope="session", autouse=True)
 def _isolierte_rew_sperre(tmp_path_factory):
