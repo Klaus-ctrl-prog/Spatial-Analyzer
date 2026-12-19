@@ -755,7 +755,11 @@ def main(argv: list[str] | None = None) -> int:
         fenster_nach_vorne()
         return _kampagne(a, punkte, befunde)
     except (SchutzFehler, RewApiError, RewStepError, ToolProfileError) as exc:
-        print(f"STOPP: {exc}")
+        if isinstance(exc, RewApiError) and rew_antwortet_nicht(exc):
+            print(REW_HAENGT_MELDUNG)
+            print(f"   (technisch: {exc})")
+        else:
+            print(f"STOPP: {exc}")
         for hinweis in getattr(exc, "__notes__", ()):
             if hinweis.startswith("REW-Abschluss:"):
                 print(hinweis)
@@ -763,6 +767,36 @@ def main(argv: list[str] | None = None) -> int:
     except KeyboardInterrupt:
         print("\nAbgebrochen mit Strg+C. REW wurde noch nicht verändert.", flush=True)
         return 130
+
+
+#: GP3 (Generalprobe 19.12.2026): REW 90 s angehalten -> nur "Read timed out" ohne Handlungsanweisung.
+REW_HAENGT_MELDUNG = "\n".join((
+    "STOPP: REW antwortet nicht mehr (keine Antwort innerhalb von 60 s).",
+    "   REW nicht schließen und nicht neu messen. Warten, bis REW wieder reagiert.",
+    "   Danach in REW prüfen: Messungen mit '[SPATIAL' sind die Ergebnisse, deine anderen Messungen bleiben unverändert.",
+    "   Den Teilbericht oben behalten. Die Kampagne erst neu starten, wenn REW wieder normal läuft.",
+))
+
+
+def rew_antwortet_nicht(exc: BaseException) -> bool:
+    """Zeitablauf oder Verbindungsabbruch zur REW-API (requests-Meldungstexte)."""
+    text = str(exc)
+    return any(s in text for s in ("timed out", "ConnectTimeout", "Connection refused", "Max retries exceeded",
+                                    "ConnectionError", "RemoteDisconnected", "Connection aborted"))
+
+
+def _teilbericht(ws: RewWorkspace, a: argparse.Namespace, befunde: list[Messbefund], grund: str) -> None:
+    """GP2 (Generalprobe 19.12.2026): auch nach Abbruch festhalten, welche Positionen schon gemessen sind."""
+    bericht = {"lauf": ws.lauf, "abgebrochen": grund, "schutz_db_spl": a.schutz_db,
+               "messgrenze_db_spl": a.messgrenze_db,
+               "geraete": {"ausgang": a.ausgang, "eingang": a.eingang, "timing": a.timing,
+                           "positionen": a.positionen, "rew": ws.version},
+               "messungen": [{"titel": b.titel, "urteil": b.urteil, "gruende": b.gruende, "werte": b.werte}
+                             for b in befunde],
+               "protokoll": ws.protokoll}
+    datei = _bericht_speichern(bericht, a.berichtordner)
+    print(f"Teilbericht ({len(befunde)} von {a.positionen} Positionen): {datei}" if datei
+          else "WARNUNG: Teilbericht nicht gespeichert.", flush=True)
 
 
 def abbruch_meldung(protokoll: list[dict[str, Any]]) -> str:
@@ -781,6 +815,7 @@ def abbruch_meldung(protokoll: list[dict[str, Any]]) -> str:
 def _kampagne(a: argparse.Namespace, punkte: list[Pruefpunkt], befunde: list[Messbefund]) -> int:
     from .rew_workspace import http_transport
     arbeitsbereich = RewWorkspace(http_transport(a.url))
+    gespeichert = False
     try:
         with arbeitsbereich as ws:
             ws._log("pegelplan", schutz_db_spl=a.schutz_db, messgrenze_db_spl=a.messgrenze_db,
@@ -827,6 +862,7 @@ def _kampagne(a: argparse.Namespace, punkte: list[Pruefpunkt], befunde: list[Mes
                 bericht["auswertung_fehler"] = str(x)
             bericht["protokoll"] = ws.protokoll
             datei = _bericht_speichern(bericht, a.berichtordner)
+            gespeichert = datei is not None
             if datei:
                 anzeige.letzte.append(f"   Bericht: {datei}")
             anzeige.zeige([f"ERGEBNIS: {gut} von {len(befunde)} Messungen gut.",
@@ -837,7 +873,13 @@ def _kampagne(a: argparse.Namespace, punkte: list[Pruefpunkt], befunde: list[Mes
                            "Fertig. Zum Schließen eine beliebige Taste drücken."])
     except KeyboardInterrupt:
         print("\n" + abbruch_meldung(arbeitsbereich.protokoll), flush=True)
+        if not gespeichert and arbeitsbereich.version:
+            _teilbericht(arbeitsbereich, a, befunde, "Strg+C")
         return 130
+    except BaseException as exc:
+        if not gespeichert and arbeitsbereich.version:
+            _teilbericht(arbeitsbereich, a, befunde, f"{type(exc).__name__}: {exc}")
+        raise
     return 0 if gut == len(befunde) else 1
 
 

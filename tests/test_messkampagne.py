@@ -509,3 +509,70 @@ def test_rew_erreichbar_folgt_keiner_weiterleitung(allow_test_server):
         for srv in (ziel, quelle):
             srv.shutdown()
             srv.server_close()
+
+
+# --- Generalprobe 19.12.2026 an REW b156 (docs/belege/generalprobe_b156_20261219.json)
+
+def _rew_mit_eingangswahl():
+    rew = FakeRew()
+    # b156 liefert in /audio/input-cal zusaetzlich die aktuelle Eingangswahl (live 19.12.2026)
+    rew.s["/audio/input-cal"] = {"currentInputSelection": "Standardgerät Standardeingang", **rew.s["/audio/input-cal"]}
+    rew.s["/measure/protection-options"]["dBSPLLimit"] = 85
+    rew.s["/measure/level"] = {"value": -12.0, "unit": "dBFS"}
+    return rew
+
+
+def test_gp1_eingangswahl_des_menschen_ist_keine_fremde_voreinstellung():
+    rew = _rew_mit_eingangswahl()
+    ws = RewWorkspace(rew, warte_s=0)
+    with ws:
+        vorbereiten(ws, sollzustand("Lautsprecher A", "Mic X", None, schutz_db=85, messgrenze_db=110),
+                    eingabe=lambda _: "", ausgabe=lambda _: None, max_versuche=1)
+        # Mensch waehlt in REW das Eingabegeraet: REW spiegelt das in /audio/input-cal
+        rew.s["/audio/input-cal"]["currentInputSelection"] = "Microphone Array MICROPHONE (Hauptlautstärke)"
+        ws._pruefe_einstellungen()  # kein Stopp mitten im Abend
+    ende = next(e for e in ws.protokoll if e["schritt"] == "ende")
+    assert not any("Voreinstellungen" in str(f) for f in ende.get("fehler", []))
+
+
+def test_gp1_kalibrierwechsel_bleibt_fremde_voreinstellung():
+    from spatial_analyzer.rew_workspace import RewSchreibstopp
+    rew = _rew_mit_eingangswahl()
+    ws = RewWorkspace(rew, warte_s=0)
+    with pytest.raises(RewSchreibstopp, match="input-cal"):
+        with ws:
+            vorbereiten(ws, sollzustand("Lautsprecher A", "Mic X", None, schutz_db=85, messgrenze_db=110),
+                        eingabe=lambda _: "", ausgabe=lambda _: None, max_versuche=1)
+            rew.s["/audio/input-cal"]["calDataAllInputs"] = {"calFilePath": "C:/fremd.txt"}
+            ws._pruefe_einstellungen()
+
+
+@pytest.mark.parametrize("fehler,erwartet", [
+    (KeyboardInterrupt(), "Strg+C"),
+    (__import__("spatial_analyzer.rew_client", fromlist=["RewApiError"]).RewApiError(
+        "GET /version fehlgeschlagen: HTTPConnectionPool(host='localhost', port=4735): Read timed out. (read timeout=60.0)"),
+     "RewApiError"),
+])
+def test_gp2_gp3_teilbericht_und_verstaendliche_meldung(monkeypatch, tmp_path, capsys, fehler, erwartet):
+    import json
+
+    from spatial_analyzer import messkampagne as mk
+    rew = _rew_mit_eingangswahl()
+    monkeypatch.setattr(mk, "warte_auf_rew", lambda *a, **k: True)
+    monkeypatch.setattr(mk, "fenster_anordnen", lambda *a, **k: True)
+    monkeypatch.setattr(mk, "fenster_nach_vorne", lambda *a, **k: None)
+    monkeypatch.setattr(mk, "RewWorkspace", lambda transport: RewWorkspace(rew, warte_s=0))
+
+    def bricht_ab(ws, punkte, **kw):
+        raise fehler
+    monkeypatch.setattr(mk, "vorbereiten", bricht_ab)
+    code = mk.main(["--ausgang", "A", "--eingang", "B", "--schutz-db", "85", "--messgrenze-db", "110",
+                    "--berichtordner", str(tmp_path)])
+    out = capsys.readouterr().out
+    berichte = list(tmp_path.glob("kampagne_*.json"))
+    assert len(berichte) == 1 and "Teilbericht (0 von 3 Positionen)" in out
+    assert erwartet in json.loads(berichte[0].read_text(encoding="utf-8"))["abgebrochen"]
+    if isinstance(fehler, KeyboardInterrupt):
+        assert code == 130
+    else:
+        assert code == 2 and "REW antwortet nicht mehr" in out and "Read timed out" in out
