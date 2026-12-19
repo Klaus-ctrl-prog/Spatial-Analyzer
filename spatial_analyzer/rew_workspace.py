@@ -31,7 +31,8 @@ import math
 import re
 import time
 from collections.abc import Callable
-from typing import Any
+from copy import deepcopy
+from typing import Any, Never
 
 import numpy as np
 
@@ -50,6 +51,10 @@ _IR_PROZENT = np.float32(100)
 
 class RewStepError(RuntimeError):
     """Ein Schritt ist ungueltig (REW-Fehler, Ruecklesen weicht ab, Ergebnis nicht eindeutig)."""
+
+
+class RewSchreibstopp(RewStepError):
+    """Die vorhandenen Einstellungen koennen nicht mehr sicher zugeordnet werden."""
 
 
 #: REW fuehrt sampleRate als Java-int (Darstellbarkeitsgrenze fuer import_ir, kein Fachgrenzwert).
@@ -123,8 +128,37 @@ class RewWorkspace:
         self._quellen: dict[str, tuple[bytes, int]] = {}  # SHA-256 der Importbytes und Hz
         self.kampagne: dict[str, str] = {}  # uuid -> Titel (vom Menschen ausgeloest, benannt, nie geloescht)
         self._gesichert: dict[str, Any] = {}
+        self._erwartet: dict[str, str] = {}  # exakter Zustand, unabhaengig von mutablen Antworten
+        self._stopp: str | None = None
         self._meldungen: dict[str, set[str]] = {}
         self.protokoll: list[dict[str, Any]] = []
+
+    def _stoppe(self, pfad: str, grund: str) -> Never:
+        self._stopp = f"REW-Schreibstopp bei {pfad}: {grund}. Einstellungen von Hand pruefen."
+        self._log("schreibstopp", pfad=pfad, grund=grund)
+        raise RewSchreibstopp(self._stopp)
+
+    def _pruefe_einstellungen(self) -> None:
+        """Auch zwischen zwei Wiederherstellungen kann ein Mensch REW bedienen."""
+        if self._stopp:
+            raise RewSchreibstopp(self._stopp)
+        if not self._erwartet:
+            return
+        version = self._lies("/version")
+        aktuell = version.get("message") if isinstance(version, dict) else version
+        if not isinstance(aktuell, str) or not aktuell.strip() or aktuell.strip() != self.version:
+            self._stoppe("/version", "REW-Version abweichend oder nicht lesbar")
+        # Auch ein Wechsel der Raumkurve kann auf eine fremde Aktion hinweisen.
+        for pfad, alt in self._voreinst.items():
+            if pfad not in self._erwartet and _key(self._lies(pfad)) != _key(alt):
+                self._stoppe(pfad, "globale Voreinstellungen veraendert oder nicht lesbar")
+        for pfad, erwartet in self._erwartet.items():
+            try:
+                ist = _key(self._t("GET", pfad, None))
+            except Exception as exc:
+                self._stoppe(pfad, f"Stand nicht lesbar ({type(exc).__name__})")
+            if ist != erwartet:
+                self._stoppe(pfad, "Einstellung seit dem letzten Schritt veraendert")
 
     def _schreibe(self, stufe: _Level, methode: str, pfad: str, wert: Any,
                   *, ziel: str | None = None, neu: bool = False) -> Any:
@@ -140,9 +174,14 @@ class RewWorkspace:
                 self._nur_eigene(ziel)
         elif stufe is _Level.S2 and pfad not in self._gesichert:
             raise RewStepError("Keine gesicherte Einstellung")
+        self._pruefe_einstellungen()
         freigabe = _Release(stufe, ziel, issuer=self)
         kennung = _permission(methode, pfad, wert, freigabe)
         self._log("schreibfreigabe", stufe=stufe.name, kennung=kennung, uuid=ziel)
+        if pfad in self._erwartet:
+            # Bei Abbruch zwischen Senden und Ruecklesen darf nur der exakte
+            # Sollzustand die spaetere Gegenpruefung bestehen.
+            self._erwartet[pfad] = _key(wert)
         if isinstance(self._t, _WorkspaceHttp):
             self._active_release = freigabe
             try:
@@ -167,7 +206,7 @@ class RewWorkspace:
             self.profil = profil_fuer_version(self.version)  # unbekannte Version -> require scheitert
         self._meldungen = {p: {_key(e) for e in self._meldeliste(p)}
                            for p in ("/application/warnings", "/application/errors")}
-        self._voreinst = {p: self._lies(p) for p in VOREINSTELLUNGEN}
+        self._voreinst = {p: deepcopy(self._lies(p)) for p in VOREINSTELLUNGEN}
         liste = self._liste()
         uuids = [str(m.get("uuid")) for m in liste.values()]
         if len(set(uuids)) != len(uuids):
@@ -209,8 +248,12 @@ class RewWorkspace:
                 self._loesche_eigene(uuid)
             except Exception as x:  # noqa: BLE001 - Aufraeumen soll weiterlaufen
                 fehler.append(f"loeschen {uuid}: {x}")
-        wiederhergestellt = True
+        wiederhergestellt = self._stopp is None
+        if self._stopp:
+            fehler.append(self._stopp)
         for pfad, wert in reversed(list(self._gesichert.items())):
+            if self._stopp:
+                break
             meldungen(f"vor wiederherstellen {pfad}")
             try:
                 self._schreibe(_Level.S2, self._methode.get(pfad, "POST"), pfad, wert)
@@ -224,16 +267,20 @@ class RewWorkspace:
             except Exception as x:  # noqa: BLE001
                 ok = False
                 fehler.append(f"wiederherstellen {pfad}: {x}")
+            else:
+                if not ok:
+                    fehler.append(f"wiederherstellen {pfad}: Ruecklesen weicht ab")
             meldungen(f"wiederherstellen {pfad}")
             self._log("wiederhergestellt", pfad=pfad, ok=ok)
             if not ok:
                 wiederhergestellt = False
-                fehler.append(f"wiederherstellen {pfad}: Ruecklesen weicht ab")
-        # Gekoppelte EQ-Werte erst nach der letzten Wiederherstellung beurteilen.
-        for pfad in EQ_PFADE:
-            if pfad in self._gesichert and _key(self._lies(pfad)) != _key(self._gesichert[pfad]):
+                break
+        # Auch ein spaeterer Schreibvorgang kann zuvor zurueckgesetzte Werte aendern.
+        for pfad, alt in self._gesichert.items():
+            if _key(self._lies(pfad)) != _key(alt):
                 wiederhergestellt = False
-                fehler.append(f"EQ-Endvergleich weicht ab: {pfad}")
+                art = "EQ-Endvergleich" if pfad in EQ_PFADE else "Endvergleich"
+                fehler.append(f"{art} weicht ab: {pfad}")
         fremd_geaendert = [p for p, alt in self._voreinst.items()
                            if p not in self._gesichert and _key(self._lies(p)) != _key(alt)]
         if fremd_geaendert:
@@ -494,9 +541,19 @@ class RewWorkspace:
             pegel = alt["/eq/default-target-level"]
             if type(pegel) not in (int, float) or not np.isfinite(pegel):
                 raise RewStepError("EQ-Sicherung: Zielpegel fehlt")
-            self._gesichert.update(alt)
+            for p, v in alt.items():
+                if p in self._voreinst and _key(v) != _key(self._voreinst[p]):
+                    self._stoppe(p, "EQ-Wert seit Start veraendert")
+            self._gesichert.update(deepcopy(alt))
+            self._erwartet.update({p: _key(v) for p, v in alt.items()})
         elif pfad not in self._gesichert:
-            self._gesichert[pfad] = self._t("GET", pfad, None)
+            altwert = self._t("GET", pfad, None)
+            if altwert is None:
+                self._stoppe(pfad, "kein Wert zur Sicherung")
+            if pfad in self._voreinst and _key(altwert) != _key(self._voreinst[pfad]):
+                self._stoppe(pfad, "Einstellung seit Start veraendert")
+            self._gesichert[pfad] = deepcopy(altwert)
+            self._erwartet[pfad] = _key(altwert)
             self._methode[pfad] = methode
         self._schreibe(_Level.S2, methode, pfad, wert, ziel=uuid)
         t0 = time.monotonic()
@@ -509,9 +566,21 @@ class RewWorkspace:
             if not abw or time.monotonic() - t0 >= self._setz_warten_s:
                 break
             time.sleep(min(self._warte_s, 0.2) or 0.01)
+        if not abw and uuid is None:
+            self._erwartet[pfad] = _key(zurueck)
+            if pfad in EQ_PFADE:
+                # REW koppelt die EQ-Felder. Den gesamten Block nach einem
+                # bestaetigten Setzvorgang erfassen, nie beim Ruecksetzen.
+                gekoppelt = {p: self._t("GET", p, None) for p in EQ_PFADE if p != pfad}
+                for p, v in gekoppelt.items():
+                    if v is None:
+                        self._stoppe(p, "gekoppelter Wert fehlt")
+                self._erwartet.update({p: _key(v) for p, v in gekoppelt.items()})
         self._pruefe_meldungen(f"setze {pfad}")
         self._log("setze", pfad=pfad, wert=wert, zurueck=zurueck)
         if abw:
+            if uuid is None:
+                self._stoppe(pfad, "Ruecklesen weicht ab")
             raise RewStepError(f"setze {pfad}: Ruecklesen weicht ab {abw}")
         return zurueck
 

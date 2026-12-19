@@ -8,7 +8,7 @@ import pytest
 
 from spatial_analyzer import rew_sperre
 from spatial_analyzer.rew_client import RewApiError
-from spatial_analyzer.rew_workspace import RewWorkspace
+from spatial_analyzer.rew_workspace import EQ_PFADE, RewWorkspace
 from tests.test_rew_notes_writer import UID, _new, _Reader, _Session, _test_writer
 from tests.test_rew_workspace import FakeRew
 
@@ -60,7 +60,8 @@ def test_workspace_sperrt_notes_und_zweiten_workspace_bis_nach_ruecklesen():
         with pytest.raises(RewApiError, match="Schreibsperre"):
             pool.submit(ws._sperre.pruefe).result()
         ws.setze("/eq/match-target-settings", {"startFrequency": 41}, "eq_einstellungen")
-    assert len(versuche) == 2
+    # Start und Ende sowie Versionskontrolle vor Setzen und jedem EQ-Ruecksetzen.
+    assert len(versuche) == 2 + 1 + len(EQ_PFADE)
     assert all(not r.ok and "Schreibsperre" in r.message for r in versuche)
     assert not session.calls
     assert rew.settings["/eq/match-target-settings"] == {"startFrequency": 20}
