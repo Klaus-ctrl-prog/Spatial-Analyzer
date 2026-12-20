@@ -60,10 +60,11 @@ from spatial_analyzer.averaging import align_spl, average_variant_b, energetic_m
 from spatial_analyzer.bass_resonance import (
     evaluate_decay_against_threshold,
     find_peak_candidates,
+    fit_start_sensitivity,
     validated_decay_time,
 )
 from spatial_analyzer.complex_response import to_complex
-from spatial_analyzer.etc import chance_presence, classify_bass_dip
+from spatial_analyzer.etc import SPATIALLY_INCONSISTENT, chance_presence, classify_bass_dip
 from spatial_analyzer.eq_solver import (
     BASS_MODE_EQ_ENABLED,
     ModeConfirmation,
@@ -623,9 +624,12 @@ def _finite_mean_or_none(values: Any) -> float | None:
 
 def run_pipeline(input_path: str | Path, output_dir: str | Path) -> Report:
     data = json.loads(Path(input_path).read_text(encoding="utf-8"))
+    from spatial_analyzer.validator import validate_input
+
+    errors = [str(issue) for issue in validate_input(data) if issue.severity == "error"]
+    if errors:
+        raise ValueError("Ungueltige Eingabedatei: " + "; ".join(errors))
     positions = data["positions"]
-    if not positions:
-        raise ValueError("Eingabedatei enthaelt keine Positionen")
 
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -688,8 +692,8 @@ def run_pipeline(input_path: str | Path, output_dir: str | Path) -> Report:
     confirmations_r = _confirm_mode_candidates(
         r_data.freq_hz, averaged_r, r_data.spl_db, room, reference_ir_r
     )
-    comb_filter_freqs_l = [c.freq_hz for c in confirmations_l if c.classification == "comb_filter_candidate"]
-    comb_filter_freqs_r = [c.freq_hz for c in confirmations_r if c.classification == "comb_filter_candidate"]
+    inconsistent_freqs_l = [c.freq_hz for c in confirmations_l if c.classification == SPATIALLY_INCONSISTENT]
+    inconsistent_freqs_r = [c.freq_hz for c in confirmations_r if c.classification == SPATIALLY_INCONSISTENT]
 
     # Entscheidung A (10.12.2026, #144): Modenband nur als Diagnose; Cuts nur, wenn
     # BASS_MODE_EQ_ENABLED (Standard aus). Breitbandkorrektur und Gate unveraendert.
@@ -725,11 +729,11 @@ def run_pipeline(input_path: str | Path, output_dir: str | Path) -> Report:
     # aus dem ungeglaetteten Mittel.
     eq_proposals_l += propose_consensus_broadband_correction(
         l_data.freq_hz, align_spl(l_data.spl_db, l_data.freq_hz, REFERENCE_BAND_HZ), target_l,
-        excluded_freqs_hz=comb_filter_freqs_l,
+        excluded_freqs_hz=inconsistent_freqs_l,
     )
     eq_proposals_r += propose_consensus_broadband_correction(
         r_data.freq_hz, align_spl(r_data.spl_db, r_data.freq_hz, REFERENCE_BAND_HZ), target_r,
-        excluded_freqs_hz=comb_filter_freqs_r,
+        excluded_freqs_hz=inconsistent_freqs_r,
     )
 
     filters_l = [p.filter for p in eq_proposals_l]
@@ -827,6 +831,22 @@ def run_pipeline(input_path: str | Path, output_dir: str | Path) -> Report:
                 f"kein gueltiger Importnachweis (import_status "
                 f"{import_status or 'fehlt'}); Freigabe nur bei {IMPORT_STATUS_VALID}",
             )
+        # #122: Nur eine vollstaendige, widerspruchsfreie Herkunftsangabe
+        # kann die Vorhersage zur Anwendung freigeben, auch bei native_fr.
+        prov = provenance_in if isinstance(provenance_in, dict) else {}
+        timing = prov.get("timing_qc")
+        if not isinstance(timing, dict) or timing.get("status") != "OK":
+            reasons.append("timing_qc.status nicht OK")
+        if prov.get("phase_imported") is not True:
+            reasons.append("phase_imported nicht belegt")
+        expected = {(pos["id"], ch) for pos in positions for ch in ("l", "r", "sub", "lr") if ch in pos}
+        rows = prov.get("measurements")
+        if not isinstance(rows, list) or len(rows) != len(expected) or any(
+            not isinstance(row, dict) or row.get("import_status") != IMPORT_STATUS_VALID
+            or not isinstance(row.get("position_id"), str) or not isinstance(row.get("channel"), str)
+            for row in rows
+        ) or {(row["position_id"], row["channel"]) for row in rows} != expected:
+            reasons.append("Importnachweis je Messung fehlt oder widerspricht den Eingangsdaten")
         if reasons:
             do_no_harm = inconclusive_result(
                 "Do-No-Harm-Pruefung SAFE, aber " + "; ".join(reasons), do_no_harm.n_positions,
@@ -835,6 +855,7 @@ def run_pipeline(input_path: str | Path, output_dir: str | Path) -> Report:
             notes[:] = [n for n in notes if not n.startswith("Do-No-Harm-Check bestanden (SAFE)")]
             notes.append(f"Do-No-Harm-Vorhersage SAFE, aber NICHT FREIGEGEBEN: {do_no_harm.reason}.")
 
+    sub_phase_reliable = None
     sub_result = None
     sub_result_saxx = None
     has_sub_everywhere = all(p.get("sub") for p in positions)
@@ -896,9 +917,20 @@ def run_pipeline(input_path: str | Path, output_dir: str | Path) -> Report:
                 if sub_result is not None:
                     notes.extend(delay_range_notes(
                         check_delay_range(sub_data.freq_hz, h_lr, h_sub, target_sum, sub_result)))
+                # #231: Der Sub-Pfad interpoliert alle drei Quellen, auch bei nativem L/R-Gate.
+                sub_phase_reliable = all(
+                    _source_coarse_fraction(pos[ch]) <= MAX_COARSE_PHASE_FRACTION
+                    for pos in positions for ch in ("l", "r", "sub")
+                )
+                if not sub_phase_reliable:
+                    notes.append(
+                        "Sub-Kandidat nicht belastbar: Anteil grober Phasenschritte bei L/R/Sub "
+                        "ueber 1 % oder unbekannt. Kein Sub-Export. Ganze Umdrehungen (360 Grad) "
+                        "bleiben am groben Raster unsichtbar und brauchen einen unabhaengigen Zeitbezug."
+                    )
                 if not SAXX_PHASE_PROPOSAL_ENABLED:
                     notes.append(SAXX_PHASE_SUSPENDED_NOTE)
-                else:
+                elif sub_phase_reliable:
                     try:
                         sub_result_saxx = optimize_phase_only(sub_data.freq_hz, h_lr, h_sub, target_sum)
                     except ValueError as exc:
@@ -918,6 +950,14 @@ def run_pipeline(input_path: str | Path, output_dir: str | Path) -> Report:
         Path(input_path), do_no_harm, eq_proposals_l, eq_proposals_r, sub_result_saxx, notes,
         suppressed_bass=any(f.meets_cut_rules for f in bass_findings_l + bass_findings_r),
     )
+
+    # #92: nur Diagnose. Referenz-IR pro Kanal einmal einlesen.
+    decay_fits = {}
+    for ch, ir, findings in (("l", reference_ir_l, bass_findings_l), ("r", reference_ir_r, bass_findings_r)):
+        if ir is not None and findings:
+            samples = np.asarray(ir["samples"], dtype=np.float64)
+            dt = float(ir["sample_interval_s"])
+            decay_fits[ch] = {f.freq_hz: fit_start_sensitivity(samples, dt, f.freq_hz) for f in findings}
 
     report = Report(
         generated_at=datetime.now(timezone.utc).isoformat(),
@@ -942,10 +982,13 @@ def run_pipeline(input_path: str | Path, output_dir: str | Path) -> Report:
         mode_confirmations_l=confirmations_l,
         mode_confirmations_r=confirmations_r,
         bass_eq_suspended=not BASS_MODE_EQ_ENABLED,
+        decay_reference_id=reference_position["id"],
+        decay_fits=decay_fits,
         bass_findings_l=bass_findings_l,
         bass_findings_r=bass_findings_r,
         spatial_coverage={"l": coverage_l, "r": coverage_r, "hinweis": spatial_coverage.HINWEIS},
         sub_optimizer_result=sub_result,
+        sub_phase_reliable=sub_phase_reliable,
         eq_proposals_l=eq_proposals_l,
         eq_proposals_r=eq_proposals_r,
         measurement_notes=measurement_notes,

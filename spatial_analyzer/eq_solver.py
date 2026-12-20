@@ -132,7 +132,7 @@ def propose_mode_cuts(
 
     Nur Confirmations mit classification in
     ("mode_candidate", "mode_candidate_unmodeled") UND decay_confirmed is
-    True werden beruecksichtigt - alles andere (Kammfilter-Kandidaten,
+    True werden beruecksichtigt - alles andere (raeumlich uneinheitliche Befunde,
     unbestaetigte oder nicht abklingbestaetigte Einbrueche) wird bewusst
     uebersprungen, auch wenn an der Stelle ein messbarer Peak vorliegt.
     """
@@ -238,8 +238,8 @@ def propose_broadband_correction(
     """Breitbandige Korrektur oberhalb des Modenbereichs: greedy Auswahl der
     groessten Abweichungen zur Zielkurve, mit begrenzter Guete (max_q) und
     begrenztem Gain, Mindestabstand zwischen Filtern (Oktaven) und
-    Ausschluss bekannter Kammfilter-Frequenzen (`excluded_freqs_hz`, z. B.
-    aus etc.classify_bass_dip()=="comb_filter_candidate" - Boosts werden
+    Ausschluss raeumlich uneinheitlicher Befunde (`excluded_freqs_hz`, z. B.
+    aus etc.classify_bass_dip()=="spatially_inconsistent" - Boosts werden
     dort NICHT vorgeschlagen, siehe Projekt-EQ-Regeln).
     """
     freq_hz = np.asarray(freq_hz, dtype=np.float64)
@@ -255,7 +255,7 @@ def propose_broadband_correction(
     proposals: list[EqProposal] = []
 
     working = deviation.copy()
-    # Uebersprungene Kandidaten (zu nah, Kammfilter, Boost ueber max_boost_fc_hz)
+    # Uebersprungene Kandidaten (zu nah, ausgeschlossene Frequenz, Boost ueber max_boost_fc_hz)
     # verbrauchen kein Filterbudget; die Schleife endet, wenn nichts mehr uebrig ist.
     while len(proposals) < max_filters:
         with np.errstate(invalid="ignore"):
@@ -297,19 +297,32 @@ def smooth_power_db(freq_hz: np.ndarray, values_db: np.ndarray, fraction: int) -
     """Leistungsglaettung ueber +-1/(2*fraction) Oktave je Frequenzpunkt (letzte Achse).
 
     Nicht-positive Frequenzen bleiben ungeglaettet. Laufzeit O(n log n) ueber kumulierte Summen.
+    NaN (fehlender Wert) macht nur die Fenster ungueltig, die ihn enthalten (#252, Befund Astra
+    18.12.: vorher kontaminierte ein NaN die kumulierte Summe und damit alle spaeteren Fenster).
+    -Inf zaehlt als Leistung 0, +Inf ist kein Pegel -> ValueError.
     """
     freq_hz = np.asarray(freq_hz, dtype=np.float64)
     values_db = np.asarray(values_db, dtype=np.float64)
+    if np.any(np.isposinf(values_db)):
+        raise ValueError("values_db enthaelt +Inf; kein gueltiger Pegel")
     order = np.argsort(freq_hz)
     f = freq_hz[order]
     p = 10.0 ** (values_db[..., order] / 10.0)
-    csum = np.concatenate([np.zeros(p.shape[:-1] + (1,)), np.cumsum(p, axis=-1)], axis=-1)
+    missing = np.isnan(p)
+    p = np.where(missing, 0.0, p)
+    zero = np.zeros(p.shape[:-1] + (1,))
+    csum = np.concatenate([zero, np.cumsum(p, axis=-1)], axis=-1)
+    cmiss = np.concatenate([zero, np.cumsum(missing, axis=-1)], axis=-1)
     half = 2.0 ** (1.0 / (2 * fraction))
     lo = np.searchsorted(f, f / half, side="left")
     hi = np.searchsorted(f, f * half, side="right")
     hi = np.maximum(hi, lo + 1)
     mean = (np.take(csum, hi, axis=-1) - np.take(csum, lo, axis=-1)) / (hi - lo)
-    out_sorted = np.where(f > 0, 10.0 * np.log10(mean), values_db[..., order])
+    has_missing = (np.take(cmiss, hi, axis=-1) - np.take(cmiss, lo, axis=-1)) > 0
+    # Rundungsreste der Differenz kumulierter Summen duerfen nicht negativ werden.
+    mean = np.where(has_missing, np.nan, np.maximum(mean, 0.0))
+    with np.errstate(divide="ignore"):
+        out_sorted = np.where(f > 0, 10.0 * np.log10(mean), values_db[..., order])
     out = np.empty_like(out_sorted)
     out[..., order] = out_sorted
     return out
@@ -324,12 +337,14 @@ def consensus_deviation_db(
     """Abweichung zur Zielkurve, die ALLE Positionen teilen (Issue #157).
 
     Je Frequenz: haben alle (geglaetteten, pegelangeglichenen) Positionen dasselbe Vorzeichen,
-    gilt die betragskleinste Abweichung, sonst 0.
+    gilt die betragskleinste Abweichung, sonst 0. Fehlt an einer Frequenz der geglaettete Wert
+    einer Position, ist der Konsens dort NaN (keine Aussage), nicht 0 (#252).
     """
     dev = smooth_power_db(freq_hz, per_position_db, smoothing_fraction) - np.asarray(target_spl_db, dtype=np.float64)
     pos = np.all(dev > 0, axis=0)
     neg = np.all(dev < 0, axis=0)
-    return np.where(pos, np.min(dev, axis=0), np.where(neg, np.max(dev, axis=0), 0.0))
+    cons = np.where(pos, np.min(dev, axis=0), np.where(neg, np.max(dev, axis=0), 0.0))
+    return np.where(np.any(np.isnan(dev), axis=0), np.nan, cons)
 
 
 def propose_consensus_broadband_correction(
@@ -343,7 +358,7 @@ def propose_consensus_broadband_correction(
 
     `per_position_db`: (n_pos, n_freq), pegelangeglichen (z. B. averaging.align_spl). Korrigiert wird
     nur `shrink` x Konsensabweichung; sonst wie `propose_broadband_correction` (Grenzen, Abstand,
-    Kammfilter-Ausschluss ueber kwargs).
+    Frequenzausschluss ueber kwargs).
     """
     target = np.asarray(target_spl_db, dtype=np.float64)
     cons = consensus_deviation_db(freq_hz, per_position_db, target)

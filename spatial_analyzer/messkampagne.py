@@ -17,8 +17,8 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-from .rew_client import local_http_session, require_local_base_url
-from .rew_workspace import RewStepError, RewWorkspace
+from .rew_client import RewApiError, version_reachable
+from .rew_workspace import RewSchreibstopp, RewStepError, RewWorkspace
 from .sweep_plan import SWEEP_TEST
 from .tool_profile import ToolProfileError
 
@@ -266,6 +266,7 @@ def windows_checkliste(ws: RewWorkspace, eingabe: Callable[[str], str] = input,
                 "Enter wartete. Diese Messungen zählen nicht und bleiben unverändert in REW. "
                 "Ab jetzt erst nach der Ansage hier messen.")
         ws._log("messungen_vor_start", anzahl=len(zu_frueh))
+        ws.registriere_nutzermessungen(zu_frueh, "vor Start (Checkliste)")
 
 
 def _messungs_ids(ws: RewWorkspace) -> set[str] | None:
@@ -313,6 +314,8 @@ def vorbereiten(ws: RewWorkspace, punkte: list[Pruefpunkt], eingabe: Callable[[s
                     erg.ergebnisse.append(Ergebnis(p.name, "gesetzt", ist, "von Spatial eingestellt"))
                     ausgabe(f"OK   {p.name}  (von Spatial eingestellt)")
                     continue
+            except RewSchreibstopp:
+                raise
             except RewStepError as x:
                 ausgabe(f"...  {p.name}: Einstellen per Spatial gescheitert ({x}) - bitte von Hand.")
         for versuch in range(1, max_versuche + 1):
@@ -558,7 +561,7 @@ def messen(ws: RewWorkspace, punkte: list[Pruefpunkt], ansage: str, eingabe: Cal
         schutz_vorher = ws._lies(SCHUTZ_PFAD)
         if len(schutz) != 1 or not schutz[0].pruefe(schutz_vorher):
             raise SchutzFehler("Schutz vor Messung nicht bestaetigt. Nicht starten, Einstellungen pruefen.")
-        bekannt = {str(m.get("uuid")) for m in (ws._liste() or {}).values()}
+        bekannt = ws.kampagnenbestand()
         anzeige.zeige([
             f"JETZT  Messung {nummer} von {von}" + (f"  (Versuch {versuch} von {max_versuche})" if versuch > 1 else ""),
             f"   {ansage}",
@@ -572,6 +575,8 @@ def messen(ws: RewWorkspace, punkte: list[Pruefpunkt], ansage: str, eingabe: Cal
             eingabe("")
         neu = warten(bekannt)
         fenster_nach_vorne()
+        if neu:  # vom Menschen ausgeloest: dem Anwender zuordnen (Abschluss-Abgleich, nie loeschen)
+            ws.registriere_nutzermessungen(list(neu), f"Messung {nummer} Versuch {versuch}")
         if len(neu) != 1:
             befund = Messbefund(None, gruende=["Keine neue Messung gefunden." if not neu else
                                                 f"{len(neu)} neue Messungen gleichzeitig - bitte nur eine Messung starten."])
@@ -586,6 +591,8 @@ def messen(ws: RewWorkspace, punkte: list[Pruefpunkt], ansage: str, eingabe: Cal
         if kurzname:
             try:
                 befund.titel = ws.benenne_kampagnenmessung(neu[0], f"{kurzname} V{versuch} {befund.urteil}")
+            except RewSchreibstopp:
+                raise
             except (RewStepError, ToolProfileError) as x:
                 ausgabe(f"(Hinweis: Messung konnte in REW nicht benannt werden: {x})")
         if befund.urteil == "gut":
@@ -608,6 +615,8 @@ def messen(ws: RewWorkspace, punkte: list[Pruefpunkt], ansage: str, eingabe: Cal
             try:
                 ws.verwerfe_kampagnenmessung(befund.uuid, "; ".join(befund.gruende))
                 anzeige.letzte.append("   (Der Fehlversuch wurde aus REW entfernt.)")
+            except RewSchreibstopp:
+                raise
             except (RewStepError, ToolProfileError) as x:
                 anzeige.letzte.append(f"   (Fehlversuch konnte nicht entfernt werden: {x})")
     if 0 < nummer <= len(anzeige.status):
@@ -636,14 +645,7 @@ def _bericht_speichern(bericht: dict[str, Any], ordner: str | None) -> str | Non
 
 def rew_erreichbar(url: str, timeout_s: float = 2.0) -> bool:
     """True, wenn die REW-API unter `url` auf GET /version antwortet."""
-    try:
-        # Wie alle anderen REW-Sendestellen: keinen Weiterleitungen folgen (Zugriffsinventur 17.12.).
-        r = local_http_session().get(
-            f"{require_local_base_url(url)}/version", timeout=timeout_s, allow_redirects=False
-        )
-    except OSError:  # requests.ConnectionError/Timeout erben von OSError
-        return False
-    return r.status_code == 200
+    return version_reachable(url, timeout_s)
 
 
 def warte_auf_rew(url: str, max_warten_s: float, *, pruefe: Callable[[str], bool] = rew_erreichbar,
@@ -730,6 +732,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--messgrenze-db", type=int, help="Belegte obere Messgrenze vor Clipping in ganzen dB SPL")
     ap.add_argument("--jbl-vorabtest", action="store_true", help="Sieben JBL-Sweeps am festen Ort")
     a = ap.parse_args(argv)
+    from . import rew_client
+    print(f"REW-Modul: {rew_client.__file__}")
     if a.jbl_vorabtest and a.kalibrierdatei:
         ap.error("JBL-Vorabtest nur mit Laptopmikrofon.")
     befunde: list[Messbefund] = []
@@ -746,15 +750,64 @@ def main(argv: list[str] | None = None) -> int:
                              schutz_db=a.schutz_db, messgrenze_db=a.messgrenze_db)
         if not warte_auf_rew(a.url, a.rew_warten):
             return 3
+        rew_client.pruefe_einzelinstanz(a.url)
         fenster_anordnen()  # Nutzertest 14.12.2026: schon bei Vorbereitung und Checkliste nebeneinander
         fenster_nach_vorne()
         return _kampagne(a, punkte, befunde)
-    except SchutzFehler as exc:
-        print(f"STOPP: {exc}")
+    except (SchutzFehler, RewApiError, RewStepError, ToolProfileError) as exc:
+        if rew_antwortet_nicht(exc):  # R2: auch als Schreibstopp (z. B. Zeitablauf in der Sicherung)
+            print(REW_HAENGT_MELDUNG)
+            print(f"   (technisch: {exc})")
+        else:
+            print(f"STOPP: {exc}")
+        for hinweis in getattr(exc, "__notes__", ()):
+            if hinweis.startswith("REW-Abschluss:"):
+                print(hinweis)
         return 2
     except KeyboardInterrupt:
         print("\nAbgebrochen mit Strg+C. REW wurde noch nicht verändert.", flush=True)
         return 130
+
+
+#: GP3 (Generalprobe 19.12.2026): REW 90 s angehalten -> nur "Read timed out" ohne Handlungsanweisung.
+#: R2 (Astra 19.12.): nur Belegtes sagen - ob ein Teilbericht entstand, meldet _teilbericht selbst;
+#: der Zustand der Messungen steht in den REW-Abschluss-Hinweisen bzw. ist in REW zu pruefen.
+REW_HAENGT_MELDUNG = "\n".join((
+    "STOPP: REW antwortet nicht oder die Verbindung zu REW ist abgebrochen.",
+    "   REW nicht schließen und nicht neu messen. Warten, bis REW wieder reagiert.",
+    "   Danach in REW prüfen: Messungen mit '[SPATIAL' und deine eigenen Messungen.",
+    "   Die Kampagne erst neu starten, wenn REW wieder normal läuft.",
+))
+
+_VERBINDUNG = ("timed out", "ConnectTimeout", "ReadTimeout", "Connection refused", "Max retries exceeded",
+               "ConnectionError", "RemoteDisconnected", "Connection aborted")
+
+
+def rew_antwortet_nicht(exc: BaseException) -> bool:
+    """Zeitablauf oder Verbindungsabbruch zur REW-API irgendwo in der Fehlerkette (auch hinter einem
+    Schreibstopp, der die Ursache nur als Text oder als __context__ traegt)."""
+    gesehen: set[int] = set()
+    kette: BaseException | None = exc
+    while kette is not None and id(kette) not in gesehen:
+        gesehen.add(id(kette))
+        if any(s in f"{type(kette).__name__} {kette}" for s in _VERBINDUNG):
+            return True
+        kette = kette.__cause__ or kette.__context__
+    return False
+
+
+def _teilbericht(ws: RewWorkspace, a: argparse.Namespace, befunde: list[Messbefund], grund: str) -> None:
+    """GP2 (Generalprobe 19.12.2026): auch nach Abbruch festhalten, welche Positionen schon gemessen sind."""
+    bericht = {"lauf": ws.lauf, "abgebrochen": grund, "schutz_db_spl": a.schutz_db,
+               "messgrenze_db_spl": a.messgrenze_db,
+               "geraete": {"ausgang": a.ausgang, "eingang": a.eingang, "timing": a.timing,
+                           "positionen": a.positionen, "rew": ws.version},
+               "messungen": [{"titel": b.titel, "urteil": b.urteil, "gruende": b.gruende, "werte": b.werte}
+                             for b in befunde],
+               "protokoll": ws.protokoll}
+    datei = _bericht_speichern(bericht, a.berichtordner)
+    print(f"Teilbericht ({len(befunde)} von {a.positionen} Positionen): {datei}" if datei
+          else "WARNUNG: Teilbericht nicht gespeichert.", flush=True)
 
 
 def abbruch_meldung(protokoll: list[dict[str, Any]]) -> str:
@@ -773,11 +826,14 @@ def abbruch_meldung(protokoll: list[dict[str, Any]]) -> str:
 def _kampagne(a: argparse.Namespace, punkte: list[Pruefpunkt], befunde: list[Messbefund]) -> int:
     from .rew_workspace import http_transport
     arbeitsbereich = RewWorkspace(http_transport(a.url))
+    gespeichert = False
     try:
         with arbeitsbereich as ws:
             ws._log("pegelplan", schutz_db_spl=a.schutz_db, messgrenze_db_spl=a.messgrenze_db,
                     generator_dbfs=MESSPEGEL_DBFS)
             if a.jbl_vorabtest:
+                # R1 (Astra 19.12.): _jbl_reihe schreibt ihren Bericht selbst im finally - nie ueberschreiben.
+                gespeichert = True
                 return _jbl_reihe(ws, a, punkte)
             if not vorbereiten(ws, punkte).bereit:
                 return 2
@@ -809,8 +865,9 @@ def _kampagne(a: argparse.Namespace, punkte: list[Pruefpunkt], befunde: list[Mes
                                                       "werte": b.werte} for b in befunde]}
             try:
                 from . import kampagne_auswertung as ka
-                gute = [b.uuid for b in befunde if b.urteil == "gut" and b.uuid]
-                aw = ka.auswerten(ka.lies_kurven(ws, gute), gleiche_stelle=not a.kalibrierdatei)
+                gute = [(b.uuid, f"Pos{i}") for i, b in enumerate(befunde, 1) if b.urteil == "gut" and b.uuid]
+                aw = ka.auswerten(ka.lies_kurven(ws, [u for u, _ in gute], [p for _, p in gute]),
+                                  gleiche_stelle=not a.kalibrierdatei)
                 anzeige.letzte += [""] + ka.seite(aw)
                 bericht["auswertung"] = ka.als_json(aw)
             except Exception as x:  # noqa: BLE001 - Auswertung darf das Ergebnis der Messungen nicht verdecken
@@ -818,6 +875,7 @@ def _kampagne(a: argparse.Namespace, punkte: list[Pruefpunkt], befunde: list[Mes
                 bericht["auswertung_fehler"] = str(x)
             bericht["protokoll"] = ws.protokoll
             datei = _bericht_speichern(bericht, a.berichtordner)
+            gespeichert = datei is not None
             if datei:
                 anzeige.letzte.append(f"   Bericht: {datei}")
             anzeige.zeige([f"ERGEBNIS: {gut} von {len(befunde)} Messungen gut.",
@@ -828,7 +886,13 @@ def _kampagne(a: argparse.Namespace, punkte: list[Pruefpunkt], befunde: list[Mes
                            "Fertig. Zum Schließen eine beliebige Taste drücken."])
     except KeyboardInterrupt:
         print("\n" + abbruch_meldung(arbeitsbereich.protokoll), flush=True)
+        if not gespeichert and arbeitsbereich.version:
+            _teilbericht(arbeitsbereich, a, befunde, "Strg+C")
         return 130
+    except BaseException as exc:
+        if not gespeichert and arbeitsbereich.version:
+            _teilbericht(arbeitsbereich, a, befunde, f"{type(exc).__name__}: {exc}")
+        raise
     return 0 if gut == len(befunde) else 1
 
 

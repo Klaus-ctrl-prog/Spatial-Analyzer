@@ -91,6 +91,9 @@
   - `pyfar` (MIT) & `python-acoustics` (BSD-3-Clause) als optionale Signalverarbeitungs-Bausteine (die FDW-Fensterlogik selbst bleibt eigene Implementierung).
   - Unsere eigenen, gegen `np.longdouble` auf `-215 dBFS` verifizierten RBJ-Biquad-Filterformeln und das Export-Schema aus `Klaus-ctrl-prog/KEFplayer` (`kefplayer/dsp.py`).
 - **REW-API-Sicherheit:** Lesen nur über `ReadOnlyRewClient` (ausschließlich `GET`). `POST`-, `PUT`- und `DELETE`-Aufrufe sowie Prozesskommandos nur über `RewWorkspace`: Freigabe je Funktion im Werkzeugprofil, Meldungsprüfung vor und nach jedem Schritt, nur an eigenen Messungen (Eigentumsnachweis), Anwendermessungen werden nie geändert oder gelöscht. Einzige Ausnahme außerhalb des Workspace: Name und Notes der gerade erkannten Messung per `PUT /measurements/<uuid>` (`rew_notes_writer.py`, geführte Session, AGENTS.md Regel 2). Messungen immer über stabile `UUID` identifizieren, niemals über veränderliche numerische Indizes. Sweeps löst Spatial derzeit nicht aus (Profilfunktion `messung_starten_api` gesperrt).
+- **Gemeinsame Schreibsperre (#233 G2 h)**. Alle lokalen Spatial-Klone eines Benutzers verwenden dieselbe Betriebssystemsperre, auch bei unterschiedlichen REW-Ports. Der Workspace hält sie vom Start bis nach der Abschlusskontrolle. Der Notes-Writer hält sie von der erneuten Bestandsprüfung bis zum Rücklesen. Bei Konkurrenz oder fehlendem Dateizugriff fällt der Schreibvorgang aus. REW selbst, manuelle Änderungen und andere Benutzer sind davon unabhängig.
+- **Schutz vor fremden Änderungen (#233 G2)**. Sobald Einstellungen gesichert sind, prüft der Workspace vor jedem weiteren Schreiben die REW-Version, die gesicherten Werte und die übrigen überwachten Voreinstellungen. Ein Widerspruch oder ein nicht mehr lesbarer gesicherter Wert stoppt auch die automatische Wiederherstellung. Das Protokoll nennt den betroffenen Pfad. Nach Abbruch zwischen Senden und Rücklesen muss der aktuelle Wert exakt dem gesendeten Wert entsprechen. Änderungen nach der letzten Abfrage und vor dem Schreiben bleiben technisch möglich. Bei gekoppelten EQ-Feldern lässt sich während des Setzens ein fremder Eingriff nicht sicher von einer REW-Nebenwirkung unterscheiden. Gleiche Werte belegen keine identische Instanz.
+- **Standprüfung und Sicherung (#233 G2)**. Vor dem Schreiben vergleicht der HTTP-Workspace beim Start die verwendeten Operationen aus `GET /doc.json` und drei Befehlslisten mit dem Referenzstand. Für die Messkampagne und die geführte Sitzung muss am gewählten Port genau eine REW-API im Suchbereich erreichbar sein. Vor jeder Änderung sichert der Workspace einen nicht leeren Bestand mit `Save all` und prüft die Datei gegen die Messdaten. Für Notes gilt dieselbe Sicherungspflicht. Die Wiederherstellung ist ein ausdrücklicher Vorgang in einer leeren Sitzung. [Verfahren, Grenzen und Live-Beleg](REW_G2.md).
 - **Physikalische Ehrlichkeit:** Rechenmodelle (theoretische Raummoden, 70/30-Gewichtung, Zielkurven) immer ausdrücklich als Modell kennzeichnen, niemals als Messwert darstellen.
 
 ## 3. Fachliche Spezifikation (vollständig zu berücksichtigen)
@@ -117,14 +120,16 @@
 
 ### D. Gesamtspektrum-Analyse (`20 Hz – 20 kHz`) & 4 Profi-Erweiterungen
 1. **Bassresonanz- & Abklinganalyse (`20–200 Hz`):**
+   - **Abklingen ab Hüllkurvenmaximum (#92).** Der Bericht zeigt je Bassbefund und Kanal an der Referenzposition drei auf 60 dB extrapolierte Terz-Schätzungen. Die Fits umfassen −5 bis −25, −10 bis −30 und −15 bis −35 dB. Die Fit-Start-Sensitivität `S = |T(−5) − T(−15)| / T(−10)` ist unter 10 % unauffällig, ab 10 % erhöht und ab 25 % ein Warnsignal. Ein kleiner Wert belegt keine verlässliche T60. Kein Fit wird anhand von S ausgewählt.
+   - JSON unter `diagnose_bass.befunde_l/r[].fit_start` enthält `t5_s`, `t10_s`, `t15_s` in Sekunden, `sensitivity` als Anteil und `status`. Ohne Referenz-IR ist `fit_start` null. Ungültige Einzelwerte und damit S sind null, der Status lautet dann `NICHT_BEURTEILBAR`. Die separate Abklingprüfung verwendet weiterhin den bisherigen Standardfit und die bestehende Validierung.
    - Kombination aus Peak-Prominenz, Q-Faktor, räumlicher Häufigkeit über alle gemessenen Positionen (Messplan P01–P07, Auswertung ab 3), echtem Ausschwingverhalten (`Waterfall` / `CSD` aus der Impulsantwort, Bewertung angelehnt an perzeptive Hörschwellen nach *Fazenda, Stephenson & Goldberg 2015, JASA*) und Abgleich mit den Raummaßen (`5,72 × 3,72 × 2,40 m`).
 2. **Dritte Prüfebene (`L + R` Summenmessung an Sofamitte):**
    - Primär reale akustische `L + R`-Summenmessung plus komplexe `L + R`-Addition aus den Einzelmessungen als Konsistenz-Check für Interferenzen im Bereich `20–80 Hz`.
 3. **Frequenzabhängige Fensterung (`FDW`):**
    - Eigene, transparent parametrisierte FDW-Fensterung auf der ungeglätteten Roh-Impulsantwort (trennt oberhalb ~500 Hz den Direktschall der KEF LS50 Wireless von späten Wandreflexionen, während 20–200 Hz das volle Zeitfenster behält).
-4. **Erstreflexions- & Kammfilter-Trennung (`ETC`):**
-   - Auswertung früher Reflexionen (`2–15 ms`) aus der Impulsantwort in Kombination mit der räumlichen Konsistenz über alle 11 Punkte, um wandernde Kammfilter-Kerben (nicht per EQ korrigierbar) von ortsfesten Raummoden (absenkbar) zu trennen.
-   - **Grenze (BESTÄTIGT, synthetischer Test 10.12.2026):** Die Trennung beruht allein auf dem Anteil der Positionen (`classify_bass_dip`, Schwelle 0,7). Eine echte Raummode, die wegen ihrer Modenform an weniger als 70 % der Positionen sichtbar ist (Positionen nahe ihren Knotenebenen), wird ebenfalls `comb_filter_candidate`. In einem idealen Quaderraum (Spiegelquellenmodell, 5,72 × 3,72 × 2,40 m, je 10 Positionen, vorab festgelegte Kriterien) traf das auf 18 von 18 gefundenen, räumlich eingeschränkt sichtbaren Moden zu; breit sichtbare Moden wurden zu 21 von 25 korrekt als Mode erkannt. `comb_filter_candidate` bedeutet daher „räumlich uneinheitlich“, nicht „Interferenz statt Mode“. Folge für EQ: Solche Moden werden nicht geschnitten (konservativ, kein Schaden). Die Logik bleibt unverändert bis zur Heimmessung (FESTLEGUNG).
+4. **Räumliche Konsistenz und frühe Reflexionen (#136)**
+   - Bei ausreichender Positionszahl und vorliegenden Frequenzbefunden bezeichnet `spatially_inconsistent` einen Anteil unter der Konsistenzschwelle (Standard 70 %). Die bisherige Bezeichnung `comb_filter_candidate` entfällt in neuen Berichten. Die Ausschlüsse für Moden-Cuts und Breitbandanhebungen bleiben erhalten.
+   - Im synthetischen Quaderraumversuch vom 10.12.2026 (5,72 × 3,72 × 2,40 m, zehn Positionen) fielen 18 von 18 räumlich eingeschränkt sichtbaren Moden unter diese Schwelle. Der Anteil allein belegt keine Interferenz. Die separate ETC-Auswertung liefert hier kein automatisches Ursachenurteil.
    - **Breitbandvorschlag oberhalb 200 Hz (Issue #157):** Grundlage ist nicht das Positionsmittel, sondern die Abweichung, die **alle** pegelangeglichenen Positionen teilen. Das heißt: 1/3 Oktave geglättet, gleiches Vorzeichen an jeder Position, betragskleinster Wert. Davon wird nur die Hälfte korrigiert. Grenzen: ±6 dB, Q 2, höchstens 6 Filter. Das ungeglättete Mittel führte zu Filtern auf Zufallsspitzen, die an den meisten Raumpunkten schadeten. Die Freigabe entscheidet unverändert die Do-No-Harm-Prüfung.
 5. **Mehrpunkt-Vorher/Nachher-Simulation (RBJ-Biquad-Vorschau):**
    - Simulation vorgeschlagener PEQ-Filter mit den exakten RBJ-Biquad-Formeln aus `kefplayer/dsp.py` auf allen 11 `L`- und `R`-Positionen sowie auf `L + R` (im allgemeinen Fall kanalgetrennt `H_L * L + H_R * R`, `H * (L + R)` nur bei identischen Filtern).
@@ -161,6 +166,66 @@
   - Spatial prüft jeden Schritt sofort: Pegel, Plausibilität, REW-Meldungen, Rücklesen. Bei einem Problem sagt es verständlich, was nicht stimmt und was zu tun ist. Es gibt keine stillen Fehler und keine Fachrückfragen an den Nutzer.
   - Grenzen gelten unabhängig vom Wissen des Nutzers: dokumentierte Schutzgrenze der Messreihe unterhalb der Messgrenze, Gerätegrenzen, keine Änderung fremder Daten ohne Sicherung.
 - **Erschließen aus dem Werkzeug selbst** (Nutzer 13.12.2026): Wissen über ein Werkzeug stammt aus seiner Schnittstelle (API-Spezifikation, Befehls- und Auswahllisten, Versionsangabe) und aus Sonden mit bekannter Wahrheit. Anleitungen, Foren und Videos werden nicht mehr gebraucht. Sie sind höchstens ein Hinweis auf eine Prüffrage, nie ein Beleg.
+
+### I. Sweep-Prüfung am Messabend: O1 und Astra (20.12.2026)
+
+- **Zweck:** Ein gestörter Sweep wird wiederholt, solange der Aufbau steht. Zwei unabhängige Prüfer bewerten den
+  parallelen Mitschnitt (#258):
+  - **O1**, ein Programm (`o1_pruefung.py`, Anschluss `o1_live.py`), live je Sweep, Urteil in unter 1 s;
+  - **Astra**, je Position über die gespeicherten Mitschnitt-WAVs, bevor das Mikrofon umgestellt wird.
+- **O1-Prinzip:** Der gespielte Sweep ist bekannt. Störung ist, was nicht zu Sweep, Harmonischen, Nachhall oder dem
+  normalen Verhalten der Kette passt. Das normale Verhalten liefern die Referenz-Sweeps vor der Reihe (3× P01_L) und
+  10 s Ruhe als Brumm-Referenz. Detektoren: Clipping, Aussetzer, Transiente (Klopfen/Rascheln), Brummen 50/100/150 Hz.
+  Alle Schwellen sind vorab fest. O1 ist eingefroren, jede Verhaltensänderung braucht einen neuen Blindtest A0-a mit
+  neuem Material.
+- **Freigabe je Prüfer und Klasse nur durch bestandenen Blindtest A0-a** (Auswerteregeln vorab versiegelt, Stand
+  20.12.2026, Laptop-Mikrofon):
+  - O1: Brummen, Rascheln, Clipping;
+  - Astra: Brummen, Rascheln, Clipping, Aussetzer;
+  - Klopfen bei beiden nicht bestanden, nur Beobachtung.
+  Nur freigegebene Klassen lösen eine Wiederholung aus, die übrigen werden protokolliert. Die Wiederholung von A0-a
+  mit dem UMIK vor Block 1 ist Pflicht.
+- **Pflichten des Übergabewegs** (Astra-Gegenkontrolle F1–F4, 20.12.2026): je Sweep ein eigener Empfänger
+  (`O1Live.empfaenger()`), Urteil aus dem vollständigen Mitschnitt-`Ergebnis` (`O1Live.urteil`). Stückfolge genau
+  0..n-1 mit n ≥ 1, kein Überlauf je Stück und gesamt, keine Empfänger- oder Quellfehler, Empfänger vollständig,
+  Vorlauf ≥ 1 s, Nachlauf ≥ 1,2 s. Sonst gilt `nicht_beurteilbar`, nie `sauber`. Auch das löst eine Wiederholung
+  aus. Ohne Ruhe-Referenz ≥ 9 s oder mit weniger als 3 Referenz-Sweeps wird O1 gar nicht gebaut.
+- **Widersprechen sich O1 und Astra**, wird der Sweep wiederholt und der Widerspruch protokolliert.
+
+#### Audiobeobachtung in der geführten Sitzung (#147)
+
+Bis zum erneuten A0-a mit UMIK und echtem REW-Sweep läuft die Einbindung ausschließlich im Modus
+`beobachten`. Die oben beschriebenen Wiederholungsentscheidungen sind noch nicht aktiv. Auch ein Widerspruch
+verändert weder die Übernahme noch die Freigabe. Die bestehenden Prüfungen der Sitzung bleiben wirksam.
+
+1. Für `wohnzimmer` die bisherigen CLI-Argumente von `python -m spatial_analyzer.guided_session` um
+   `--audio-sweep <Prüfsweep.wav> --audio-geraet <Eingangsindex>` ergänzen. Der Messrechner braucht
+   `sounddevice` im Shared-Modus. Ohne diese Argumente bleibt das Mikrofon für die Begleitaufnahme aus.
+   Der Modus ist im Trockenlauf und beim Stabilitätstest gesperrt.
+2. Den tatsächlich gespielten logarithmischen Sweep (20 Hz bis 20 kHz, mono, 48 kHz) bereitstellen.
+   Dateiformat, Abtastrate und Signal werden geprüft, der Frequenzverlauf und die Übereinstimmung mit REW
+   müssen am Gerät bestätigt werden. Den Eingangsnamen prüfen. Erst nach geprüftem Pegelplan, SPL- und
+   Clipping-Abbruch mit `ja` bestätigen. Mindestens 10 s Ruhe aufnehmen, dann am P01 drei Referenzmessungen
+   links manuell starten. Jeweils auf die Aufforderung warten und erst nach dem Sweep Enter drücken.
+   Die Referenzen liegen vor dem anfänglichen Abruf der REW-Messungsliste. Bei fehlender Referenz,
+   unzureichendem Vor- oder Nachlauf oder fehlendem Ausgangsstand pausiert die Sitzung.
+3. Beim Messplan erst nach „Mitschnitt läuft“ messen. Jeder Versuch hat einen eigenen Empfänger und eine
+   eigene WAV mit JSON-Protokoll unter `<Manifeststamm>_audio/<Gruppe>/`. O1 prüft die Live-Stücke.
+   Nur übernommene Versuche erhalten einen optionalen Eintrag `entries[].audio` im V2-Manifest.
+4. Vor dem Positionswechsel und nach der letzten Position das Mikrofon stehen lassen. Astra den angezeigten
+   lokalen Ordner `Astra/<Auftrag>/` mit den WAV-Kopien geben. Die Übergabe erfolgt von Hand.
+   Für jede WAV genau eine Zeile in `A0_URTEILE_ASTRA.csv` (UTF-8, A0-a-Format) ablegen.
+
+   ```text
+   datei;urteil;art;start_s;ende_s;sicherheit;bemerkung
+   ```
+
+   Enter prüft die CSV und die WAV-Prüfsummen. Eine unvollständige, doppelte oder fremde Antwort wird
+   abgelehnt. `s` protokolliert eine ausstehende Antwort, `q` pausiert. Das Manifest enthält die Wartezeit
+   je Auftrag in Sekunden (derselbe Wert je zugehörigem Sweep, nur einmal je Auftrag zählen), beide Urteile,
+   den CSV-Hash und den Widerspruch zwischen sauber und gestört. Nicht beurteilbare Aufnahmen bleiben so markiert.
+5. Bei `--resume` beide Audioargumente erneut angeben. Offene Positionen zuerst abschließen, danach für
+   verbleibende Messungen eine neue Referenzreihe aufnehmen. Ohne Audioargumente erfolgt keine Nachprüfung.
 
 ### G. Offene Punkte (als GitHub-Issues im neuen Repo anlegen)
 1. Lesende Prüfung der REW-API-Metadaten auf aktive FDW-/Window-Kennzeichnung.

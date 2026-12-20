@@ -1,69 +1,104 @@
+import hashlib
+import json
+from copy import deepcopy
+from pathlib import Path
+
 import pytest
 
 from spatial_analyzer.messkampagne import sollzustand, vorbereiten
 from spatial_analyzer.rew_workspace import RewWorkspace
 
 
+# E1: Alle Basisantworten sind GETs ohne Parameter. Pfad = Schlüssel in
+# "antworten", REW 5.40 Beta 156, API 0.9.9. Git-Zeilenenden normalisieren.
+BELEG = Path(__file__).parents[1] / "docs/belege/rew_messkampagne_b156_20261220.json"
+SHA256_LF = "34f38fe096ee494e39aed79a5760af1e5b08fefac69686fea29292bc61eccad3"
+
+
 class FakeRew:
     def __init__(self):
-        self.s = {
-            "/version": {"message": "5.40 Beta 154 API 0.9.9"},
-            "/audio/samplerate": {"value": 44100.0, "unit": "Hz"},
-            "/audio/java/output-device": {"device": "Lautsprecher A"},
-            "/audio/java/input-device": {"device": "Mic X"},
-            "/audio/input-cal": {"calDataAllInputs": {"calFilePath": ""}, "inputDeviceIsCWeighted": False, "separateCalFileForEachInput": False},
-            "/measure/level": {"value": -6.0, "unit": "dBFS"},
-            "/measure/protection-options": {"splLimitAbort": True, "clippingAbort": True, "dBSPLLimit": 90, "warnForLowLevels": True, "warnForHighDistortion": True, "warnForLowSNR": True},
-            "/measure/sweep/configuration": {"startFrequency": 0, "endFrequency": 20000, "length": "256k", "fillSilenceWithDither": False},
-            "/measure/timing/reference": "Acoustic",
-            "/measure/number-of-repetitions": 1,
-            "/measure/sweep/repetitions": 1,
-            "/measure/measurement-mode": "Single",
-            "/measure/playback-mode": "From REW",
-            "/measure/start-delay": 0,
-                        "/audio/java/output-channel": {"channel": "L+R"},
-            "/audio/driver": {"driver": "Java"},
-            "/audio/output-cal": {"calData": {"calFilePath": ""}},
-            "/audio/configuration": {"treat32Bitas24Bit": False},
-            "/measure/play-dither-before-sweep": True,
-            "/measure/capture-noise-floor": True,
-            "/measure/preserve-relative-timing": True,
-            "/measure/between-measurements-delay": 0,
-            "/measure/sequential-channels": {"channels": []},
-            "/measure/invert-second-output": False,
-            "/measure/use-lfe-end-frequency": False,
-            "/measure/lfe-minus-10-db": False,
-            "/measure/align-individual-measurements": False,
-            "/measure/vector-average-individual-measurements": False,
-            "/measure/no-overall-average": False,
-            "/measure/use-group-averages": True,
-            "/measure/average-umikx-modules": False,
-            "/measure/timing/offset": 0.0,
-            "/measure/timing/reference/looback-cal/merge": False,
-            "/audio/java/ref-output-channel": {"channel": "L"},
-            "/measure/timing/reference/acoustic/trim": 0.0,
-            "/audio/java/format": {"inputBits": 16, "outputBits": 16},
-            "/audio/input-distortion-compensation-polynomial": {"compensations": {"2": {"polyCoefficients": [1.0], "polyPhases": [0.0]}}},
-            "/audio/output-distortion-compensation-polynomial": {"compensations": {"48000": {"polyCoefficients": [1.0], "polyPhases": [0.0]}}},
-            "/audio/java/input-channel": {"channel": 2},
-        }
+        daten = BELEG.read_bytes().replace(b"\r\n", b"\n")
+        assert hashlib.sha256(daten).hexdigest() == SHA256_LF
+        self.s = json.loads(daten)["antworten"]
+        self.aufrufe = []
         self.gesperrt = {p for p in self.s if p.startswith("/measure/")}
 
     def __call__(self, method, path, body):
-        if path in ("/application/warnings", "/application/errors"):
-            return []
-        if path == "/measurements":
-            return {}
+        self.aufrufe.append((method, path))
         if method == "GET":
-            return self.s.get(path)
+            return deepcopy(self.s[path])
+        # Simulierte Schreibversuche der Szenarien, kein Teil der GET-Aufnahme.
         if path in self.gesperrt:
             raise RuntimeError("HTTP 401")
-        self.s[path] = body
+        self.s[path] = deepcopy(body)
         return None
 
 
-def test_setzt_belegtes_und_sagt_handgriffe_an_dann_wiederherstellen():
+def _testgeraete():
     rew = FakeRew()
+    rew.s["/audio/java/output-device"]["device"] = "Lautsprecher A"
+    rew.s["/audio/java/input-device"]["device"] = "Mic X"
+    return rew
+
+
+def mit_schreibprofil_b154():
+    """Nur Profiltest mit simulierten Abweichungen, keine b154-Aufnahme.
+
+    Nur das ältere Profil erlaubt den Schreibweg für Rate und Ausgang.
+    Version aus docs/belege/rew_get_live_20261219.json, restliche GET-Basis b156.
+    """
+    rew = _testgeraete()
+    alt = BELEG.with_name("rew_get_live_20261219.json").read_bytes().replace(b"\r\n", b"\n")
+    assert hashlib.sha256(alt).hexdigest() == "6ed55d86098ced7ef28e0aaa905eafd900f333e48012deec2412820009b49922"
+    rew.s["/version"]["message"] = json.loads(alt)["rew_version"]
+    rew.s["/audio/samplerate"]["value"] = 44100.0
+    rew.s["/measure/level"]["value"] = -6.0
+    rew.s["/measure/protection-options"]["dBSPLLimit"] = 90
+    return rew
+
+
+def test_b156_aufgezeichneter_zustand_ist_ohne_handgriffe_bereit():
+    rew = FakeRew()
+    assert rew("GET", "/version", None)["message"] == "5.40 Beta 156 API 0.9.9"
+    punkte = sollzustand("Speakers (Realtek(R) Audio)",
+                        "Microphone Array (Intel® Smart Sound Technology for Digital Microphones)",
+                        None, schutz_db=85, messgrenze_db=110)
+    assert {p.pfad for p in punkte} <= rew.s.keys()
+    with RewWorkspace(rew, warte_s=0) as ws:
+        v = vorbereiten(ws, punkte, eingabe=lambda text: pytest.fail(text))
+        assert v.bereit and all(e.status == "ok" for e in v.ergebnisse)
+    assert set(rew.aufrufe) == {("GET", pfad) for pfad in rew.s}
+
+
+@pytest.mark.parametrize("pfad,feld", [
+    ("/audio/input-cal", "currentInputSelection"),
+    ("/audio/output-cal", "currentOutputSelection"),
+])
+def test_get_liefert_unabhaengige_kalibrierantworten(pfad, feld):
+    rew = FakeRew()
+    antwort = rew("GET", pfad, None)
+    assert antwort[feld]
+    antwort.clear()
+    assert rew("GET", pfad, None)[feld]
+
+
+def test_b156_abweichende_rate_und_ausgang_nur_per_handgriff():
+    rew = _testgeraete()
+    rew.s["/audio/samplerate"]["value"] = 44100.0
+    punkte = sollzustand("Lautsprecher B", "Mic X", None, schutz_db=85, messgrenze_db=110)
+    with RewWorkspace(rew, warte_s=0) as ws:
+        v = vorbereiten(ws, punkte, eingabe=lambda _: "", ausgabe=lambda _: None, max_versuche=1)
+        assert not v.bereit
+        assert {e.name for e in v.ergebnisse if e.status == "offen"} == {
+            "Abtastrate 48 kHz", "Ausgang Lautsprecher B",
+        }
+        assert rew.s["/audio/samplerate"]["value"] == 44100.0
+        assert rew.s["/audio/java/output-device"]["device"] == "Lautsprecher A"
+    assert all(method == "GET" for method, _ in rew.aufrufe)
+
+
+def test_setzt_belegtes_und_sagt_handgriffe_an_dann_wiederherstellen():
+    rew = mit_schreibprofil_b154()
     angesagt = []
 
     def eingabe(_):  # Mensch fuehrt den zuletzt angesagten Handgriff aus
@@ -89,7 +124,9 @@ def test_setzt_belegtes_und_sagt_handgriffe_an_dann_wiederherstellen():
 
 
 def test_offen_wenn_handgriff_nicht_erfolgt():
-    rew = FakeRew()
+    rew = _testgeraete()
+    rew.s["/measure/level"]["value"] = -6.0
+    rew.s["/measure/protection-options"]["dBSPLLimit"] = 90
     with RewWorkspace(rew, warte_s=0) as ws:
         v = vorbereiten(ws, sollzustand("Lautsprecher A", "Mic X", None, schutz_db=85, messgrenze_db=110), eingabe=lambda _: "",
                         ausgabe=lambda _: None, max_versuche=2)
@@ -98,10 +135,7 @@ def test_offen_wenn_handgriff_nicht_erfolgt():
 
 
 def _fake_mit_liste():
-    rew = FakeRew()
-    rew.s["/measure/protection-options"]["dBSPLLimit"] = 85
-    rew.s["/measure/level"] = {"value": -12.0, "unit": "dBFS"}
-    rew.s["/audio/samplerate"] = {"value": 48000.0, "unit": "Hz"}
+    rew = _testgeraete()
     rew.liste = {}
 
     def call(method, path, body, _alt=rew.__call__):
@@ -184,8 +218,10 @@ def test_kein_signal_wird_anders_erklaert_als_knapp():
     rew, call = _fake_mit_liste()
     with RewWorkspace(call, warte_s=0) as ws:
         _klick(rew, 9.0)
+        ws.registriere_nutzermessungen(["m1"], "Test")  # wie messen() nach dem Messfenster
         a = sofortpruefung(ws, "m1", [])
         _klick(rew, 19.0)
+        ws.registriere_nutzermessungen(["m2"], "Test")
         b = sofortpruefung(ws, "m2", [])
     assert "kommt kaum" in a.gruende[0] and "Knapp" in b.gruende[0]
 
@@ -222,9 +258,7 @@ def test_fehlversuche_werden_entfernt_nur_gute_bleiben():
 
 
 def test_ohne_timing_referenz_nicht_bereit():
-    rew = FakeRew()
-    rew.s["/measure/protection-options"]["dBSPLLimit"] = 85
-    rew.s["/measure/level"] = {"value": -12.0, "unit": "dBFS"}
+    rew = _testgeraete()
     rew.s["/measure/timing/reference"] = "None"
     with RewWorkspace(rew, warte_s=0) as ws:
         v = vorbereiten(ws, sollzustand("Lautsprecher A", "Mic X", None, schutz_db=85, messgrenze_db=110), eingabe=lambda _: "",
@@ -235,9 +269,7 @@ def test_ohne_timing_referenz_nicht_bereit():
 
 def test_verzerrungskompensation_muss_neutral_sein_und_checkliste_wird_protokolliert():
     from spatial_analyzer.messkampagne import windows_checkliste
-    rew = FakeRew()
-    rew.s["/measure/protection-options"]["dBSPLLimit"] = 85
-    rew.s["/measure/level"] = {"value": -12.0, "unit": "dBFS"}
+    rew = _testgeraete()
     rew.s["/audio/input-distortion-compensation-polynomial"] = {"compensations": {"2": {"polyCoefficients": [1.0, 0.01], "polyPhases": [0.0, 0.0]}}}
     with RewWorkspace(rew, warte_s=0) as ws:
         v = vorbereiten(ws, sollzustand("Lautsprecher A", "Mic X", None, schutz_db=85, messgrenze_db=110), eingabe=lambda _: "",
@@ -266,7 +298,13 @@ def test_warte_auf_rew_gibt_nach_frist_auf(capsys):
     assert "nicht erreichbar" in capsys.readouterr().out
 
 
-def test_rew_erreichbar_ohne_server_false():
+def test_rew_erreichbar_ohne_server_false(monkeypatch):
+    import requests
+
+    def unreachable(*args, **kwargs):
+        raise requests.ConnectionError("Test ohne Server")
+
+    monkeypatch.setattr(requests.Session, "request", unreachable)
     from spatial_analyzer.messkampagne import rew_erreichbar
 
     assert rew_erreichbar("http://localhost:1", timeout_s=0.5) is False
@@ -313,6 +351,7 @@ def test_pegelprobe_bei_geringem_snr_erst_stoerquellen_pruefen():
     rew, call = _fake_mit_liste()
     with RewWorkspace(call, warte_s=0) as ws:
         _klick(rew, 19.0)
+        ws.registriere_nutzermessungen(["m1"], "Test")  # wie messen() nach dem Messfenster
         b = sofortpruefung(ws, "m1", [])
     assert "Stoerquellen" in b.gruende[0] and "lauter stellen" not in b.gruende[0]
     assert "NICHT verstellen" in _rat_bei_fester_lautstaerke(b.gruende)[0]
@@ -330,7 +369,7 @@ def test_strg_c_ohne_traceback(monkeypatch, capsys):
 
 def test_strg_c_im_arbeitsbereich_setzt_zurueck_und_meldet_belegt():
     from spatial_analyzer.messkampagne import abbruch_meldung
-    rew = FakeRew()
+    rew = mit_schreibprofil_b154()
     rew.s["/measure/protection-options"]["dBSPLLimit"] = 85
     rew.s["/measure/level"] = {"value": -12.0, "unit": "dBFS"}
     vorher = rew.s["/audio/samplerate"]
@@ -459,7 +498,7 @@ def test_pegelfehler_trotz_richtiger_reihenfolge(schutz, messgrenze):
         sollzustand("A", "B", None, schutz_db=schutz, messgrenze_db=messgrenze)
 
 
-def test_rew_erreichbar_folgt_keiner_weiterleitung():
+def test_rew_erreichbar_folgt_keiner_weiterleitung(allow_test_server):
     """Zugriffsinventur 17.12.: ein 302 auf einen anderen Port darf keine zweite Anfrage ausloesen."""
     import http.server
     import threading
@@ -491,6 +530,7 @@ def test_rew_erreichbar_folgt_keiner_weiterleitung():
 
     quelle = http.server.HTTPServer(("127.0.0.1", 0), Umleitung)
     for srv in (ziel, quelle):
+        allow_test_server(srv)
         threading.Thread(target=srv.serve_forever, daemon=True).start()
     try:
         assert rew_erreichbar(f"http://127.0.0.1:{quelle.server_address[1]}", timeout_s=2.0) is False
@@ -499,3 +539,139 @@ def test_rew_erreichbar_folgt_keiner_weiterleitung():
         for srv in (ziel, quelle):
             srv.shutdown()
             srv.server_close()
+
+
+# --- Generalprobe 19.12.2026 an REW b156 (docs/belege/generalprobe_b156_20261219.json)
+
+def _rew_mit_eingangswahl():
+    # Der Vergleich während des Zurücksetzens erfordert einen vorherigen Schreibschritt.
+    rew = mit_schreibprofil_b154()
+    rew.s["/audio/input-cal"]["currentInputSelection"] = "Standardgerät Standardeingang"
+    rew.s["/measure/protection-options"]["dBSPLLimit"] = 85
+    rew.s["/measure/level"] = {"value": -12.0, "unit": "dBFS"}
+    return rew
+
+
+def test_gp1_eingangswahl_des_menschen_ist_keine_fremde_voreinstellung():
+    rew = _rew_mit_eingangswahl()
+    ws = RewWorkspace(rew, warte_s=0)
+    with ws:
+        vorbereiten(ws, sollzustand("Lautsprecher A", "Mic X", None, schutz_db=85, messgrenze_db=110),
+                    eingabe=lambda _: "", ausgabe=lambda _: None, max_versuche=1)
+        # Mensch waehlt in REW das Eingabegeraet: REW spiegelt das in /audio/input-cal
+        rew.s["/audio/input-cal"]["currentInputSelection"] = "Microphone Array MICROPHONE (Hauptlautstärke)"
+        ws._pruefe_einstellungen()  # kein Stopp mitten im Abend
+    ende = next(e for e in ws.protokoll if e["schritt"] == "ende")
+    assert not any("Voreinstellungen" in str(f) for f in ende.get("fehler", []))
+
+
+def test_gp1_kalibrierwechsel_bleibt_fremde_voreinstellung():
+    from spatial_analyzer.rew_workspace import RewSchreibstopp
+    rew = _rew_mit_eingangswahl()
+    ws = RewWorkspace(rew, warte_s=0)
+    with pytest.raises(RewSchreibstopp, match="input-cal"):
+        with ws:
+            vorbereiten(ws, sollzustand("Lautsprecher A", "Mic X", None, schutz_db=85, messgrenze_db=110),
+                        eingabe=lambda _: "", ausgabe=lambda _: None, max_versuche=1)
+            rew.s["/audio/input-cal"]["calDataAllInputs"] = {"calFilePath": "C:/fremd.txt"}
+            ws._pruefe_einstellungen()
+
+
+@pytest.mark.parametrize("fehler,erwartet", [
+    (KeyboardInterrupt(), "Strg+C"),
+    (__import__("spatial_analyzer.rew_client", fromlist=["RewApiError"]).RewApiError(
+        "GET /version fehlgeschlagen: HTTPConnectionPool(host='localhost', port=4735): Read timed out. (read timeout=60.0)"),
+     "RewApiError"),
+])
+def test_gp2_gp3_teilbericht_und_verstaendliche_meldung(monkeypatch, tmp_path, capsys, fehler, erwartet):
+    import json
+
+    from spatial_analyzer import messkampagne as mk
+    rew = _rew_mit_eingangswahl()
+    monkeypatch.setattr(mk, "warte_auf_rew", lambda *a, **k: True)
+    monkeypatch.setattr(mk, "fenster_anordnen", lambda *a, **k: True)
+    monkeypatch.setattr(mk, "fenster_nach_vorne", lambda *a, **k: None)
+    monkeypatch.setattr(mk, "RewWorkspace", lambda transport: RewWorkspace(rew, warte_s=0))
+
+    def bricht_ab(ws, punkte, **kw):
+        raise fehler
+    monkeypatch.setattr(mk, "vorbereiten", bricht_ab)
+    code = mk.main(["--ausgang", "A", "--eingang", "B", "--schutz-db", "85", "--messgrenze-db", "110",
+                    "--berichtordner", str(tmp_path)])
+    out = capsys.readouterr().out
+    berichte = list(tmp_path.glob("kampagne_*.json"))
+    assert len(berichte) == 1 and "Teilbericht (0 von 3 Positionen)" in out
+    assert erwartet in json.loads(berichte[0].read_text(encoding="utf-8"))["abgebrochen"]
+    if isinstance(fehler, KeyboardInterrupt):
+        assert code == 130
+    else:
+        assert code == 2 and "REW antwortet nicht" in out and "Read timed out" in out
+
+
+# --- Astra-Review PR #265 (R1/R2)
+
+def _main_mit_fake(monkeypatch, rew, *extra):
+    from spatial_analyzer import messkampagne as mk
+    monkeypatch.setattr(mk, "warte_auf_rew", lambda *a, **k: True)
+    monkeypatch.setattr(mk, "fenster_anordnen", lambda *a, **k: True)
+    monkeypatch.setattr(mk, "fenster_nach_vorne", lambda *a, **k: None)
+    monkeypatch.setattr(mk, "RewWorkspace", lambda transport: RewWorkspace(rew, warte_s=0))
+    return mk.main(["--ausgang", "A", "--eingang", "B", "--schutz-db", "85", "--messgrenze-db", "110", *extra])
+
+
+@pytest.mark.parametrize("abbruch", ["strg_c", "stopp"])
+def test_r1_jbl_bericht_wird_nach_abbruch_nicht_ueberschrieben(monkeypatch, tmp_path, abbruch):
+    import json
+
+    from spatial_analyzer import messkampagne as mk
+    from spatial_analyzer.rew_workspace import RewSchreibstopp
+    monkeypatch.setattr(mk, "sollzustand", lambda *a, **k: [])
+    monkeypatch.setattr(mk, "vorbereiten", lambda ws, punkte, **k: mk.Vorbereitung())
+    monkeypatch.setattr(mk, "windows_checkliste", lambda ws, **k: None)
+    aufrufe = []
+
+    def messen(ws, checks, ansage, **kw):
+        aufrufe.append(kw["kurzname"])
+        if len(aufrufe) == 1:
+            return mk.Messbefund("u1", "V01", "gut", [], {"signalToNoisedB": 40.0})
+        if abbruch == "strg_c":
+            raise KeyboardInterrupt
+        raise RewSchreibstopp("REW-Schreibstopp bei Sicherung: Test")
+    monkeypatch.setattr(mk, "messen", messen)
+    code = _main_mit_fake(monkeypatch, _rew_mit_eingangswahl(), "--jbl-vorabtest", "--berichtordner", str(tmp_path))
+    assert code == (130 if abbruch == "strg_c" else 2)
+    berichte = list(tmp_path.glob("kampagne_*.json"))
+    assert len(berichte) == 1
+    bericht = json.loads(berichte[0].read_text(encoding="utf-8"))
+    schritt, (variante, _ende, _laenge) = next(iter(mk.SWEEP_TEST.items()))
+    assert bericht["profil"] == "JBL-Vorabtest" and "abgebrochen" not in bericht
+    assert [(m["schritt"], m["variante"], m["urteil"]) for m in bericht["messungen"]] == [(schritt, variante, "gut")]
+
+
+def test_r2_zeitablauf_hinter_schreibstopp_wird_erkannt(monkeypatch, tmp_path, capsys):
+    from spatial_analyzer import messkampagne as mk
+    from spatial_analyzer.rew_client import RewApiError
+    from spatial_analyzer.rew_workspace import RewSchreibstopp
+
+    def bricht_ab(ws, punkte, **kw):
+        try:
+            raise RewApiError("GET /measurements/x/frequency-response fehlgeschlagen: Read timed out.")
+        except RewApiError:
+            raise RewSchreibstopp("REW-Schreibstopp bei Sicherung: Messungen nicht lesbar") from None
+    monkeypatch.setattr(mk, "vorbereiten", bricht_ab)
+    assert _main_mit_fake(monkeypatch, _rew_mit_eingangswahl(), "--berichtordner", str(tmp_path)) == 2
+    out = capsys.readouterr().out
+    assert "REW antwortet nicht" in out and "Teilbericht (0 von 3" in out
+
+
+def test_r2_zeitablauf_vor_versionsabruf_ohne_teilbericht_behauptung(monkeypatch, tmp_path, capsys):
+    from spatial_analyzer.rew_client import RewApiError
+
+    class Haengt(FakeRew):
+        def __call__(self, method, path, body):
+            if path == "/version":
+                raise RewApiError("GET /version fehlgeschlagen: Read timed out. (read timeout=60.0)")
+            return super().__call__(method, path, body)
+    assert _main_mit_fake(monkeypatch, Haengt(), "--berichtordner", str(tmp_path)) == 2
+    out = capsys.readouterr().out
+    assert "REW antwortet nicht" in out and "Teilbericht" not in out and not list(tmp_path.iterdir())

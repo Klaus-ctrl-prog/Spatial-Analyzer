@@ -1,10 +1,16 @@
 import base64
+import json
+from pathlib import Path
 
 import numpy as np
 import pytest
 
+from spatial_analyzer.rew_client import RewOhneIR
 from spatial_analyzer.rew_workspace import RewStepError, RewWorkspace
 from spatial_analyzer.tool_profile import REW_PROFIL, ToolProfileError, load_profile
+
+BELEG = Path(__file__).parents[1] / "docs/belege/rew_rohdaten_b156_20261219.json"
+RMS = json.loads(BELEG.read_bytes())["rms_average"]
 
 
 class FakeRew:
@@ -19,6 +25,7 @@ class FakeRew:
             "/eq/default-target-level": 75,
         }
         self.ir = {}
+        self.fr = {}
         self.result = {}
         self.warnings, self.errors = [], []
         self.n = 1
@@ -52,26 +59,60 @@ class FakeRew:
             self.ir[f"u{self.n}"] = {"data": body["data"], "sampleRate": body["sampleRate"],
                                    "sampleInterval": 1 / body["sampleRate"], "startTime": body["startTime"]}
             return None
+        if method == "GET" and path.startswith("/measurements/") and path.split("/")[2] in self.fr:
+            uid = path.split("/")[2]
+            if path.endswith(("/impulse-response?normalised=false", "/ir-windows")):
+                # b156 rms_average.ohne_ir, beide Endpunkte nach dem HTTP-Transport.
+                index, meta = next((i, m) for i, m in self.messungen.items() if m["uuid"] == uid)
+                raise RewOhneIR(
+                    f"HTTP 400: {meta['title']} at index {index} uuid {uid} does not have an impulse response"
+                )
+            if path.endswith("/frequency-response?smoothing=None"):
+                return self.fr[uid]
         if method == "GET" and path.endswith("/impulse-response?normalised=false"):
-            return self.ir[path.split("/")[2]]
+            # BELEG: ir_rueckweg, Einheit "percent", Werte float32(h) * 100.
+            ir = self.ir[path.split("/")[2]]
+            h = np.frombuffer(base64.b64decode(ir["data"]), ">f4")
+            return {**ir, "unit": "percent",
+                    "data": base64.b64encode((h * np.float32(100)).astype(">f4").tobytes()).decode()}
         if method == "DELETE":
             uuid = path.rsplit("/", 1)[1]
             self.messungen = {k: v for k, v in self.messungen.items() if v["uuid"] != uuid}
             return None
-        if path == "/measurements/process-measurements":
+        if method == "POST" and path == "/measurements/process-measurements":
+            assert body["processName"] == "RMS average"
             self.n += 1
-            self.messungen[str(self.n)] = {"uuid": f"u{self.n}", "title": body["processName"]}
-            self.result = {"processName": f"{body['processName']} ID 17", "message": "Completed",
-                           "results": {str(self.n): {}}}
-            return {"message": "Started ID 17"}
+            # b156 rms_average: Prozess und Raster aus dem Mitschnitt. Die Pegel
+            # dienen nur der Identitätsprüfung, keine Simulation der Mittelung.
+            uid = f"u{self.n}"
+            start, step, count = RMS["vergleich"]["mittel_raster"]
+            self.fr[uid] = {"startFreq": start, "freqStep": step, "smoothing": "None", "unit": "SPL",
+                            "magnitude": base64.b64encode(np.ones(count, ">f4").tobytes()).decode()}
+            entry = {**RMS["results"]["4"], "UUID": uid}
+            self.messungen[str(self.n)] = {"uuid": uid, "title": entry["New measurement"]}
+            self.result = {**RMS["process_result"], "results": {str(self.n): entry}}
+            return json.loads(RMS["post"][1])
         if method == "POST" and path.endswith("/command") and "/measurements/" in path:
-            if body["command"] == "Fehler":
+            if body["command"] == "Smooth" and getattr(self, "fehler_beim_glaetten", False):
                 self.errors.append({"title": "x", "message": "kaputt"})
             return None
         if method == "POST":
             wert = body
             if self.verfaelsche and isinstance(body, dict):
                 wert = {**body, "extra": 1, **{k: "falsch" for k in list(body)[:1]}}
+            if path.endswith("/ir-windows") and isinstance(wert, dict) and "rightWindowWidthms" in wert:
+                # Wie das echte REW (live b156, 19.12.2026): rechte Breite hoechstens bis zum
+                # letzten Sample, (n - 1) / fs - refTime (docs/belege/rew_rohdaten_b156_20261219.json).
+                ir = self.ir.get(path.split("/")[2])
+                if ir is not None:
+                    n = len(base64.b64decode(ir["data"])) // 4
+                    # REW_KONVENTIONEN, Fenster: Bezug auf ein ganzes Sample runden.
+                    fs = ir["sampleRate"]
+                    if "refTimems" in wert:
+                        sample = round(wert["refTimems"] * fs / 1000)
+                        wert = {**wert, "refTimems": sample * 1000 / fs}
+                    grenze = (n - 1) / fs * 1000 - wert.get("refTimems", 0.0)
+                    wert = {**wert, "rightWindowWidthms": min(wert["rightWindowWidthms"], grenze)}
             self.settings[path] = wert
             return None
         if method == "GET":
@@ -80,6 +121,32 @@ class FakeRew:
 
 
 H = np.r_[np.zeros(10), 1.0, 0.5, np.zeros(100)]
+
+
+@pytest.mark.parametrize("endpoint", ["impulse-response?normalised=false", "ir-windows"])
+def test_rms_ohne_ir_wie_b156(endpoint):
+    rew = FakeRew()
+    with RewWorkspace(rew, profil=_testprofil(), warte_s=0) as ws:
+        u = ws.import_ir("Sonde", H, 48000)
+        uid = ws.prozess(["fremd-1", u], "RMS average")
+        with pytest.raises(RewOhneIR) as error:
+            rew("GET", f"/measurements/{uid}/{endpoint}", None)
+        # Nach dem Umbenennen müssen Titel, aktueller Index und UUID zusammenpassen.
+        title = rew.messungen["3"]["title"]
+        assert str(error.value) == f"HTTP 400: {title} at index 3 uuid {uid} does not have an impulse response"
+        assert rew.result["results"]["3"] == {"New measurement": "RMS-Mittelwert 1", "UUID": uid}
+
+
+def test_fenster_rundet_referenz_vor_begrenzung():
+    rew = FakeRew()
+    with RewWorkspace(rew, profil=_testprofil()) as ws:
+        uid = ws.import_ir("Sonde", H, 48000)
+        path = f"/measurements/{uid}/ir-windows"
+        fenster = rew("GET", path, None)
+        rew("POST", path, {**fenster, "refTimems": 10.8 / 48, "rightWindowWidthms": 100})
+        gelesen = rew("GET", path, None)
+        assert gelesen["refTimems"] == pytest.approx(11 / 48)
+        assert gelesen["rightWindowWidthms"] == pytest.approx((len(H) - 1 - 11) / 48)
 
 
 def _testprofil():
@@ -125,12 +192,12 @@ def test_ruecklesen_weicht_ab():
 def test_neuer_rew_fehler_macht_schritt_ungueltig():
     rew = FakeRew()
     ws = RewWorkspace(rew, profil=_testprofil(), warte_s=0)
-    ws.profil.funktionen["minimum_phase_version"]["status"] = "belegt"  # nur fuer diesen Test
-    ws.profil.funktionen["minimum_phase_version"]["kennungen"] = ["mcmd:Fehler", "uuid:mcmd:Fehler"]
+    # Der Transport laesst auch mit Testprofil keine erfundenen Befehle durch.
+    rew.fehler_beim_glaetten = True
     with pytest.raises(RewStepError, match="REW meldet Fehler"):
         with ws:
             u = ws.import_ir("Sonde", H, 48000)
-            ws.messungsbefehl(u, "Fehler")
+            ws.messungsbefehl(u, "Smooth", {"smoothing": "1/6"})
 
 
 def test_unbelegte_funktion_abgelehnt():
@@ -189,7 +256,7 @@ def test_eigene_messungen_tragen_kennung_auch_abgeleitete():
         m = ws.prozess([u], "RMS average")
         titel = {x["uuid"]: x["title"] for x in rew.messungen.values()}
         assert titel[u] == "[SPATIAL T1] Sonde"
-        assert titel[m] == "[SPATIAL T1] RMS average"
+        assert titel[m] == "[SPATIAL T1] RMS-Mittelwert 1"
         assert titel["fremd-1"] == "Nutzer"
 
 
@@ -305,7 +372,7 @@ def test_ableitung_ohne_eindeutige_zuordnung(abweichung):
             if abweichung == "alt":
                 rew.result["processName"] = "RMS average ID 16"
             elif abweichung == "fremder_prozess":
-                rew.result["processName"] = "Anderer Prozess ID 17"
+                rew.result["processName"] = RMS["process_result"]["processName"].replace("RMS average", "Anderer Prozess")
             elif abweichung == "mehrere":
                 rew.result["results"]["3"] = {}
             else:
@@ -536,8 +603,90 @@ def test_import_ohne_identitaet_keine_folgeschritte(fehler):
                 rew.errors.append({"message": "IR-Abruf fehlgeschlagen"})
         return antwort
 
-    with RewWorkspace(transport, profil=_testprofil()) as ws:
-        with pytest.raises(RewStepError):
-            ws.import_ir("Sonde", H, 48000)
-        assert not ws.eigene
+    # Die Messung liegt schon in REW: nie loeschen, am Ende als unzugeordnet melden (Befund Astra 19.12.).
+    with pytest.raises(RewStepError, match="ohne eindeutige Zuordnung"):
+        with RewWorkspace(transport, profil=_testprofil()) as ws:
+            with pytest.raises(RewStepError):
+                ws.import_ir("Sonde", H, 48000)
+            assert not ws.eigene
     assert [(m, p) for m, p in rew.aufrufe if m != "GET"] == [("POST", "/import/impulse-response-data")]
+
+
+# Befund 19.12. (extern): import_ir pruefte Eingaben nicht; bei fs=0 lag die IR schon in REW,
+# bevor pk / fs abbrach. Ungueltige Eingaben duerfen REW gar nicht erst erreichen.
+@pytest.mark.parametrize("h, fs", [
+    (np.array([]), 48000),
+    (np.zeros((2, 4)), 48000),
+    (np.array([0.0, np.nan, 1.0]), 48000),
+    (np.array([0.0, np.inf]), 48000),
+    (np.array([0.0, 1e39]), 48000),
+    (np.array(["1", "2"]), 48000),
+    (np.array([True, False]), 48000),
+    (np.array([0.0, 1.0]), 0),
+    (np.array([0.0, 1.0]), -48000),
+    (np.array([0.0, 1.0]), 48000.5),
+    (np.array([0.0, 1.0]), True),
+    (np.array([0.0, 1.0]), "48000"),
+    # Befund Astra 19.12. (2): nicht darstellbare Abtastrate und bool in gemischten Listen
+    ([0.0, 1.0], 10**400),
+    ([0.0, 1.0], 2**31),
+    ([True, 0.0], 48000),
+    ([0.0, np.bool_(False)], 48000),
+    (["1", 0.0], 48000),
+    ([0.0, 10**400], 48000),
+    ([[0.0, 1.0]], 48000),
+    ([], 48000),
+])
+def test_import_ir_ungueltige_eingabe_erreicht_rew_nicht(h, fs):
+    rew = FakeRew()
+    with RewWorkspace(rew, profil=_testprofil(), warte_s=0) as ws:
+        vorher = len(rew.aufrufe)
+        with pytest.raises(ValueError):
+            ws.import_ir("Sonde", h, fs)
+        assert rew.aufrufe[vorher:] == []
+    assert set(rew.messungen) == {"1"}
+
+
+@pytest.mark.parametrize("h", [[0.0, 1.0, 0.5], (0, 1, 0), np.array([0.0, 1.0], dtype=np.float32)])
+def test_import_ir_gueltige_liste_und_array(h):
+    rew = FakeRew()
+    with RewWorkspace(rew, profil=_testprofil(), warte_s=0) as ws:
+        assert ws.import_ir("Sonde", h, 48000) in ws.eigene
+
+
+@pytest.mark.parametrize("schritt", ["import", "prozess"])
+def test_timeout_nach_erfolgreicher_anlage_wird_gemeldet_nie_geloescht(schritt):
+    # Befund Astra 19.12.: REW legt die Messung an, die Antwort kommt aber nicht (Timeout).
+    rew = FakeRew()
+    ziel = "/import/impulse-response-data" if schritt == "import" else "/measurements/process-measurements"
+
+    def transport(m, p, v):
+        antwort = rew(m, p, v)
+        if m == "POST" and p == ziel and getattr(transport, "scharf", False):
+            raise TimeoutError("keine Antwort")
+        return antwort
+
+    ws = RewWorkspace(transport, profil=_testprofil(), warte_s=0)
+    with pytest.raises(RewStepError, match="ohne eindeutige Zuordnung") as info:
+        with ws:
+            if schritt == "prozess":
+                u = ws.import_ir("Sonde", H, 48000)
+            transport.scharf = True
+            with pytest.raises(TimeoutError):
+                if schritt == "import":
+                    ws.import_ir("Sonde", H, 48000)
+                else:
+                    ws.prozess([u], "RMS average")
+    neu = [x["uuid"] for x in rew.messungen.values() if x["uuid"] != "fremd-1"]
+    assert neu and all(n in str(info.value) for n in neu)  # gemeldet und in REW belassen
+    assert all(n in ws.unklar for n in neu)
+
+
+def test_start_bricht_bei_doppelter_uuid_ab():
+    # Live b156 (19.12.2026): dieselbe .mdat zweimal geladen ergibt gleiche UUIDs in REW.
+    rew = FakeRew()
+    rew.messungen["2"] = dict(rew.messungen["1"])
+    with pytest.raises(RewStepError, match="gleicher UUID"):
+        with RewWorkspace(rew, warte_s=0):
+            pass
+    assert not [a for a in rew.aufrufe if a[0] != "GET"]

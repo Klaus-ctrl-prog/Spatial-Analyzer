@@ -12,13 +12,14 @@ import csv
 import html
 import io
 import json
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 
 from spatial_analyzer.atomic_io import atomic_write_text
+from spatial_analyzer.bass_resonance import FitStartSensitivity
 from spatial_analyzer.eq_solver import EqProposal, ModeConfirmation, ModeFinding, NoHarmResult, NoHarmStatus
 from spatial_analyzer.sub_optimizer import SubOptimizerResult
 
@@ -62,6 +63,7 @@ class Report:
     measurement_summary: dict[str, Any] = field(default_factory=dict)
     mode_confirmations: list[ModeConfirmation] = field(default_factory=list)
     sub_optimizer_result: SubOptimizerResult | None = None
+    sub_phase_reliable: bool | None = None
     eq_proposals_l: list[EqProposal] = field(default_factory=list)
     eq_proposals_r: list[EqProposal] = field(default_factory=list)
     measurement_notes: list[MeasurementNote] = field(default_factory=list)
@@ -84,6 +86,8 @@ class Report:
     # Herkunftsangaben (Analyzer-Stand, Eingabe-Hash, REW-Metadaten aus dem
     # Import). Reine Dokumentation, beeinflusst keine Berechnung.
     provenance: dict[str, Any] | None = None
+    decay_reference_id: str | None = None
+    decay_fits: dict[str, dict[float, FitStartSensitivity]] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -116,6 +120,7 @@ class Report:
                 ),
                 "sub_optimizer": (
                     {
+                        "phase_reliable": self.sub_phase_reliable,
                         "best_gain_db": self.sub_optimizer_result.best_gain_db,
                         "best_delay_ms": self.sub_optimizer_result.best_delay_ms,
                         "best_polarity_deg": self.sub_optimizer_result.best_polarity_deg,
@@ -139,8 +144,12 @@ class Report:
                     + " "
                     + channel_scope_note(self.lr_sum_check)
                 ),
-                "befunde_l": [_finding_to_dict(f) for f in (self.bass_findings_l or [])],
-                "befunde_r": [_finding_to_dict(f) for f in (self.bass_findings_r or [])],
+                "abklingen_referenz": self.decay_reference_id,
+                "fit_start_hinweis": FIT_START_NOTE,
+                "befunde_l": [_finding_to_dict(f, self.decay_fits.get("l", {}).get(f.freq_hz))
+                              for f in (self.bass_findings_l or [])],
+                "befunde_r": [_finding_to_dict(f, self.decay_fits.get("r", {}).get(f.freq_hz))
+                              for f in (self.bass_findings_r or [])],
                 "raeumliche_abdeckung": self.spatial_coverage,
             },
             "empfehlungen": {
@@ -179,9 +188,11 @@ MODE_LABEL_NOTE = (
     "an einzelnen Positionen anders ausfallen. Etiketten: mode_candidate = raeumlich konsistenter "
     "Kandidat, der zusaetzlich innerhalb +-2 Hz einer axialen Mode aus den eingegebenen Raummassen "
     "liegt; das trifft auch zufaellig zu (Kontrollinstanz D4: etwa 14 % des Bands 30-200 Hz, "
-    "abhaengig von den Raummassen) und ist kein Nachweis; mode_candidate_unmodeled / "
-    "comb_filter_candidate / unclassified = Einordnung aus den Messdaten, kein Nachweis einer "
-    "Raummode. Abklingpruefung: hat kein Beweisgewicht; sie ergab in Pruefdaten fast nur ja oder "
+    "abhaengig von den Raummassen) und ist kein Nachweis einer Raummode. "
+    "mode_candidate_unmodeled = raeumlich konsistent ohne passende axiale Modellfrequenz. "
+    "spatially_inconsistent = raeumlich uneinheitlich. Aus dem Positionsanteil allein folgt "
+    "keine Ursache. Auch eine Raummode kann nur an wenigen Positionen sichtbar sein. "
+    "unclassified = nicht entscheidbar. Abklingpruefung: hat kein Beweisgewicht; sie ergab in Pruefdaten fast nur ja oder "
     "unbekannt, und auch ein nein widerlegt eine Mode nicht belastbar."
 )
 CHANNEL_ONLY_NOTE = (
@@ -214,7 +225,15 @@ def release_banner(result: NoHarmResult | None) -> tuple[str, str]:
     return "release-inconclusive", "UNGEPRUEFT / NICHT FREIGEGEBEN (INCONCLUSIVE): " + result.reason
 
 
-def _finding_to_dict(f: ModeFinding) -> dict[str, Any]:
+FIT_START_NOTE = (
+    "Abklingen ab Hüllkurvenmaximum an der Referenzposition. T60-Schätzungen in Sekunden "
+    "ab −5, −10 und −15 dB über jeweils 20 dB. S = |T(−5) − T(−15)| / T(−10). "
+    "Unter 10 % unauffällig, ab 10 % erhöht, ab 25 % Warnung. "
+    "Ein kleiner Wert belegt keine verlässliche Abklingzeit. Die Fits dienen nur der Diagnose."
+)
+
+
+def _finding_to_dict(f: ModeFinding, fit: FitStartSensitivity | None) -> dict[str, Any]:
     return {
         "freq_hz": f.freq_hz,
         "ueberhoehung_db": f.excess_db,
@@ -222,6 +241,7 @@ def _finding_to_dict(f: ModeFinding) -> dict[str, Any]:
         "decay_confirmed": f.decay_confirmed,
         "meets_cut_rules": f.meets_cut_rules,
         "abdeckung": f.abdeckung,
+        "fit_start": asdict(fit) if fit is not None else None,
         "meaning": f.meaning.value,
     }
 
@@ -294,18 +314,29 @@ def render_html(report: Report) -> str:
             f"{mode_rows(report.mode_confirmations_r)}</table>"
         )
 
-    def finding_rows(findings: list[ModeFinding] | None) -> str:
+    def fit_cell(fit: FitStartSensitivity | None) -> str:
+        if fit is None:
+            return "nicht beurteilbar (keine Referenz-IR)"
+        times = " / ".join("–" if t is None else f"{t:.3f}" for t in (fit.t5_s, fit.t10_s, fit.t15_s))
+        if fit.sensitivity is None:
+            return f"{times} s<br>nicht beurteilbar (Fit fehlt)"
+        label = {"UNAUFFAELLIG": "unauffällig", "ERHOEHT": "erhöht", "WARNUNG": "Warnung"}[fit.status]
+        return f"{times} s<br>S = {fit.sensitivity:.2%} ({label})"
+
+    def finding_rows(findings: list[ModeFinding] | None, channel: str) -> str:
         rows = []
         for f in findings or []:
             decay = "unbekannt" if f.decay_confirmed is None else ("ja" if f.decay_confirmed else "nein")
             rows.append(
                 f"<tr><td>{f.freq_hz:.1f} Hz</td><td>{f.excess_db:+.1f} dB</td><td>{e(f.classification)}</td>"
+                f"<td>{fit_cell(report.decay_fits.get(channel, {}).get(f.freq_hz))}</td>"
                 f"<td>{decay}</td><td>{'ja' if f.meets_cut_rules else 'nein'}</td><td>{e(f.abdeckung or '-')}</td></tr>"
             )
-        return "\n".join(rows) or "<tr><td colspan='6'><em>keine</em></td></tr>"
+        return "\n".join(rows) or "<tr><td colspan='7'><em>keine</em></td></tr>"
 
     bass_head = (
         "<tr><th>Frequenz</th><th>Ueberhoehung</th><th>Klassifikation</th>"
+        "<th>T60 ab −5 / −10 / −15 dB und Fit-Start-Sensitivität</th>"
         "<th>Abklingpruefung (ohne Beweisgewicht)</th><th>erfuellt Cut-Regeln</th><th>Raeumliche Abdeckung</th></tr>"
     )
     bass_html = (
@@ -316,8 +347,9 @@ def render_html(report: Report) -> str:
         if report.bass_eq_suspended
         else ""
     ) + (
-        f"<h3>L</h3><table>{bass_head}{finding_rows(report.bass_findings_l)}</table>"
-        f"<h3>R</h3><table>{bass_head}{finding_rows(report.bass_findings_r)}</table>"
+        f"<p>{e(FIT_START_NOTE)} Referenz: {e(report.decay_reference_id or 'unbekannt')}</p>"
+        f"<h3>L</h3><table>{bass_head}{finding_rows(report.bass_findings_l, 'l')}</table>"
+        f"<h3>R</h3><table>{bass_head}{finding_rows(report.bass_findings_r, 'r')}</table>"
     )
 
     def proposal_rows(proposals: list[EqProposal]) -> str:
@@ -345,6 +377,9 @@ def render_html(report: Report) -> str:
     absolute_level_html = (
         f"<p><strong>Hinweis Absolutpegel:</strong> {e(absolute_level_hint)}</p>" if absolute_level_hint else ""
     )
+
+    if sub is not None and report.sub_phase_reliable is False:
+        sub_html = "<p><strong>Sub-Kandidat nicht belastbar</strong></p>" + sub_html
 
     def measurement_note_rows() -> str:
         rows = []
