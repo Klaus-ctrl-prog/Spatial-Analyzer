@@ -290,7 +290,7 @@ RANG = {"Clipping": 0, "Aussetzer": 1, "Brummen": 2, "Klopfen": 3, "Rascheln": 3
 
 
 def main() -> None:
-    import soundfile as sf  # nur für den Dateiaufruf; keine Paket-Abhängigkeit (Review 20.12.)
+    import soundfile as sf  # nur für den Dateiaufruf (Abhängigkeit in pyproject.toml)
 
     ordner = Path(sys.argv[1])
     opt = {k: sys.argv[sys.argv.index(k) + 1] for k in ("--sweep", "--ruhe", "--out") if k in sys.argv}
