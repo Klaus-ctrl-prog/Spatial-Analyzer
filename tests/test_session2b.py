@@ -20,6 +20,7 @@ def test_cli_and_manifest(tmp_path, capsys, route):
     assert gs.main([*cli_args(path), "--signal-path", route, "--notes", "EQ-Testprofil"]) == 0
     out = capsys.readouterr().out
     assert "L+R-Kontrollsweep" in out and "NICHT separat absenken" in out
+    assert "L, R und L+R gemeinsam neu messen" in out
     assert "P08 und P09" in out and "Schutzgrenze" in out and "G4" in out
     assert "mit 'EXCL:'" not in out
     assert ("REW-Sweep-Datei" if route == "KEFplayer" else "ohne EXCL:") in out
@@ -51,6 +52,11 @@ def test_reject_incompatible_session(tmp_path, extra):
     with pytest.raises(SystemExit):
         gs.main([*cli_args(path), *extra])
     assert not path.exists()
+
+
+def test_block3_und_teil_b_nennen_dieselbe_neuversuchsregel():
+    hinweis = gs.aba_channel_hint(gs.SessionStep("P01", "LR", "B"))
+    assert hinweis is not None and gs._TRIPEL_NEUVERSUCH in hinweis
 
 
 def test_resume_starts_with_lr(tmp_path, monkeypatch):

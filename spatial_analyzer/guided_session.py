@@ -168,6 +168,10 @@ def _wohnzimmer_profile() -> SessionProfile:
 
 SESSION2B_PATHS = ("KEFplayer", "APO")
 
+# raum_akustik.md Rev. 52 (16.5), gilt fuer Block 3 und Session 2 Teil b.
+_TRIPEL_NEUVERSUCH = ("Neuversuch nur nach neuem Pegelplan und erneuter Schutzpruefung, "
+                      "dann L, R und L+R gemeinsam neu messen (Rev. 52).")
+
 
 def _session2b_profile() -> SessionProfile:
     return SessionProfile(
@@ -503,7 +507,7 @@ def aba_channel_hint(step: SessionStep) -> str | None:
         return (
             "L+R-Kontrollsweep: Testsignal auf L UND R gleichzeitig, gleicher Generatorpegel wie B_L/B_R "
             "(Rev. 49b), Mikrofon nicht bewegen. Bei drohender Ueberschreitung der Schutzgrenze: Sweep abbrechen, NICHT separat absenken - "
-            "L+R gilt dann als nicht bewertbar, im Notes-Feld vermerken (Rev. 49c)."
+            "L+R gilt dann als nicht bewertbar, im Notes-Feld vermerken (Rev. 49c). " + _TRIPEL_NEUVERSUCH
         )
     if step.channel == "R":
         return "Testsignal nur auf R, Mikrofon seit B_L nicht bewegt, gleicher Generatorpegel."
@@ -2915,7 +2919,7 @@ def run_guided_session(
                 if step.channel == "LR":
                     print_fn("L+R-Kontrollsweep nur an P01, beide Kanaele gleichzeitig. Mikrofon nicht bewegen. "
                              "Gleicher Pegel wie L und R. Bei drohender Ueberschreitung der Schutzgrenze "
-                             "abbrechen, NICHT separat absenken. L+R dann nicht bewertbar.")
+                             "abbrechen, NICHT separat absenken. L+R dann nicht bewertbar. " + _TRIPEL_NEUVERSUCH)
                 else:
                     print_fn(f"Testsignal nur auf {step.channel}. Mikrofon je Position bis zum Kanalwechsel "
                              "und fuer alle zugehoerigen Sweeps unveraendert lassen.")
