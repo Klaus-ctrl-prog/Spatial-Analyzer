@@ -105,7 +105,7 @@ class AudioBeobachtung:
         for name in ("Ruhe", "P01_L_1", "P01_L_2", "P01_L_3"):
             with Mitschnitt(quelle, self.ordner, name) as m:
                 if name == "Ruhe":
-                    time.sleep(10.2)
+                    time.sleep(11.0)  # Reserve fuer Geraetestart; geprueft werden >= 10 s
                 else:
                     time.sleep(REF_VOR)
                     fragen(f"{name} jetzt einmal manuell in REW messen, nach Sweep-Ende Enter, q pausiert > ")
