@@ -833,10 +833,16 @@ def run_pipeline(input_path: str | Path, output_dir: str | Path) -> Report:
     # Angabe der Eingabedatei, kein kryptographischer Nachweis.
     if do_no_harm.status is NoHarmStatus.SAFE:
         provenance_in = data.get("provenance")
-        import_status = provenance_in.get("import_status") if isinstance(provenance_in, dict) else None
+        prov = provenance_in if isinstance(provenance_in, dict) else {}
+        import_status = prov.get("import_status")
         reasons = [position_reason] if position_reason else []
-        if lr_sum_check and lr_sum_check["status"] == "NICHT_BESTANDEN":
-            reasons.append("L+R-Summenpruefung NICHT_BESTANDEN (#230)")
+        # #230: In Zustand B braucht K3 einen bestandenen Kontrollsweep an P01.
+        # Die Diagnose von L und R bleibt auch ohne bestaetigte Summe erhalten.
+        lr_status = lr_sum_check["status"] if lr_sum_check else "FEHLT"
+        if lr_status == "NICHT_BESTANDEN" or (
+            prov.get("aba_state") == "B" and lr_status != "BESTANDEN"
+        ):
+            reasons.append(f"L+R-Summenpruefung {lr_status} (#230)")
         if import_status != IMPORT_STATUS_VALID:
             reasons.append(
                 f"kein gueltiger Importnachweis (import_status "
@@ -844,7 +850,6 @@ def run_pipeline(input_path: str | Path, output_dir: str | Path) -> Report:
             )
         # #122: Nur eine vollstaendige, widerspruchsfreie Herkunftsangabe
         # kann die Vorhersage zur Anwendung freigeben, auch bei native_fr.
-        prov = provenance_in if isinstance(provenance_in, dict) else {}
         timing = prov.get("timing_qc")
         if not isinstance(timing, dict) or timing.get("status") != "OK":
             reasons.append("timing_qc.status nicht OK")
