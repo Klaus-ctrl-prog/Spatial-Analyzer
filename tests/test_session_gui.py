@@ -315,7 +315,8 @@ def test_close_waits_for_manifest_write(window, monkeypatch):
 
     monkeypatch.setattr(session.SessionManifest, "write", controlled)
     w.launch(dry=True)
-    until(w, writing.is_set)
+    # Slow Windows CI can take over 10 s to reach the first write (#300).
+    until(w, writing.is_set, timeout=30)
     closed = []
     with monkeypatch.context() as m:
         m.setattr(w.root, "destroy", lambda: closed.append(True))
