@@ -886,7 +886,9 @@ class TestResume:
         assert [e.status for e in first.entries] == ["skipped"]
 
         messages = []
-        _run(profile, client, path, tmp_path, ["q"], resume=first, messages=messages)
+        # Beim Fortsetzen meldet REW u1, obwohl noch kein Schritt gesichert ist.
+        _run(profile, client, path, tmp_path, ["w", "q"], resume=first, messages=messages)
+        assert any("(u1)" in m for m in messages)
         assert any("0 von 14 Schritten bereits abgeschlossen" in m for m in messages)
         assert any("=== P01_L ===" in m for m in messages)  # wird erneut angeboten
 

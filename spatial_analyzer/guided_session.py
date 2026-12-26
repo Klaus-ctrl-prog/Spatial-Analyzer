@@ -2925,11 +2925,21 @@ def _resume_stock(client: Any, manifest: SessionManifest, manifest_path: str | P
     show("Fortsetzung: Mikrofonposition, Lautstärke, Stopfen und Tür prüfen. "
          "Nach längerer Pause die angefangene Position neu messen.")
     done = [e for e in manifest.entries if e.status == "completed"]
+    saved = {e.uuid for e in done if e.uuid}
     while True:
         current = client.list_measurements()
         ids = {m.uuid for m in current}
         missing = sum(not e.uuid or e.uuid not in ids for e in done)
+        extra = [m for m in current if not m.uuid or m.uuid not in saved]
+        if extra:
+            show(f"{len(extra)} weitere Messung(en) in REW. Gehört eine davon zum nächsten Schritt?")
+            for m in extra:
+                title = "".join(c if c.isprintable() else " " for c in (m.title or "")).strip()
+                show(f"  • {title or '(ohne Titel)'} ({m.uuid})")
+            show("Bitte vor einer Wiederholung prüfen. Nichts wird übernommen oder gelöscht.")
         if not missing:
+            if extra and ask("w = bewusst weiter, sonst Pause > ").strip().lower() != "w":
+                raise SessionInterrupted
             return current
         show(f"{missing} abgeschlossene Messung(en) fehlen in REW. {Path(manifest_path).with_suffix('.mdat')} laden.")
         reply = ask("Enter = erneut prüfen, w = bewusst ohne fehlende Messungen weiter, q = Pause > ")
@@ -3436,6 +3446,7 @@ def run_guided_session(
         successor.resume_warnings.append(integrity.UNPROVEN)
         resume_manifest = successor
 
+    first_name = None
     if resume_manifest is not None:
         manifest = resume_manifest
         manifest._notes_dir = Path(notes_dir)
@@ -3468,7 +3479,6 @@ def run_guided_session(
         if remaining:
             first = remaining[0]
             first_name = build_measurement_name(profile, first.position_id, first.channel, first.aba_state)
-            print_fn(f"Fortsetzung bei: {first_name}")
         else:
             print_fn("Keine weiteren Schritte möglich." if len(plan) < total else
                      "Alle Schritte dieser Kampagne sind bereits abgeschlossen.")
@@ -3648,6 +3658,8 @@ def run_guided_session(
             stock = [] if dry_run else _plan_stock(client, manifest, manifest_path, resume_manifest is not None,
                                                    check_start or audio is not None, input_fn, print_fn)
         known_uuids.update(m.uuid for m in stock)
+        if first_name is not None:
+            print_fn(f"Fortsetzung bei: {first_name}")
         # Ausgangsstand der REW-Meldungen: nur danach neu auftretende werden gemeldet.
         seen_messages: set[str] | None = None if dry_run else read_rew_message_keys(client)
         choose_fn = None if dry_run else make_rew_selection_chooser(client, input_fn, print_fn)
