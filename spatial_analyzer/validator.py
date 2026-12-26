@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from spatial_analyzer.grid import valid_coarse_phase_fraction
+from spatial_analyzer.grid import source_step_reliable, valid_coarse_phase_fraction
 from spatial_analyzer.spatial_coverage import valid_position_m
 from spatial_analyzer.axial_diagnosis import validate_geometry
 
@@ -93,6 +93,13 @@ def _check_native_fr(prefix: str, channel: dict[str, Any]) -> list[ValidationIss
                 )
             )
     if "native_fr" not in channel:
+        if "source_median_step_hz" in channel and not source_step_reliable(channel["source_median_step_hz"]):
+            issues.append(
+                ValidationIssue(
+                    "warning", f"{prefix}.source_median_step_hz",
+                    "Für R160 ist ein ursprünglicher Punktabstand über 0 bis 0,75 Hz erforderlich (#183).",
+                )
+            )
         return issues
     nf = channel["native_fr"]
     path = f"{prefix}.native_fr"

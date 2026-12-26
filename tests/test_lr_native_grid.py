@@ -112,6 +112,38 @@ def test_linear_rew_grid_uses_r160_and_is_reliable():
     assert np.max(np.abs(20 * np.log10(np.abs(got[band]) / np.abs(truth[band])))) < 0.05
 
 
+@pytest.mark.parametrize("relative_ms", [0.35, 1.25])
+def test_sparse_linear_input_with_late_echoes_cannot_justify_safe(relative_ms):
+    """#183: even below 1% coarse phase energy the L+R error exceeds 0.5 dB."""
+    raw = 1.5 * np.arange(2, 13334)
+
+    def transfer(f, side):
+        offset = 0.0017 * side
+        echoes = ((0.085 + offset, 0.55), (0.132 + offset, -0.35))
+        return 10 ** (-3 * side / 20) * _h(f, 0.020 + relative_ms * side / 1000, echoes)
+
+    entries = {}
+    for side, label in enumerate(("l", "r")):
+        h = transfer(raw, side)
+        fr = {"freq_hz": raw, "spl_db": 20 * np.log10(np.abs(h)),
+              "phase_deg": np.angle(h, deg=True)}
+        entries[label] = _resample_channel(fr, label, True)
+        assert entries[label]["source_coarse_phase_fraction"] <= 0.01
+
+    joint = _build_joint_lr_data([{"id": "p1", **entries}])
+    f = joint.freq_hz
+    truth = transfer(f, 0) + transfer(f, 1)
+    actual = (to_complex(joint.l_spl_db[0], joint.l_phase_deg[0])
+              + to_complex(joint.r_spl_db[0], joint.r_phase_deg[0]))
+
+    def deviation(center):
+        mask = (f >= center * 2 ** (-1 / 12)) & (f <= center * 2 ** (1 / 12))
+        return abs(10 * np.log10(np.sum(abs(actual[mask])**2) / np.sum(abs(truth[mask])**2)))
+
+    assert max(deviation(center) for center in f[(f >= 1000) & (f <= 16000)]) > 0.5
+    assert not joint.resampling_reliable
+
+
 def test_coarse_source_without_native_is_flagged_unreliable():
     positions = _positions(9e-3, 11e-3)
     for ch in ("l", "r"):

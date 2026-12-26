@@ -81,8 +81,8 @@ from spatial_analyzer.eq_solver import (
 )
 from spatial_analyzer.exporters import export_kefplayer_json, export_rew_generic_eq_txt
 from spatial_analyzer.grid import (
-    coarse_phase_energy_fraction, interpolate_to_grid, is_log_equidistant, r160_grid,
-    valid_coarse_phase_fraction,
+    interpolate_to_grid, is_log_equidistant, r160_grid,
+    source_step_reliable, valid_coarse_phase_fraction,
 )
 from spatial_analyzer.lr_sum import compare_predicted_vs_measured, predict_complex_sum
 from spatial_analyzer.models import RoomModel
@@ -154,7 +154,7 @@ class JointLRData:
     native_grid: bool = False
     fallback_reason: str = ""
     # #175: True, wenn die Summe verlaesslich ist - natives Raster ODER R160 aus
-    # dichter Quelle (Energieanteil grober Rohphasenschritte <= MAX_COARSE_PHASE_FRACTION).
+    # dichter Quelle mit belegtem Punktabstand und Rohphasenanteil (#183).
     resampling_reliable: bool = True
 
 
@@ -234,27 +234,23 @@ def _interpolate_channel_to_common_grid(
 # Auch bei 0 % koennen ganze Phasenumlaeufe zwischen Stuetzstellen fehlen.
 # Der Anteil liefert keinen Freigabenachweis.
 MAX_COARSE_PHASE_FRACTION = 0.01
-# Ohne Importangabe wird das gelieferte Raster nur bewertet, wenn es dicht ist
-# (medianer Punktabstand < 1 Hz, z. B. FFT-Daten); sonst (z. B. alte JSONs mit
-# bereits auf R160 verfeinerter Phase) ist die Quelle unbekannt -> unzuverlaessig.
-MAX_MEDIAN_STEP_HZ_WITHOUT_SOURCE_INFO = 1.0
+SOURCE_GRID_HINT = (
+    "Quelle prüfen und neu importieren. Für R160 sind ein ursprünglicher medianer "
+    "Punktabstand bis 0,75 Hz und höchstens 1 % Energieanteil grober Phasenschritte nötig (#183)."
+)
 
 
 def _source_coarse_fraction(entry: dict[str, Any]) -> float:
-    """Energieanteil grober Rohphasenschritte eines Eintrags (inf = unbekannt)."""
-    if "source_coarse_phase_fraction" in entry:
-        frac = entry["source_coarse_phase_fraction"]
-        # Nur bei fehlender Angabe darf das gelieferte Raster als Ersatz dienen.
-        return float(frac) if valid_coarse_phase_fraction(frac) else float("inf")
-    try:
-        freq = np.asarray(entry["freq_hz"], dtype=np.float64)
-        if freq.size < 2 or not float(np.median(np.diff(freq))) < MAX_MEDIAN_STEP_HZ_WITHOUT_SOURCE_INFO:
-            return float("inf")
-        return coarse_phase_energy_fraction(
-            np.asarray(entry["spl_db"], dtype=np.float64), np.asarray(entry["phase_deg"], dtype=np.float64)
-        )
-    except (KeyError, TypeError, ValueError):
-        return float("inf")
+    """Ein nachträglich verdichtetes Raster kann die Rohphase nicht belegen."""
+    frac = entry.get("source_coarse_phase_fraction")
+    return float(frac) if valid_coarse_phase_fraction(frac) else float("inf")
+
+
+def _resampling_reliable(entry: dict[str, Any]) -> bool:
+    return (
+        source_step_reliable(entry.get("source_median_step_hz"))
+        and _source_coarse_fraction(entry) <= MAX_COARSE_PHASE_FRACTION
+    )
 
 
 def _common_native_grid(
@@ -406,7 +402,7 @@ def _build_joint_lr_data(positions: list[dict[str, Any]]) -> JointLRData:
         r_phase_deg=r_phase,
         fallback_reason=fallback_reason,
         resampling_reliable=all(
-            _source_coarse_fraction(e) <= MAX_COARSE_PHASE_FRACTION for e in l_entries + r_entries
+            _resampling_reliable(e) for e in l_entries + r_entries
         ),
     )
 
@@ -766,10 +762,9 @@ def run_pipeline(input_path: str | Path, output_dir: str | Path) -> Report:
         if not joint_lr.resampling_reliable:
             notes.append(
                 "Do-No-Harm: L+R-Summe aus auf R160 umgerasterten Kanaelen mit zu grobem oder "
-                "unbekanntem Quellraster (Energieanteil der Rohphasenschritte > 45 Grad "
-                f"unbekannt oder ueber {MAX_COARSE_PHASE_FRACTION:.0%}; "
+                "unbekanntem Quellraster (Punktabstand oder Rohphasenanteil zu hoch oder unbekannt, "
                 f"{joint_lr.fallback_reason or 'natives REW-Raster nicht verwendbar'}) - "
-                "oberhalb ~1 kHz rechnerisch ungesichert (#175)."
+                f"oberhalb ~1 kHz rechnerisch ungesichert (#175). {SOURCE_GRID_HINT}"
             )
         l_complex = to_complex(joint_lr.l_spl_db, joint_lr.l_phase_deg)
         r_complex = to_complex(joint_lr.r_spl_db, joint_lr.r_phase_deg)
@@ -935,14 +930,15 @@ def run_pipeline(input_path: str | Path, output_dir: str | Path) -> Report:
                         check_delay_range(sub_data.freq_hz, h_lr, h_sub, target_sum, sub_result)))
                 # #231: Der Sub-Pfad interpoliert alle drei Quellen, auch bei nativem L/R-Gate.
                 sub_phase_reliable = all(
-                    _source_coarse_fraction(pos[ch]) <= MAX_COARSE_PHASE_FRACTION
+                    _resampling_reliable(pos[ch])
                     for pos in positions for ch in ("l", "r", "sub")
                 )
                 if not sub_phase_reliable:
                     notes.append(
-                        "Sub-Kandidat nicht belastbar: Anteil grober Phasenschritte bei L/R/Sub "
-                        "ueber 1 % oder unbekannt. Kein Sub-Export. Ganze Umdrehungen (360 Grad) "
-                        "bleiben am groben Raster unsichtbar und brauchen einen unabhaengigen Zeitbezug."
+                        "Sub-Kandidat nicht belastbar. Punktabstand oder Rohphasenanteil bei L/R/Sub "
+                        "zu hoch oder unbekannt. Kein Sub-Export. Ganze Umdrehungen (360 Grad) "
+                        "bleiben am groben Raster unsichtbar und brauchen einen unabhaengigen Zeitbezug. "
+                        + SOURCE_GRID_HINT
                     )
                 if not SAXX_PHASE_PROPOSAL_ENABLED:
                     notes.append(SAXX_PHASE_SUSPENDED_NOTE)

@@ -50,7 +50,7 @@ def _synthetic_ir_with_slow_decay(fs=4000.0, n=8000, f0=60.0, true_tau_60db=1.0)
 
 
 def _synthetic_position(position_id, with_ir=False, ir_tau_60db=1.0):
-    freq = np.linspace(20.0, 2000.0, 400)
+    freq = np.arange(20.0, 2000.5, 0.5)
     spl = np.full_like(freq, 70.0)
     # Konsistenter Peak bei ~60 Hz (Lorentz-Form), an jeder Position vorhanden.
     spl += 8.0 / (1.0 + ((freq - 60.0) / 3.0) ** 2)
@@ -59,12 +59,12 @@ def _synthetic_position(position_id, with_ir=False, ir_tau_60db=1.0):
     # Phase konstant 0 Grad: Energieanteil grober Rohphasenschritte tatsaechlich 0 (G1:
     # ohne belegte Quellaufloesung gaebe es keine Freigabe).
     l_entry = {"freq_hz": freq.tolist(), "spl_db": spl.tolist(), "phase_deg": phase.tolist(),
-               "source_coarse_phase_fraction": 0.0}
+               "source_coarse_phase_fraction": 0.0, "source_median_step_hz": 0.5}
     if with_ir:
         l_entry["impulse_response"] = _synthetic_ir_with_slow_decay(true_tau_60db=ir_tau_60db)
 
     r_entry = {"freq_hz": freq.tolist(), "spl_db": spl.tolist(), "phase_deg": phase.tolist(),
-               "source_coarse_phase_fraction": 0.0}
+               "source_coarse_phase_fraction": 0.0, "source_median_step_hz": 0.5}
     return {"id": position_id, "l": l_entry, "r": r_entry}
 
 
@@ -79,7 +79,7 @@ def _write_synthetic_input(path, provenance=None):
 
 def _synthetic_position_with_sub(position_id):
     pos = _synthetic_position(position_id)
-    sub_freq = np.linspace(20.0, 2000.0, 400)
+    sub_freq = np.arange(20.0, 2000.5, 0.5)
     sub_spl = np.full_like(sub_freq, 65.0)
     sub_phase = np.zeros_like(sub_freq)
     pos["sub"] = {
@@ -89,6 +89,7 @@ def _synthetic_position_with_sub(position_id):
     # Quelle als unbekannt und der Sub-Kandidat als nicht belastbar.
     for ch in ("l", "r", "sub"):
         pos[ch]["source_coarse_phase_fraction"] = 0.0
+        pos[ch]["source_median_step_hz"] = 0.5
     return pos
 
 

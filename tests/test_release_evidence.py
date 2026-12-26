@@ -81,8 +81,9 @@ def test_positions(tmp_path, missing, no_phase, attenuation):
 
 
 @pytest.mark.parametrize("delay", [0.16, 0.20])
-@pytest.mark.parametrize("step", [0.25, 5.0])
-def test_sub_phase_sampling(tmp_path, monkeypatch, delay, step):
+@pytest.mark.parametrize("step,proved", [(0.25, True), (0.25, False), (5.0, True)])
+def test_sub_phase_sampling(tmp_path, monkeypatch, delay, step, proved):
+    from spatial_analyzer.grid import coarse_phase_energy_fraction
     from spatial_analyzer import pipeline
 
     monkeypatch.setattr(pipeline, "SAXX_PHASE_PROPOSAL_ENABLED", True)
@@ -90,10 +91,16 @@ def test_sub_phase_sampling(tmp_path, monkeypatch, delay, step):
     f = np.arange(20, 2000.01, step)
     for pos in data["positions"]:
         pos["sub"] = {"freq_hz": f.tolist(), "spl_db": [65.0] * len(f),
-                      "phase_deg": ((-360 * f * delay + 180) % 360 - 180).tolist()}
+                      "phase_deg": ((-360 * f * delay + 180) % 360 - 180).tolist(),
+                      "source_median_step_hz": step}
+        pos["sub"]["source_coarse_phase_fraction"] = coarse_phase_energy_fraction(
+            np.asarray(pos["sub"]["spl_db"]), np.asarray(pos["sub"]["phase_deg"])
+        )
+    if not proved:
+        del data["positions"][-1]["sub"]["source_median_step_hz"]
     data["provenance"] = valid_provenance(data["positions"])
     report = _check(tmp_path, data, True)
-    reliable = step < 1
+    reliable = step == 0.25 and proved
     assert report.sub_optimizer_result is not None
     assert (tmp_path / "out" / "filter_export_saxx.json").exists() is reliable
     assert report.sub_phase_reliable is reliable

@@ -403,7 +403,7 @@ def _resample_channel(fr: dict[str, Any], name: str, with_phase: bool) -> dict[s
         source_coarse = coarse_phase_energy_fraction(spl, raw_phase)
         # Natives Raster nur bei log-Raster mitliefern: dort ist die Summe an den
         # REW-Punkten exakt; lineare Raster (REW ohne ppo, ~60.000 Punkte) werden
-        # nicht nativ genutzt (HF-lastige Mittel) und sind dicht genug fuer R160.
+        # nicht nativ genutzt (HF-lastige Mittel). Quellabstand separat prüfen.
         if is_log_equidistant(freq):
             native_fr = {"freq_hz": freq.tolist(), "spl_db": spl.tolist(), "phase_deg": raw_phase.tolist()}
     channel: dict[str, Any] = {
@@ -413,6 +413,9 @@ def _resample_channel(fr: dict[str, Any], name: str, with_phase: bool) -> dict[s
     if phase is not None:
         channel["phase_deg"] = phase.tolist()
         channel["source_coarse_phase_fraction"] = source_coarse
+        # #183: Nur das ursprüngliche Frequenzraster belegt die Abtastung.
+        if freq.size >= 2:
+            channel["source_median_step_hz"] = float(np.median(np.diff(freq)))
     if native_fr is not None:
         channel["native_fr"] = native_fr
     return channel
