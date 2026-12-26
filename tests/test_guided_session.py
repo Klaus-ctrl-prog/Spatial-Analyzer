@@ -1810,6 +1810,15 @@ class TestSchemaValidation:
         assert not target.exists()
 
 
+def _write_session_fixture(path, data):
+    """Generate a consistent test session before exercising the independent resume checks."""
+    from spatial_analyzer.guided_session import write_integrity_sidecar
+
+    payload = json.dumps(data).encode()
+    path.write_bytes(payload)
+    write_integrity_sidecar(path, payload, data["run_id"], len(data["entries"]))
+
+
 class TestPaketBCorrections:
     def test_v2_with_null_timing_qc_is_read_error_and_not_redetermined_on_resume(self, tmp_path):
         # Befund F: `timing_qc: null` in Version 2 wird nicht mehr akzeptiert und beim
@@ -1833,7 +1842,7 @@ class TestPaketBCorrections:
         _run(PROFILES["wohnzimmer"], _scripted_client([[]]), path, tmp_path, ["q"])
         data = json.loads(path.read_text(encoding="utf-8"))
         data["operating_state"] = None
-        path.write_text(json.dumps(data), encoding="utf-8")
+        _write_session_fixture(path, data)
 
         loaded = load_manifest(path)
         assert not loaded.is_legacy and loaded.operating_state is None
@@ -1849,7 +1858,7 @@ class TestPaketBCorrections:
         data = json.loads(path.read_text(encoding="utf-8"))
         data["dry_run"] = True
         data["operating_state"] = None
-        path.write_text(json.dumps(data), encoding="utf-8")
+        _write_session_fixture(path, data)
 
         def closed(_):
             raise EOFError
@@ -1962,7 +1971,7 @@ class TestPaketBCorrections:
         _run(PROFILES["wohnzimmer"], _scripted_client([[]]), path, tmp_path, ["q"])
         data = json.loads(path.read_text(encoding="utf-8"))
         data["timing_qc"] = {"status": "OK", "reason": "von Hand eingetragen"}
-        path.write_text(json.dumps(data), encoding="utf-8")
+        _write_session_fixture(path, data)
 
         messages = []
         resumed = _run(PROFILES["wohnzimmer"], _scripted_client([[]]), path, tmp_path, ["q"],
