@@ -86,6 +86,7 @@ from spatial_analyzer.grid import (
 )
 from spatial_analyzer.lr_sum import compare_predicted_vs_measured, predict_complex_sum
 from spatial_analyzer.models import RoomModel
+from spatial_analyzer.position_report import position_report
 from spatial_analyzer.provenance import analyzer_build_info, file_sha256
 from spatial_analyzer.reporting import MeasurementNote, Report, write_frequency_table_csv
 from spatial_analyzer.filter_export import FilterExportError, build_filter_export, write_filter_export
@@ -622,7 +623,9 @@ def _finite_mean_or_none(values: Any) -> float | None:
     return float(finite.mean()) if finite.size else None
 
 
-def run_pipeline(input_path: str | Path, output_dir: str | Path) -> Report:
+def run_pipeline(
+    input_path: str | Path, output_dir: str | Path, *, expected_controls: tuple[str, ...] = (),
+) -> Report:
     data = json.loads(Path(input_path).read_text(encoding="utf-8"))
     from spatial_analyzer.validator import validate_input
 
@@ -752,10 +755,12 @@ def run_pipeline(input_path: str | Path, output_dir: str | Path) -> Report:
     # vormals hier verwendeten `l_data`/`r_data` sind je Kanal unabhaengig
     # aufgebaut und duerfen dafuer NICHT direkt kombiniert werden.
     positions_gate: list[str] = []
+    sum_reliable = False
     try:
         joint_lr = _build_joint_lr_data(positions)
     except ValueError as exc:
         do_no_harm = inconclusive_result(str(exc))
+        preview_check = do_no_harm
         notes.append(f"Do-No-Harm-Check uebersprungen: {exc} - Exporte UNGEPRUEFT / NICHT FREIGEGEBEN.")
     else:
         positions_gate = joint_lr.position_ids
@@ -772,6 +777,9 @@ def run_pipeline(input_path: str | Path, output_dir: str | Path) -> Report:
             joint_lr.freq_hz, joint_lr.position_ids, l_complex, r_complex, filters_l, filters_r,
             target_db=absolute_target_db(joint_lr.freq_hz, reference_level_db, target_config),
         )
+        # Preserve the per-band prediction even if subsequent checks block release.
+        preview_check = do_no_harm
+        sum_reliable = joint_lr.resampling_reliable
         if do_no_harm.status is NoHarmStatus.SAFE and not joint_lr.resampling_reliable:
             # Befund G1 (Freigabepruefung 17.12.2026, Entscheidung Projektleiter 18.12.2026):
             # Eine SAFE-Vorhersage aus einer L+R-Summe mit unzuverlaessiger oder unbekannter
@@ -971,7 +979,20 @@ def run_pipeline(input_path: str | Path, output_dir: str | Path) -> Report:
             dt = float(ir["sample_interval_s"])
             decay_fits[ch] = {f.freq_hz: fit_start_sensitivity(samples, dt, f.freq_hz) for f in findings}
 
+    provenance = data.get("provenance")
+    evidence = provenance if isinstance(provenance, dict) else {}
+    clock = evidence.get("timing_qc")
+    sum_reason = ""
+    if not sum_reliable:
+        sum_reason = "Quellraster für die Summe nicht belegt."
+    elif evidence.get("phase_imported") is not True or not isinstance(clock, dict) or clock.get("status") != "OK":
+        sum_reason = "Phase oder gemeinsamer Zeitbezug nicht belegt."
+    elif lr_sum_check and (lr_sum_check["status"] == "NICHT_BESTANDEN"
+                           or (evidence.get("aba_state") == "B" and lr_sum_check["status"] != "BESTANDEN")):
+        sum_reason = "Summenprüfung nicht bestanden oder offen."
+
     report = Report(
+        position_preview=position_report(positions, preview_check, sum_reason, expected_controls),
         generated_at=datetime.now(timezone.utc).isoformat(),
         room_dimensions_m=tuple(room_dims) if room_dims else None,
         measurement_summary={

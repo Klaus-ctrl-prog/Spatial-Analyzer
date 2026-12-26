@@ -91,6 +91,21 @@ Windows-Starterdatei (`start_analyzer.bat`), REW-Notes-Durchreichung mit
 Copy-Paste-Vorlage, Schema-Validierung (`--dry-run`) und
 A/B-Vergleichsmodus (`compare`).
 
+**Zielabweichung je Platz.** `report.html` zeigt unter dem Freigabestatus,
+wo die vorhergesagte Abweichung vom Ziel steigt oder fällt. Die aufklappbaren
+Tabellen vergleichen den RMS-Fehler in dB für L, R und die berechnete Summe
+je Prüfband. Positiv bedeutet weiter vom Ziel entfernt. In `report.json`
+stehen unter `modellannahmen.platzvorschau` auch die ungerundeten Werte,
+Anzahl und Grenzen der tatsächlich geprüften Punkte. Fehlende Belege
+ergeben eine Begründung und leere Werte. Die Freigaberegel bleibt gleich.
+
+Alle ins L/R-Mittel eingehenden Plätze gehören zum Entwurf. Der optionale
+Python-Aufruf `run_pipeline(eingang, ziel, expected_controls=("HO1", "HO2"))`
+weist fehlende unabhängige Vergleichspaare aus. Steht ein Kontrollplatz
+schon im Eingang, erscheint eine Warnung. Echte Nachmessungen gesondert
+vergleichen. Die Vorschau belegt weder Hörbarkeit noch die Wirkung des
+auf einem Gerät eingestellten Profils.
+
 Seit 2026-11-22 laeuft eine reine Haertungsphase ohne neue Funktionen bis
 reale Messdaten ab Fruehjahr 2027 vorliegen (siehe
 `docs/ROADMAP_2027.md` fuer den vollstaendigen Verlauf). Abgeschlossen:

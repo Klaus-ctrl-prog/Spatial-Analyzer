@@ -392,6 +392,20 @@ class NoHarmStatus(str, Enum):
 
 
 @dataclass(frozen=True)
+class BandError:
+    """RMS-Abstand zum Ziel auf den tatsächlich geprüften Gitterpunkten."""
+
+    position_id: str
+    output: str
+    band: str
+    before_db: float
+    after_db: float
+    points: int
+    first_hz: float
+    last_hz: float
+
+
+@dataclass(frozen=True)
 class NoHarmResult:
     """Ergebnis der Do-No-Harm-Pruefung.
 
@@ -417,6 +431,7 @@ class NoHarmResult:
     # Ausgang ("L", "R", "L+R") und Band ("20-150 Hz", ...) der groessten Positionszunahme.
     max_position_dev_increase_output: str | None = None
     max_position_dev_increase_band: str | None = None
+    band_errors: tuple[BandError, ...] = field(default=(), init=False, repr=False, compare=False)
     checked_scope: str = field(default=CHECKED_SCOPE_NONE, init=False)
     checked_filters_sha256: str | None = field(default=None, init=False)  # Digest der geprueften L/R-Filter
     # True nur, wenn validate_no_harm() mit den Standard-Toleranzen und
@@ -475,6 +490,8 @@ def _position_harm(
     target_db: np.ndarray,
     outputs: list[tuple[str, np.ndarray, np.ndarray, float]],
     position_ids: list[str],
+    *,
+    details: list[BandError] | None = None,
 ) -> tuple[float, str, str, str, np.ndarray] | None:
     """Groesste vorhergesagte Zunahme der RMS-Zielabweichung ueber Positionen, Ausgaenge und Baender.
 
@@ -501,8 +518,16 @@ def _position_harm(
                 continue
             covered.append(grid[ok])
             tt = t_grid[ok] + offset
-            inc = (np.sqrt(np.mean(np.square(sa[:, ok] - tt), axis=1))
-                   - np.sqrt(np.mean(np.square(sb[:, ok] - tt), axis=1)))
+            after = np.sqrt(np.mean(np.square(sa[:, ok] - tt), axis=1))
+            before = np.sqrt(np.mean(np.square(sb[:, ok] - tt), axis=1))
+            inc = after - before
+            if details is not None:
+                valid = covered[-1]
+                details.extend(
+                    BandError(str(pid), name, f"{lo:g}-{hi:g} Hz", float(b), float(a),
+                              len(valid), float(valid[0]), float(valid[-1]))
+                    for pid, b, a in zip(position_ids, before, after)
+                )
             i = int(np.argmax(inc))
             if best is None or inc[i] > best[0]:
                 best = (float(inc[i]), str(position_ids[i]), name, f"{lo:g}-{hi:g} Hz")
@@ -582,6 +607,7 @@ def validate_no_harm(
     max_local = float(delta[worst])
     max_local_hz = float(np.asarray(freq_hz, dtype=np.float64)[worst])
 
+    band_errors: list[BandError] = []
     dev_before = dev_after = None
     pos_harm: tuple[float, str, str, str, np.ndarray] | None = None
     if target_db is not None:
@@ -602,6 +628,7 @@ def validate_no_harm(
              ("R", preview.r_before_db, preview.r_after_db, 0.0),
              ("L+R", preview.lr_before_db, preview.lr_after_db, LR_SUM_TARGET_OFFSET_DB)],
             [str(p) for p in position_ids],
+            details=band_errors,
         )
         if pos_harm is None:
             return inconclusive_result("Positionspruefung: kein Pruefband von den Daten abgedeckt", n_positions)
@@ -647,6 +674,7 @@ def validate_no_harm(
         None if pos_harm is None else pos_harm[3],
     )
     # Frozen dataclass und init=False: Bindung nur hier, direkt nach dem Erzeugen (siehe Klassen-Docstring).
+    object.__setattr__(result, "band_errors", tuple(band_errors))
     object.__setattr__(result, "checked_scope", CHECKED_SCOPE_LEFT_RIGHT)
     object.__setattr__(result, "checked_filters_sha256", peaking_filters_digest(filters_l, filters_r))
     object.__setattr__(

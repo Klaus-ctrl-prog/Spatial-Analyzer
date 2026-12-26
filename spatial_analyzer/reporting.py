@@ -21,6 +21,7 @@ import numpy as np
 from spatial_analyzer.atomic_io import atomic_write_text
 from spatial_analyzer.bass_resonance import FitStartSensitivity
 from spatial_analyzer.eq_solver import EqProposal, ModeConfirmation, ModeFinding, NoHarmResult, NoHarmStatus
+from spatial_analyzer.position_report import position_html
 from spatial_analyzer.sub_optimizer import SubOptimizerResult
 
 
@@ -89,6 +90,7 @@ class Report:
     decay_reference_id: str | None = None
     decay_fits: dict[str, dict[float, FitStartSensitivity]] = field(default_factory=dict)
     axial_diagnosis: dict[str, Any] = field(default_factory=dict)
+    position_preview: list[dict[str, Any]] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -96,6 +98,7 @@ class Report:
             "room_dimensions_m": self.room_dimensions_m,
             "messwerte": self.measurement_summary,
             "modellannahmen": {
+                "platzvorschau": self.position_preview,
                 "mode_confirmations": [
                     {
                         "freq_hz": c.freq_hz,
@@ -507,6 +510,7 @@ Gewichtung, kein gemessener oder abgeleiteter Wert.</div>
 <h2>Freigabestatus der EQ-Vorschlaege</h2>
 <div class="{banner_class}">{e(banner_text)}</div>
 
+{position_html(report.position_preview)}
 <h2>Empfehlungen: EQ-Vorschlaege L</h2>
 <table>
 <tr><th>Typ</th><th>Fc</th><th>Gain</th><th>Q</th><th>Begruendung</th></tr>
