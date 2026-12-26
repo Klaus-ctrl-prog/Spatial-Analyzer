@@ -208,9 +208,12 @@ def test_audio_bereich_aus_plan_auch_beim_fortsetzen(tmp_path, monkeypatch, bloc
     def session(profile, **kwargs):
         protokoll.append(kwargs["audio"].sollbereich)
         assert kwargs["audio"].sweepbereich is None
-        m = gs.SessionManifest(profile.name, False, "Test", run_id="test", block=block,
-                               port_state=kwargs["port_state"], use_aba=kwargs["use_aba"],
-                               timing_qc=gs.determine_timing_qc(legacy=False).to_dict())
+        # Auch die Attrappe muss beim Fortsetzen das geladene Manifest verwenden.
+        m = kwargs["resume_manifest"] or gs.SessionManifest(
+            profile.name, False, "Test", run_id="test", block=block,
+            port_state=kwargs["port_state"], use_aba=kwargs["use_aba"],
+            timing_qc=gs.determine_timing_qc(legacy=False).to_dict(),
+        )
         m.write(path)
         return m
 

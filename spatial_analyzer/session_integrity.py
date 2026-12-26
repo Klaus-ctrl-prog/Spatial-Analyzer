@@ -1,4 +1,7 @@
-"""Two-phase integrity records for session manifests, under the session writer lock."""
+"""Two-phase integrity records for session manifests, under the session writer lock.
+
+See docs/SPECIFICATION.md, Wohnzimmer im Fenster (#284), for resume semantics.
+"""
 from __future__ import annotations
 
 import hashlib
