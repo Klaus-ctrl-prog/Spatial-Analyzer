@@ -97,7 +97,8 @@ from spatial_analyzer.session_audio import (
 )
 from spatial_analyzer.sweep_plan import SWEEP_TEST as _SWEEP_TEST
 from spatial_analyzer.sweep_plan import WOHNZIMMER_SWEEP_LAENGE
-from spatial_analyzer.atomic_io import atomic_write_text, replace_with_retry
+from spatial_analyzer import session_integrity as integrity
+from spatial_analyzer.atomic_io import atomic_write_text
 from spatial_analyzer.rew_client import (
     DEFAULT_BASE_URL,
     ReadOnlyRewClient,
@@ -1976,9 +1977,7 @@ def write_integrity_sidecar(manifest_path: Path, payload: bytes, run_id: str | N
         "written_at": _now_iso(),
     }
     side = integrity_sidecar_path(manifest_path)
-    tmp = side.with_name(side.name + ".tmp")
-    tmp.write_text(json.dumps(doc, indent=2), encoding="utf-8")
-    replace_with_retry(tmp, side)
+    atomic_write_text(side, json.dumps(doc, indent=2))
 
 
 @dataclass
@@ -2068,6 +2067,8 @@ class SessionManifest:
     resume_warnings: list[str] = field(default_factory=list)
     mic_calibration: dict[str, Any] | None = None
     start_checks: list[dict[str, Any]] = field(default_factory=list)
+    _loaded_sha: str | None = field(default=None, init=False, repr=False, compare=False)
+    _notes_dir: Path | None = field(default=None, init=False, repr=False, compare=False)
 
     @property
     def is_legacy(self) -> bool:
@@ -2103,30 +2104,40 @@ class SessionManifest:
             "entries": [e.to_dict() for e in self.entries],
         }
 
+    def check_previous(self, target: Path) -> dict[str, Any]:
+        previous = integrity.previous_record(
+            target, integrity_sidecar_path(target), self._loaded_sha, self.run_id, self._notes_dir
+        )
+        if previous.get("unproven") and integrity.UNPROVEN not in self.resume_warnings:
+            self.resume_warnings.append(integrity.UNPROVEN)
+        return previous
+
     def write(self, path: str | Path) -> None:
-        """Schreibt das Manifest atomar: zuerst in eine Temp-Datei im selben
-        Verzeichnis, dann per `Path.replace` (= `os.replace`, atomarer
-        Rename) an den Zielpfad - ein Absturz mitten im Schreiben hinterlaesst
-        damit nie eine halb geschriebene/korrupte `session_manifest.json`."""
+        """Die Begleitdatei belegt während des Wechsels beide möglichen Dateistände."""
         target = Path(path)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        tmp_path = target.with_name(target.name + ".tmp")
-        payload = json.dumps(self.to_dict(), indent=2, ensure_ascii=False).encode("utf-8")
+        side = integrity_sidecar_path(target)
         failed = target
         try:
-            tmp_path.write_bytes(payload)
-            replace_with_retry(tmp_path, target)
-            failed = integrity_sidecar_path(target)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            old = self.check_previous(target)
+            text = json.dumps({**self.to_dict(), "integrity_required": True}, indent=2, ensure_ascii=False)
+            payload = text.encode("utf-8")
+            failed = side
+            integrity.stage(target, side, old, payload, self.run_id, len(self.entries))
+            failed = target
+            atomic_write_text(target, text, newline="\n")
+            self._loaded_sha = integrity.checksum(payload)
+            failed = side
             write_integrity_sidecar(target, payload, self.run_id, len(self.entries))
-        except PermissionError as exc:
-            raise session_save_error(target, failed) from exc
+        except OSError as exc:
+            raise session_save_error(target, failed, exc) from exc
 
 
 class SessionSaveError(PermissionError):
-    """Dauerhafte Dateisperre nach den Wiederholungen (#273)."""
+    """Schreibfehler bei Notiz, Manifest oder Begleitdatei."""
 
 
-def session_save_error(target: Path, failed: Path) -> SessionSaveError:
+def session_save_error(target: Path, failed: Path, cause: OSError | None = None) -> SessionSaveError:
     try:
         entries = json.loads(target.read_bytes())["entries"]
         last = next((e["measurement_name"] for e in reversed(entries)
@@ -2135,11 +2146,17 @@ def session_save_error(target: Path, failed: Path) -> SessionSaveError:
     except (ValueError, OSError, KeyError, TypeError, AttributeError):
         last = "nicht feststellbar"
         resume = "Kein lesbares Manifest. Dateien sichern und vor dem Neustart prüfen."
-    detail = ("Manifest gespeichert, Integritätsnachweis fehlt oder ist veraltet."
-              if failed == integrity_sidecar_path(target) else "Letzten Sweep nach dem Fortsetzen prüfen.")
+    detail = ("Integritätsnachweis prüfen." if failed == integrity_sidecar_path(target)
+              else "Letzten Sweep nach dem Fortsetzen prüfen.")
+    if cause is None or isinstance(cause, PermissionError):
+        problem, action = "Datei gesperrt", "Sperre aufheben."
+    elif cause.errno == 28 or getattr(cause, "winerror", None) == 112:
+        problem, action = "Zu wenig Speicherplatz", "Speicherplatz freigeben."
+    else:
+        problem, action = f"Schreibfehler ({cause})", "Speicherort prüfen."
     return SessionSaveError(
-        f"Datei gesperrt: {failed}. {detail} Letzter im Manifest gespeicherter Schritt: {last}. "
-        f"In REW jetzt Save all. Sperre aufheben. {resume}"
+        f"{problem}: {failed}. {detail} Letzter im Manifest gespeicherter Schritt: {last}. "
+        f"In REW jetzt Save all. {action} {resume}"
     )
 
 
@@ -2442,7 +2459,8 @@ def load_manifest(path: str | Path) -> SessionManifest:
     geschriebenen Manifest) werden mit einem sinnvollen Default aufgefuellt:
     ein Eintrag ohne `status`-Feld stammt aus einer Version, die nur
     bestaetigte Schritte protokolliert hat, gilt also als "completed"."""
-    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    raw = Path(path).read_bytes()
+    data = json.loads(raw.decode("utf-8"))
     if not isinstance(data, dict):
         raise ManifestReadError("Manifest-Wurzel ist kein Objekt")
     version = data.get("manifest_version", LEGACY_MANIFEST_VERSION)
@@ -2484,7 +2502,7 @@ def load_manifest(path: str | Path) -> SessionManifest:
         )
         for e in data.get("entries", [])
     ]
-    return SessionManifest(
+    loaded = SessionManifest(
         profile=data["profile"],
         dry_run=data.get("dry_run"),
         created_at=data.get("created_at", _now_iso()),
@@ -2514,6 +2532,9 @@ def load_manifest(path: str | Path) -> SessionManifest:
         resume_events=data["resume_events"] if "resume_events" in data
         else ([] if version == LEGACY_MANIFEST_VERSION else [RESUME_EVENTS_UNKNOWN]),
     )
+    loaded._loaded_sha = integrity.checksum(raw)
+    # Reading historical files is always possible. Only resume/write may bless a new state.
+    return loaded
 
 
 def add_nachtrag(
@@ -3412,10 +3433,13 @@ def run_guided_session(
         )
         # Historische Eintraege werden unveraendert uebernommen (dieselben Objekte, nicht veraendert).
         successor.entries = list(resume_manifest.entries)
+        successor.resume_warnings.append(integrity.UNPROVEN)
         resume_manifest = successor
 
     if resume_manifest is not None:
         manifest = resume_manifest
+        manifest._notes_dir = Path(notes_dir)
+        manifest.check_previous(Path(manifest_path))
         if not dry_run:
             manifest.resume_events.append(_now_iso())
         manifest.use_aba = use_aba
@@ -3464,6 +3488,7 @@ def run_guided_session(
             timing_qc=determine_timing_qc(legacy=False).to_dict(),
         )
         completed_keys = set()
+    manifest._notes_dir = Path(notes_dir)
     if progress_fn:
         names = tuple(build_measurement_name(profile, s.position_id, s.channel, s.aba_state) for s in plan)
         progress_fn("plan", (names, str(manifest_path), manifest.block))
@@ -3955,9 +3980,10 @@ def run_guided_session(
                     else None,
                 )
                 try:
+                    manifest.check_previous(Path(manifest_path))
                     write_notes_sidecar(notes_dir, name, notes_text)
-                except PermissionError as exc:
-                    raise session_save_error(Path(manifest_path), Path(notes_dir) / f"{name}.txt") from exc
+                except OSError as exc:
+                    raise session_save_error(Path(manifest_path), Path(notes_dir) / f"{name}.txt", exc) from exc
 
                 uuid = id_result.new_measurements[0].uuid if id_result.status == "ok" else None
                 rew_write: str | None = "aus"
@@ -4171,7 +4197,7 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     try:
         return _main(argv)
-    except (SessionSaveError, OperatingStateError) as exc:
+    except (SessionSaveError, OperatingStateError, integrity.Conflict) as exc:
         print(exc)
         return 2
 
@@ -4198,6 +4224,8 @@ def _resume_for_start(parser: argparse.ArgumentParser, args: argparse.Namespace,
         check_resume_mode(manifest, args.dry_run)
     except ValueError as exc:
         parser.error(str(exc))
+    if not manifest.is_legacy:
+        manifest.check_previous(Path(args.resume))
     if _has_pending_audio(manifest) and (args.audio_sweep is None or args.audio_geraet is None):
         parser.error("Offenen Astra-Auftrag mit --audio-sweep und --audio-geraet abschließen.")
     return manifest

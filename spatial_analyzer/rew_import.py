@@ -209,8 +209,12 @@ def manifest_integrity(manifest_path: str | Path | None, manifest: dict[str, Any
     def result(status: str, reason: str) -> dict[str, str]:
         return {"status": status, "grund": reason, "grenze": INTEGRITY_LIMIT}
 
+    from spatial_analyzer.session_integrity import UNPROVEN
+
     if manifest_path is None:
         return result(INTEGRITY_UNPROVEN, "kein Manifestpfad (Pruefung nicht moeglich)")
+    if UNPROVEN in (manifest.get("resume_warnings") or []):
+        return result(INTEGRITY_UNPROVEN, UNPROVEN)
     path = Path(manifest_path)
     try:
         side = json.loads(integrity_sidecar_path(path).read_text(encoding="utf-8"))
