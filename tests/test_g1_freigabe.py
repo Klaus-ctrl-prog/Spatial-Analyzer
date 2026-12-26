@@ -23,6 +23,7 @@ def _data(fraction, coarse, import_status="GUELTIG", with_fraction=True):
     positions = []
     for pid in ("P01", "P02", "P03"):
         ch = {"freq_hz": f.tolist(), "spl_db": spl.tolist(), "phase_deg": phase.tolist()}
+        ch["source_median_step_hz"] = 0.5
         if with_fraction:
             ch["source_coarse_phase_fraction"] = fraction
         positions.append({"id": pid, "l": dict(ch), "r": dict(ch)})

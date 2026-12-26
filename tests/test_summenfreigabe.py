@@ -19,6 +19,7 @@ def _eingabe(zustand, fall):
         "freq_hz": f.tolist(),
         "spl_db": spl.tolist(),
         "phase_deg": np.zeros_like(f).tolist(),
+        "source_median_step_hz": 0.5,
         "source_coarse_phase_fraction": 0.0,
     }
     positionen = [

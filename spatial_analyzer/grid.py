@@ -135,6 +135,18 @@ def is_log_equidistant(freq_hz: np.ndarray, rtol: float = 1e-6) -> bool:
     return bool(np.allclose(ratios, ratios[0], rtol=rtol, atol=0.0))
 
 
+# #183: Arbeitsgrenze für die Interpolation, kein Genauigkeitsversprechen.
+MAX_SOURCE_MEDIAN_STEP_HZ = 0.75
+
+
+def source_step_reliable(value: object) -> bool:
+    """Nur ein belegter positiver Abstand im geprüften Bereich zählt."""
+    return (
+        isinstance(value, (int, float)) and not isinstance(value, bool)
+        and 0 < value <= MAX_SOURCE_MEDIAN_STEP_HZ
+    )
+
+
 def valid_coarse_phase_fraction(value: object) -> bool:
     """JSON-Zahl in [0, 1]. Vor float-Konvertierung auch grosse Integer abweisen."""
     return isinstance(value, (int, float)) and not isinstance(value, bool) and 0 <= value <= 1

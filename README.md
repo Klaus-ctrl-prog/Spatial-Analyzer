@@ -196,11 +196,25 @@ pip install -e ".[dev]"
 pytest
 ```
 
-### Subwoofer und Phasenraster (#231)
+### Frequenzraster bei L+R und Subwoofer (#175, #183, #231)
 
-Der Sub-Kandidat bleibt rein diagnostisch, wenn bei L, R oder Sub der Energieanteil
-grober Phasenschritte (> 45 Grad) unbekannt ist oder 1 % uebersteigt.
-Dann steht im Bericht `phase_reliable: false` und der Saxx-Export entfaellt.
+Bei einer komplexen L+R-Summe auf dem gemeinsamen nativen Raster bleiben die
+Messpunkte unverändert. Beim Umrastern auf R160 prüft die Pipeline für jeden
+beteiligten Kanal zwei Werte aus dem ursprünglichen Frequenzgang.
+
+- `source_median_step_hz` ist der Median der Frequenzabstände vor der
+  Interpolation. Er muss positiv sein und darf höchstens 0,75 Hz betragen.
+- `source_coarse_phase_fraction` ist der Energieanteil der Phasenschritte
+  über 45 Grad. Er darf höchstens 1 % betragen.
+
+Fehlt ein Wert, ist er ungültig oder überschreitet er die Grenze, bleibt die
+Diagnose möglich. Die interpolierte Summe kann dann keine Freigabe begründen.
+Alte Messungen aus der ursprünglichen Quelle neu importieren. Die Grenzen
+stammen aus synthetischen Vergleichen und garantieren keine Fehlerobergrenze.
+
+Für den Subwoofer werden L, R und Sub immer umgerastert. Ist eine dieser Quellen
+unbelegt, bleibt der Sub-Kandidat rein diagnostisch. Im Bericht steht dann
+`phase_reliable: false` und der Saxx-Export entfällt.
 Ganze Umdrehungen (360 Grad) zwischen zwei Stuetzstellen sind aus der gewickelten
 Phase allein nicht erkennbar. Ein unabhaengiger Zeitbezug bleibt erforderlich.
 

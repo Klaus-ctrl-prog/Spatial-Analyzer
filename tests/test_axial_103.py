@@ -131,7 +131,8 @@ def test_missing_frequency_support_and_distinct_equal_modes():
 
 def test_pipeline_reports_even_without_average_peak_and_keeps_gate(tmp_path):
     data = {"room_dimensions_m": [LENGTH, 4, 2.5], "positions": [_synthetic_position("sofa_mitte")]}
-    data["positions"][0]["l"]["spl_db"] = [70.0] * 400
+    left = data["positions"][0]["l"]
+    left["spl_db"] = [70.0] * len(left["freq_hz"])
     path = tmp_path / "data.json"
     path.write_text(json.dumps(data))
     old = pipeline.run_pipeline(path, tmp_path / "old").to_dict()

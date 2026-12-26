@@ -157,7 +157,7 @@ def test_pipeline_falls_back_with_reason_in_hint(tmp_path, monkeypatch, base_dat
 ])
 def test_invalid_fraction_never_falls_back_to_dense_grid(base_data, value):
     channel = {"freq_hz": [20, 20.5], "spl_db": [0, 0], "phase_deg": [0, 0]}
-    assert pipeline._source_coarse_fraction(channel) == 0.0  # fehlender Schluessel
+    assert pipeline._source_coarse_fraction(channel) == float("inf")  # Rohphase nicht belegt (#183)
     channel["source_coarse_phase_fraction"] = value
     assert pipeline._source_coarse_fraction(channel) == float("inf")
     data = copy.deepcopy(base_data)
@@ -169,12 +169,10 @@ def test_invalid_fraction_never_falls_back_to_dense_grid(base_data, value):
 @pytest.mark.parametrize("value, reliable", [
     (0, True), (0.01, True), (0.010001, False), (1, False), (-0.01, False),
 ])
-def test_fraction_on_r160_fallback(base_data, value, reliable):
-    positions = copy.deepcopy(base_data["positions"])
-    for pos in positions:
-        for ch in ("l", "r"):
-            del pos[ch]["native_fr"]
-            pos[ch]["source_coarse_phase_fraction"] = 0
+def test_fraction_on_r160_fallback(value, reliable):
+    f = np.arange(10.0, 4000.0, 0.5)
+    raw = {"freq_hz": f, "spl_db": np.full_like(f, 70.0), "phase_deg": np.zeros_like(f)}
+    positions = [{"id": "p", "l": _resample_channel(raw, "L", True), "r": _resample_channel(raw, "R", True)}]
     positions[-1]["r"]["source_coarse_phase_fraction"] = value
     joint = pipeline._build_joint_lr_data(positions)
     assert not joint.native_grid
