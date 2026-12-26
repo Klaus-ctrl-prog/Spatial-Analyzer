@@ -79,7 +79,12 @@ from spatial_analyzer.eq_solver import (
     propose_mode_cuts,
     validate_no_harm,
 )
-from spatial_analyzer.exporters import export_kefplayer_json, export_rew_generic_eq_txt
+from spatial_analyzer.exporters import (
+    auto_preamp_db,
+    export_kefplayer_json,
+    export_rew_generic_eq_txt,
+    rounded_export_filter,
+)
 from spatial_analyzer.grid import (
     interpolate_to_grid, is_log_equidistant, r160_grid,
     source_step_reliable, valid_coarse_phase_fraction,
@@ -746,6 +751,9 @@ def run_pipeline(
         excluded_freqs_hz=inconsistent_freqs_r,
     )
 
+    # #249: Vorschau, Pruefsumme und alle Stereo-Ausgaben brauchen dieselben Werte.
+    eq_proposals_l = [dataclasses.replace(p, filter=rounded_export_filter(p.filter)) for p in eq_proposals_l]
+    eq_proposals_r = [dataclasses.replace(p, filter=rounded_export_filter(p.filter)) for p in eq_proposals_r]
     filters_l = [p.filter for p in eq_proposals_l]
     filters_r = [p.filter for p in eq_proposals_r]
 
@@ -1090,15 +1098,16 @@ def run_pipeline(
     for filename, doc in filter_exports.items():
         write_filter_export(_pending(output_dir, filename), doc, overwrite=True)
         publish.append(filename)
-    export_rew_generic_eq_txt(
-        _pending(output_dir, "rew_eq_L.txt"), filters_l, header_comment=rew_header, enabled=blocked is None
-    )
-    export_rew_generic_eq_txt(
-        _pending(output_dir, "rew_eq_R.txt"), filters_r, header_comment=rew_header, enabled=blocked is None
-    )
+    # Eine gemeinsame Absenkung bewahrt auch bei einseitigem EQ die Kanalbalance.
+    preamp = auto_preamp_db(filters_l, filters_r)
+    for side, filters in (("L", filters_l), ("R", filters_r)):
+        export_rew_generic_eq_txt(
+            _pending(output_dir, f"rew_eq_{side}.txt"), filters, preamp_db=preamp,
+            header_comment=rew_header, enabled=blocked is None,
+        )
     export_kefplayer_json(
         _pending(output_dir, "kefplayer_profile.json"), filters_l, filters_r, name=profile_name,
-        blocked_reason=blocked,
+        preamp_db=preamp, blocked_reason=blocked,
     )
     publish += ["rew_eq_L.txt", "rew_eq_R.txt", "kefplayer_profile.json"]  # Profil zuletzt
 

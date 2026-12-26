@@ -47,7 +47,7 @@ from typing import Any
 from spatial_analyzer.atomic_io import publish_new_file
 
 from spatial_analyzer.biquad_preview import PeakingFilter
-from spatial_analyzer.exporters import auto_preamp_db
+from spatial_analyzer.exporters import auto_preamp_db, rounded_export_filter
 from spatial_analyzer.filter_export import SATELLITE_TARGETS, is_device_released, validate_filter_export
 
 _APO_TYPE_CODE = {"peq": "PK"}
@@ -64,8 +64,8 @@ def _rounded_filters(items: list[dict[str, Any]]) -> list[PeakingFilter]:
             raise ApoExportError(
                 f"Filtertyp {d['type']!r} ist im APO-Export nicht vorgesehen (Shelves: Abbildung auf APO nicht verifiziert)."
             )
-        out.append(PeakingFilter(d["type"], round(float(d["fc_hz"]), 2), round(float(d["gain_db"]), 2),
-                                 round(float(d["q"]), 3)))
+        f = PeakingFilter(d["type"], float(d["fc_hz"]), float(d["gain_db"]), float(d["q"]))
+        out.append(rounded_export_filter(f))
     return out
 
 
