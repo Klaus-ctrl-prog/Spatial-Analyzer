@@ -140,21 +140,42 @@ class CompareReport:
 
 
 def _read_frequency_table(path: Path) -> dict[str, np.ndarray]:
-    with path.open("r", newline="", encoding="utf-8") as fh:
-        reader = csv.reader(fh)
-        header = next(reader)
-        columns: dict[str, list[float]] = {name: [] for name in header}
-        for row in reader:
-            for name, value in zip(header, row):
-                columns[name].append(float("nan") if value == "" else float(value))
-    return {name: np.array(values, dtype=np.float64) for name, values in columns.items()}
+    try:
+        with path.open("r", newline="", encoding="utf-8-sig") as fh:
+            reader = csv.reader(fh, strict=True)
+            header = next(reader, [])
+            if (len(header) != len(set(header)) or "" in header
+                    or not {"freq_hz", "averaged_spl_db"}.issubset(header)):
+                raise ValueError("Spalten fehlen oder sind doppelt")
+            columns: dict[str, list[float]] = {name: [] for name in header}
+            for row in reader:
+                if len(row) != len(header):
+                    raise ValueError(f"Zeile {reader.line_num} hat die falsche Spaltenzahl")
+                for name, value in zip(header, row):
+                    columns[name].append(float("nan") if value == "" else float(value))
+    except (csv.Error, ValueError, OSError) as exc:
+        raise ValueError(f"Tabelle {path.name} nicht lesbar ({exc})") from exc
+    data = {name: np.array(values, dtype=np.float64) for name, values in columns.items()}
+    freq = data["freq_hz"]
+    if (len(freq) < 2 or not np.all(np.isfinite(freq)) or np.any(freq <= 0)
+            or np.any(np.diff(freq) <= 0) or not np.all(np.isfinite(data["averaged_spl_db"]))):
+        raise ValueError(f"Tabelle {path.name} braucht steigende Frequenzen und gültige Pegel")
+    return data
 
 
 def _load_report(output_dir: Path) -> dict[str, Any]:
     report_path = output_dir / "report.json"
     if not report_path.exists():
         raise FileNotFoundError(f"report.json nicht gefunden in {output_dir}")
-    return json.loads(report_path.read_text(encoding="utf-8"))
+    try:
+        report = json.loads(report_path.read_text(encoding="utf-8"))
+    except (ValueError, RecursionError) as exc:
+        raise ValueError(f"report.json nicht lesbar in {output_dir}") from exc
+    if not isinstance(report, dict) or not all(
+        isinstance(report.get(k), dict) for k in ("messwerte", "modellannahmen")
+    ):
+        raise ValueError(f"report.json ohne Messwerte oder Modellannahmen in {output_dir}")
+    return report
 
 
 def _compute_curve_delta(

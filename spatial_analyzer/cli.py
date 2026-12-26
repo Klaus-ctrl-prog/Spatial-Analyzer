@@ -397,7 +397,11 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.command == "compare":
-        compare_report = run_compare(args.before_dir, args.after_dir, args.output_dir)
+        try:
+            compare_report = run_compare(args.before_dir, args.after_dir, args.output_dir)
+        except (OSError, ValueError) as exc:
+            print(f"Vergleich abgebrochen. {exc}")
+            return 1
         print(f"Vergleichsbericht geschrieben nach: {args.output_dir}")
         for note in compare_report.notes:
             print(f"Hinweis: {note}")

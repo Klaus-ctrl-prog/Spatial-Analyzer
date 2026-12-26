@@ -94,6 +94,28 @@ def _synthetic_position_with_sub(position_id):
 
 
 class TestRunPipeline:
+    def test_partial_coverage_writes_only_measured_averages(self, tmp_path):
+        from spatial_analyzer.compare import _read_frequency_table
+
+        source = tmp_path / "input.json"
+        _write_synthetic_input(source)
+        data = json.loads(source.read_text(encoding="utf-8"))
+        # Different positions limit the two ends, separately for each channel.
+        for key in ("freq_hz", "spl_db", "phase_deg"):
+            for side, offset in (("l", 1), ("r", 3)):
+                data["positions"][1][side][key] = data["positions"][1][side][key][offset:]
+                data["positions"][2][side][key] = data["positions"][2][side][key][:-offset]
+        source.write_text(json.dumps(data), encoding="utf-8")
+        out = tmp_path / "out"
+        run_pipeline(source, out)
+
+        for side in ("l", "r"):
+            table = _read_frequency_table(out / f"frequency_table_{side}.csv")
+            frequencies = [pos[side]["freq_hz"] for pos in data["positions"]]
+            assert table["freq_hz"][0] >= max(freq[0] for freq in frequencies)
+            assert table["freq_hz"][-1] <= min(freq[-1] for freq in frequencies)
+            assert np.isfinite(table["averaged_spl_db"]).all()
+
     def test_produces_expected_output_files(self, tmp_path):
         input_path = tmp_path / "input.json"
         _write_synthetic_input(input_path)

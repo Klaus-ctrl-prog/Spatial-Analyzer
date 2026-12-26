@@ -33,6 +33,23 @@ def test_original_spacing_before_interpolation(step, ok):
     assert not joint.native_grid and joint.resampling_reliable is ok
 
 
+@pytest.mark.parametrize("steps,median,ok", [
+    ([0.5, 1.5, 0.5, 1.5, 0.5], 0.5, True),
+    ([1.0, 0.25, 1.0, 0.25, 1.0], 1.0, False),
+    ([0.25, 1.0, 0.5, 2.25], 0.75, True),
+])
+def test_irregular_source_uses_median_not_mean(steps, median, ok):
+    # Mittelwert und Median liegen auf verschiedenen Seiten der Freigabegrenze.
+    f = 20.0 + np.cumsum(np.r_[0.0, np.tile(steps, 101)])
+    assert bool(np.mean(np.diff(f)) <= 0.75) is not ok
+    entry = _resample_channel({
+        "freq_hz": f, "spl_db": np.zeros_like(f), "phase_deg": np.zeros_like(f),
+    }, "l", True)
+    assert entry["source_median_step_hz"] == median
+    joint = _build_joint_lr_data([{"id": "p", "l": entry, "r": entry}])
+    assert not joint.native_grid and joint.resampling_reliable is ok
+
+
 @pytest.mark.parametrize("value", [
     None, True, False, 0, -1, "0.5", [], {}, float("inf"), float("nan"), 10**400,
 ])

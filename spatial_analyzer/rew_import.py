@@ -203,7 +203,7 @@ def manifest_integrity(manifest_path: str | Path | None, manifest: dict[str, Any
 
     UNVERAENDERT: Begleitdatei gehoert zu dieser Session (run_id, Dateiname) und die
     Pruefsumme stimmt. VERAENDERT: Begleitdatei passt zur Session, Pruefsumme nicht.
-    NICHT_NACHWEISBAR: Begleitdatei fehlt, unlesbar oder gehoert zu einer anderen Session."""
+    NICHT_NACHWEISBAR: Nachweis fehlt, ist unlesbar, fremd oder nur vorlaeufig."""
     from spatial_analyzer.guided_session import integrity_sidecar_path
 
     def result(status: str, reason: str) -> dict[str, str]:
@@ -218,19 +218,37 @@ def manifest_integrity(manifest_path: str | Path | None, manifest: dict[str, Any
     path = Path(manifest_path)
     try:
         side = json.loads(integrity_sidecar_path(path).read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+    except (OSError, ValueError, RecursionError):
         return result(INTEGRITY_UNPROVEN, "Begleitdatei fehlt oder ist unlesbar")
     if not isinstance(side, dict):
         return result(INTEGRITY_UNPROVEN, "Begleitdatei ungueltig")
     run_id = manifest.get("run_id")
-    if not run_id or side.get("run_id") != run_id or side.get("manifest_name") != path.name:
-        return result(INTEGRITY_UNPROVEN, "Begleitdatei gehoert nicht zu dieser Session (run_id/Dateiname)")
     entries = manifest.get("entries")
-    if side.get("sha256") != file_sha256(path) or side.get("n_entries") != (
-        len(entries) if isinstance(entries, list) else None
-    ):
-        return result(INTEGRITY_CHANGED, "Manifest nach dem letzten Speichern durch die Session veraendert")
-    return result(INTEGRITY_UNCHANGED, "Pruefsumme und Session stimmen ueberein")
+    digest = file_sha256(path)
+    if not isinstance(run_id, str) or not run_id or not isinstance(entries, list) or not digest:
+        return result(INTEGRITY_UNPROVEN, "Session oder Manifest nicht pruefbar")
+    count = len(entries)
+
+    def matches(record: Any) -> bool:
+        return (
+            isinstance(record, dict) and record.get("run_id") == run_id
+            and record.get("manifest_name") == path.name and record.get("sha256") == digest
+            and type(record.get("n_entries")) is int and record["n_entries"] == count
+        )
+
+    # Before the manifest swap the final record still covers the current file.
+    # Afterwards only pending may match. Resume can finalize it, import never does.
+    if matches(side):
+        return result(INTEGRITY_UNCHANGED, "Pruefsumme und Session stimmen ueberein")
+    if matches(side.get("pending")):
+        return result(
+            INTEGRITY_UNPROVEN,
+            "Speichervorgang unterbrochen. Nur der vorlaeufige Nachweis passt. "
+            "Sitzung pruefen, fortsetzen, speichern und erneut importieren.",
+        )
+    if side.get("run_id") != run_id or side.get("manifest_name") != path.name:
+        return result(INTEGRITY_UNPROVEN, "Begleitdatei gehoert nicht zu dieser Session (run_id/Dateiname)")
+    return result(INTEGRITY_CHANGED, "Manifest nach dem letzten Speichern durch die Session veraendert")
 
 
 def _state_differences(name: str, values: list[Any]) -> list[str]:

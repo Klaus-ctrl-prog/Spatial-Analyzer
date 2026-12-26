@@ -82,9 +82,12 @@ class Room:
         data = json.loads(path.read_text(encoding="utf-8-sig"))
         if not isinstance(data, dict):
             raise ValueError("Raum.json")
-        dimensions = _vector(data["dimensions_cm"], 3)
-        offsets = {k: _vector(data["offsets_cm"][k], 2) for k in DERIVED}
-        low = _vector([data["low_height_cm"]], 1)[0]
+        positions = data.get("offsets_cm")
+        if not isinstance(positions, dict) or any(k not in positions for k in DERIVED):
+            raise ValueError("Raum.json braucht die Abstände der abgeleiteten Plätze.")
+        dimensions = _vector(data.get("dimensions_cm"), 3)
+        offsets = {k: _vector(positions[k], 2) for k in DERIVED}
+        low = _vector([data.get("low_height_cm")], 1)[0]
         if min(dimensions) <= 0 or not 0 < low < dimensions[2]:
             raise ValueError("cm")
         return cls(dict(zip("xyh", dimensions)), offsets, low)
