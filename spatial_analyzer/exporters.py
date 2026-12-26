@@ -56,6 +56,13 @@ def filter_to_kefplayer_dict(f: PeakingFilter) -> dict:
     return d
 
 
+def rounded_export_filter(f: PeakingFilter) -> PeakingFilter:
+    """Gemeinsames Raster fuer REW, KEFplayer und APO (#249)."""
+    return PeakingFilter(
+        f.type, round(float(f.fc), 2), round(float(f.gain_db), 2), round(float(f.q), 3)
+    )
+
+
 def auto_preamp_db(
     filters_l: list[PeakingFilter], filters_r: list[PeakingFilter], fs: float = DEFAULT_FS_HZ
 ) -> float:
