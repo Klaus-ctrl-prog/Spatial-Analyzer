@@ -1812,8 +1812,7 @@ def check_rew_metadata(raw: dict[str, Any] | None, *, confirmed_mic: bool = Fals
         # Nur der Dateiname wird geprueft und ausgegeben (kein Pfad im Manifest/Log).
         # Erkannt wird UMIK-1 (nicht UMIK-2, nicht UMIK-10) oder der von
         # miniDSP vergebene Dateiname aus der Seriennummer (z. B.
-        # "7029991_90deg.txt", belegt an der echten Kalibrierdatei des
-        # Projekts). Das Modell ist aus der Seriennummer allein nicht
+        # "7000000_90deg.txt"). Das Modell ist aus der Seriennummer allein nicht
         # ableitbar (auch andere miniDSP-Modelle haben 7-stellige
         # Seriennummern); ein ausdruecklich anderes UMIK-Modell im Namen
         # wird als widerspruechlich gemeldet.

@@ -1333,16 +1333,16 @@ class TestRewMetadataCheck:
         assert {(f.field, f.problem) for f in findings} == {("sampleRate", "fehlend"), ("micCalPath", "fehlend")}
         assert raw == {}  # nichts ergaenzt
 
-    @pytest.mark.parametrize("name", ["7029991_90deg.txt", "702-9991_90deg.txt", r"C:\Users\x\7029991_90deg.txt"])
+    @pytest.mark.parametrize("name", ["7000000_90deg.txt", "700-0000_90deg.txt", r"C:\Users\x\7000000_90deg.txt"])
     def test_minidsp_serial_file_name_is_accepted(self, name):
         # Echte UMIK-1-Kalibrierdateien heissen nach der Seriennummer (Audit 01.12.2026).
         assert check_rew_metadata({"sampleRate": 48000.0, "micCalPath": name}) == []
 
     def test_serial_file_name_without_90_degree_is_contradictory(self):
-        findings = check_rew_metadata({"sampleRate": 48000.0, "micCalPath": "7029991.txt"})
+        findings = check_rew_metadata({"sampleRate": 48000.0, "micCalPath": "7000000.txt"})
         assert [(f.field, f.problem) for f in findings] == [("micCalPath", "widerspruechlich")]
 
-    @pytest.mark.parametrize("name", ["12345_90deg.txt", "70299912_90deg.txt", "mic_7029991_90deg.txt"])
+    @pytest.mark.parametrize("name", ["12345_90deg.txt", "70000002_90deg.txt", "mic_7000000_90deg.txt"])
     def test_non_serial_names_are_not_accepted(self, name):
         findings = check_rew_metadata({"sampleRate": 48000.0, "micCalPath": name})
         assert [(f.field, f.problem) for f in findings] == [("micCalPath", "widerspruechlich")]
@@ -1355,7 +1355,7 @@ class TestRewMetadataCheck:
         assert "90-Grad" in findings[0].message
 
     def test_serial_name_naming_other_umik_is_contradictory(self):
-        findings = check_rew_metadata({"sampleRate": 48000.0, "micCalPath": "7029991 UMIK-2 90deg.txt"})
+        findings = check_rew_metadata({"sampleRate": 48000.0, "micCalPath": "7000000 UMIK-2 90deg.txt"})
         assert [(f.field, f.problem) for f in findings] == [("micCalPath", "widerspruechlich")]
 
     def test_empty_cal_path_counts_as_missing(self):
@@ -2750,7 +2750,7 @@ class _QcClient(_VersionClient):
     def __init__(self, timing="Akustische Referenz", meta=None):
         super().__init__()
         self.timing = timing
-        self.meta = {"sampleRate": 48000.0, "micCalPath": "7029991_90deg.txt"} if meta is None else meta
+        self.meta = {"sampleRate": 48000.0, "micCalPath": "7000000_90deg.txt"} if meta is None else meta
         self.count = 0
         self.calls = 0
 
@@ -2985,7 +2985,7 @@ _CHAIN = {
     "asio_input": None,
     "asio_output": None,
     "asio_ref_input": None,
-    "input_cal": {"calDataAllInputs": {"calFilePath": "C:\\cal\\7029991_90deg.txt"}},
+    "input_cal": {"calDataAllInputs": {"calFilePath": "C:\\cal\\7000000_90deg.txt"}},
     "output_cal": {"calData": {"calFilePath": ""}},
     "sweep": {"startFrequency": 0, "endFrequency": 20000, "length": "256k", "fillSilenceWithDither": False},
     "level": {"value": -12.0, "unit": "dBFS"},
@@ -3022,10 +3022,10 @@ class TestRewChain:
             read_rew_chain(_ChainClient(error=KeyError("bug")), lambda _: None)
 
     def test_provenance_picks_documented_fields_only(self):
-        raw = {"micCalPath": "C:\\x\\7029991_90deg.txt", "soundcardCalPath": "No cal file",
+        raw = {"micCalPath": "C:\\x\\7000000_90deg.txt", "soundcardCalPath": "No cal file",
                "timingReference": "Keine Timing-Referenz", "title": "egal", "notes": "lang"}
         assert extract_rew_provenance(raw) == {
-            "micCalPath": "C:\\x\\7029991_90deg.txt", "soundcardCalPath": "No cal file",
+            "micCalPath": "C:\\x\\7000000_90deg.txt", "soundcardCalPath": "No cal file",
             "timingReference": "Keine Timing-Referenz",
         }
         assert extract_rew_provenance({}) is None
@@ -3039,14 +3039,14 @@ class TestRewChain:
         assert chain_changes(_CHAIN, None) == []
 
     def test_notes_lines_show_chain_and_only_cal_file_names(self):
-        prov = {"micCalPath": "C:\\Users\\X\\7029991_90deg.txt", "soundcardCalPath": "", "timingReference": "Akustische Referenz"}
+        prov = {"micCalPath": "C:\\Users\\X\\7000000_90deg.txt", "soundcardCalPath": "", "timingReference": "Akustische Referenz"}
         text = "\n".join(chain_notes_lines(_CHAIN, prov))
         assert "Treiber: Java, Samplerate: 48000 Hz" in text
         assert "Eingang: UMIK-1 Kanal 2; Ausgang: Lautsprecher Kanal L" in text and "Kanal L+R" not in text
         assert "Referenzkanal: L" in text
         assert "Sweep: 0-20000 Hz, Laenge 256k, Pegel -12 dBFS" in text
         assert "SPL-Schutz Messung: an, 90 dB" in text
-        assert "Mic-Kal: 7029991_90deg.txt, Soundkarten-Kal: keine" in text
+        assert "Mic-Kal: 7000000_90deg.txt, Soundkarten-Kal: keine" in text
         assert "C:\\Users" not in text
         assert "Timing-Referenz (Messung): Akustische Referenz" in text
 

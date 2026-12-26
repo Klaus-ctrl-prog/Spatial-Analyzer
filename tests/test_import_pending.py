@@ -14,8 +14,8 @@ from tests.test_import_153 import (
 
 @pytest.mark.parametrize("first", [True, False])
 def test_pending_import_stays_restricted(tmp_path, first):
-    cal_path = tmp_path / "7029991_90deg.txt"
-    cal_path.write_text('"Sens Factor =-1.627dB, SERNO: 7029991"\n10.0\t-5.4\n', encoding="utf-8")
+    cal_path = tmp_path / "7000000_90deg.txt"
+    cal_path.write_text('"Sens Factor =-1.627dB, SERNO: 7000000"\n10.0\t-5.4\n', encoding="utf-8")
     client = _client(cal_path)
     doc = _with_identity(_manifest(_proven_entries(), run_id="r1"), client)
     path = tmp_path / "session_manifest.json"

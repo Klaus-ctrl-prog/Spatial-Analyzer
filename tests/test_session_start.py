@@ -405,8 +405,8 @@ def test_session_pauses_then_rechecks(tmp_path, chain, options):
 @pytest.fixture
 def calibrated(chain, tmp_path):
     # Gezielte Variation der Aufnahme wie in test_mic_calibration.
-    path = tmp_path / "7029991_90deg.txt"
-    path.write_text('"Sens Factor =0dB, SERNO: 7029991"\n', encoding="ascii")
+    path = tmp_path / "7000000_90deg.txt"
+    path.write_text('"Sens Factor =0dB, SERNO: 7000000"\n', encoding="ascii")
     chain["input_cal"]["calDataAllInputs"]["calFilePath"] = str(path)
     return path
 
@@ -417,7 +417,7 @@ def test_display_is_read_only_and_requires_actual_calibration(chain, tmp_path, m
     opts = dict(block=1, needed=3, folder=tmp_path / "empty")
     absent = prep.compare(chain, **opts)
     assert not absent.ready and "Mikrofondatei" in absent.problem
-    path = tmp_path / "7029991_90deg.txt"
+    path = tmp_path / "7000000_90deg.txt"
     chain["input_cal"]["calDataAllInputs"]["calFilePath"] = str(path)
     assert not prep.compare(chain, **opts).ready
     path.write_text("test", encoding="ascii")

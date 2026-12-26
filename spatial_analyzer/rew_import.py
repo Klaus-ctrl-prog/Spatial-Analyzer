@@ -580,7 +580,7 @@ def normalize_mic_serial(value: str | None) -> str | None:
         return None
     digits = re.sub(r"[\s-]", "", str(value))
     if not re.fullmatch(r"\d{7}", digits):
-        raise RewImportError(f"Mikrofon-Seriennummer {value!r} ungueltig (erwartet 7 Ziffern, z. B. 702-9991)")
+        raise RewImportError(f"Mikrofon-Seriennummer {value!r} ungueltig (erwartet 7 Ziffern, z. B. 700-0000)")
     return digits
 
 

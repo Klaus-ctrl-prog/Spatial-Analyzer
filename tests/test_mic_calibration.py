@@ -42,7 +42,7 @@ def test_no_implicit_confirmation(tmp_path):
 @pytest.mark.parametrize("degree", [0, 90])
 def test_orientation_and_persistence(tmp_path, degree):
     chain = recorded_chain()
-    path = tmp_path / f"7029991_{degree}deg.txt"
+    path = tmp_path / f"7000000_{degree}deg.txt"
     with_file(chain, path)
     with pytest.raises(ValueError, match="passt nicht"):
         mic.confirm(chain, None, tmp_path, pytest.fail, print, 90 - degree)
@@ -216,7 +216,7 @@ def test_legacy_mixed_angles(tmp_path):
     entries = _lr_entries()
     meta = client.get_measurement_meta
     client.get_measurement_meta = lambda uid: (
-        {**meta(uid), "micCalPath": "7029991_0deg.txt"} if uid == entries[-1]["uuid"] else meta(uid)
+        {**meta(uid), "micCalPath": "7000000_0deg.txt"} if uid == entries[-1]["uuid"] else meta(uid)
     )
     with pytest.raises(RewImportError, match="0° und 90°"):
         build_pipeline_input(_manifest(entries), client)
@@ -224,13 +224,13 @@ def test_legacy_mixed_angles(tmp_path):
 
 def test_foreign_serial_stops_before_sweep(tmp_path):
     chain = recorded_chain()
-    with_file(chain, tmp_path / "7029991_90deg.txt")
+    with_file(chain, tmp_path / "7000000_90deg.txt")
     mic.confirm(chain, None, tmp_path, lambda _: "JA", print, 90)
     other = tmp_path / "7031234_90deg.txt"
     with_file(chain, other)
     with pytest.raises(ValueError, match="Seriennummer geändert"):
         mic.confirm(chain, None, tmp_path, pytest.fail, print)
-    other.write_text("SERNO: 7029991")
+    other.write_text("SERNO: 7000000")
     with pytest.raises(ValueError, match="widerspricht"):
         mic.confirm(chain, None, tmp_path, pytest.fail, print, reset=True)
 

@@ -80,7 +80,7 @@ class FakeRewClient:
         self.phase_delay_s = phase_delay_s
         self.ir_calls = []
         self.meta_error = None
-        self.mic_cal_path = r"C:\cal\7029991_90deg.txt"
+        self.mic_cal_path = r"C:\cal\7000000_90deg.txt"
         self.sample_rate = 48000
 
     def get_frequency_response(self, uuid):
@@ -397,7 +397,7 @@ class TestImportMetadataCheck:
 
     def test_non_90_degree_calibration_is_only_a_warning(self):
         client = FakeRewClient()
-        client.mic_cal_path = r"C:\cal\7029991.txt"
+        client.mic_cal_path = r"C:\cal\7000000.txt"
         result = build_pipeline_input(_manifest(_lr_entries()), client)
         assert any("90-Grad" in w for w in result["provenance"]["metadata_warnings"])
 
