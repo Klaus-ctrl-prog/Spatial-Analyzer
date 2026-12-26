@@ -15,7 +15,7 @@ from tests.test_rew_import import FakeRewClient, _lr_entries, _manifest
 
 class TestMeasurementProvenance:
     def test_maps_rew_fields_and_hashes_readable_cal_file(self, tmp_path):
-        cal = tmp_path / "7029991_90deg.txt"
+        cal = tmp_path / "7000000_90deg.txt"
         cal.write_text("20 0.0\n", encoding="utf-8")
         result = measurement_provenance(
             {"rewVersion": "5.40", "sampleRate": 48000, "micCalPath": str(cal), "soundcardCalPath": ""},
@@ -23,7 +23,7 @@ class TestMeasurementProvenance:
         )
         assert result["rew_version"] == "5.40"
         assert result["sample_rate_hz"] == 48000
-        assert result["mic_cal_file"] == "7029991_90deg.txt"  # kein Pfad
+        assert result["mic_cal_file"] == "7000000_90deg.txt"  # kein Pfad
         assert result["soundcard_cal_file"] is None
         assert result["mic_cal_sha256"] == hashlib.sha256(cal.read_bytes()).hexdigest()
         assert result["ir_windows"] == {"leftWindowType": "Tukey"}
@@ -39,8 +39,8 @@ class TestMeasurementProvenance:
         assert measurement_provenance(["kein", "dict"], None)["rew_version"] is None
 
     def test_windows_path_reduced_to_file_name(self):
-        result = measurement_provenance({"micCalPath": r"C:\Users\Name\cal\7029991.txt"}, None)
-        assert result["mic_cal_file"] == "7029991.txt"
+        result = measurement_provenance({"micCalPath": r"C:\Users\Name\cal\7000000.txt"}, None)
+        assert result["mic_cal_file"] == "7000000.txt"
 
     def test_file_sha256_unreadable_is_none(self, tmp_path):
         assert file_sha256(None) is None
@@ -123,7 +123,7 @@ class TestReportProvenance:
         assert prov["input_provenance"]["measurements"][0]["rew_version"] == "5.40"
 
     def test_cal_hash_reaches_report_without_path(self, tmp_path):
-        cal = tmp_path / "7029991_90deg.txt"
+        cal = tmp_path / "7000000_90deg.txt"
         cal.write_text("20 0.0\n", encoding="utf-8")
         client = FakeRewClient()
         client.mic_cal_path = str(cal)
@@ -134,7 +134,7 @@ class TestReportProvenance:
         run_pipeline(input_path, tmp_path / "out")
         text = (tmp_path / "out" / "report.json").read_text(encoding="utf-8")
         row = json.loads(text)["provenance"]["input_provenance"]["measurements"][0]
-        assert row["mic_cal_file"] == "7029991_90deg.txt"
+        assert row["mic_cal_file"] == "7000000_90deg.txt"
         assert row["mic_cal_sha256"] == hashlib.sha256(cal.read_bytes()).hexdigest()
         assert str(tmp_path.name) not in text  # kein lokaler Pfad im Bericht
 

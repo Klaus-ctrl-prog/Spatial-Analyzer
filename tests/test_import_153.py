@@ -14,7 +14,7 @@ from spatial_analyzer.rew_import import RewImportError, build_pipeline_input, im
 from tests.rew_sweep_fixture import sweep_fields
 from tests.test_rew_import import FakeRewClient, _lr_entries, _manifest
 
-SERIAL = "7029991"
+SERIAL = "7000000"
 
 
 def _kef():
@@ -32,8 +32,8 @@ def _proven_entries():
 
 @pytest.fixture
 def cal_file(tmp_path):
-    path = tmp_path / "7029991_90deg.txt"
-    path.write_text('"Sens Factor =-1.627dB, SERNO: 7029991"\n10.0\t-5.4\n', encoding="utf-8")
+    path = tmp_path / "7000000_90deg.txt"
+    path.write_text('"Sens Factor =-1.627dB, SERNO: 7000000"\n10.0\t-5.4\n', encoding="utf-8")
     return path
 
 
@@ -156,7 +156,7 @@ def test_missing_sidecar_is_not_provable(tmp_path, cal_file):
 
 class TestCalibrationIdentity:
     def test_foreign_serial_in_content_blocks(self, tmp_path):
-        path = tmp_path / "7029991_90deg.txt"  # Name passt, Inhalt nicht
+        path = tmp_path / "7000000_90deg.txt"  # Name passt, Inhalt nicht
         path.write_text('"Sens Factor =-1.0dB, SERNO: 7031234"\n', encoding="utf-8")
         with pytest.raises(RewImportError, match="Dateiinhalt: Seriennummer 7031234"):
             _import(tmp_path, _manifest(_proven_entries(), run_id="r1"), _client(path))
@@ -166,7 +166,7 @@ class TestCalibrationIdentity:
             _import(tmp_path, _manifest(_proven_entries(), run_id="r1"), _client(tmp_path / "fehlt" / "7031234_90deg.txt"))
 
     def test_name_only_is_not_verifiable(self, tmp_path):
-        result = _import(tmp_path, _manifest(_proven_entries(), run_id="r1"), _client(tmp_path / "fehlt" / "7029991_90deg.txt"))
+        result = _import(tmp_path, _manifest(_proven_entries(), run_id="r1"), _client(tmp_path / "fehlt" / "7000000_90deg.txt"))
         rows = result["provenance"]["measurements"]
         assert {r["cal_identitaet"] for r in rows} == {"NICHT_VERIFIZIERBAR"}
         assert set(_status(result).values()) == {"EINGESCHRAENKT"}
@@ -180,13 +180,13 @@ class TestCalibrationIdentity:
         assert {r["cal_identitaet"] for r in result["provenance"]["measurements"]} == {"NICHT_GEPRUEFT"}
         assert result["provenance"]["import_status"] == "EINGESCHRAENKT"
 
-    @pytest.mark.parametrize("bad", ["123", "70299911", "abcdefg"])
+    @pytest.mark.parametrize("bad", ["123", "70000001", "abcdefg"])
     def test_invalid_expected_serial_rejected(self, tmp_path, cal_file, bad):
         with pytest.raises(RewImportError, match="Seriennummer"):
             _import(tmp_path, _manifest(_proven_entries(), run_id="r1"), _client(cal_file), serial=bad)
 
     def test_serial_with_dash_accepted(self, tmp_path, cal_file):
-        result = _import(tmp_path, _manifest(_proven_entries(), run_id="r1"), _client(cal_file), serial="702-9991")
+        result = _import(tmp_path, _manifest(_proven_entries(), run_id="r1"), _client(cal_file), serial="700-0000")
         assert result["provenance"]["import_status"] == "GUELTIG"
 
 
@@ -278,12 +278,12 @@ def test_cli_passes_mic_serial(tmp_path, cal_file, monkeypatch, capsys):
     client = _client(cal_file)
     monkeypatch.setattr("spatial_analyzer.rew_client.ReadOnlyRewClient", lambda **kw: client)
     path = _write(tmp_path, _manifest(_proven_entries(), run_id="r1"))
-    assert cli.main(["import-rew", str(path), str(tmp_path / "x.json"), "--mic-seriennummer", "702-9991"]) == 0
+    assert cli.main(["import-rew", str(path), str(tmp_path / "x.json"), "--mic-seriennummer", "700-0000"]) == 0
     assert "nicht gegen die Mikrofon-Seriennummer" not in capsys.readouterr().out
     bad = tmp_path / "7031234_90deg.txt"
     bad.write_text('"SERNO: 7031234"\n', encoding="utf-8")
     client.mic_cal_path = str(bad)
-    assert cli.main(["import-rew", str(path), str(tmp_path / "y.json"), "--mic-seriennummer", "7029991"]) == 1
+    assert cli.main(["import-rew", str(path), str(tmp_path / "y.json"), "--mic-seriennummer", "7000000"]) == 1
 
 
 def test_build_without_path_reports_integrity_unprovable(cal_file):
@@ -292,7 +292,7 @@ def test_build_without_path_reports_integrity_unprovable(cal_file):
 
 
 def test_readable_cal_without_serno_is_not_verifiable(tmp_path):
-    path = tmp_path / "7029991_90deg.txt"
+    path = tmp_path / "7000000_90deg.txt"
     path.write_text("10.0\t-5.4\n", encoding="utf-8")
     result = _import(tmp_path, _manifest(_proven_entries(), run_id="r1"), _client(path))
     assert {r["cal_identitaet"] for r in result["provenance"]["measurements"]} == {"NICHT_VERIFIZIERBAR"}

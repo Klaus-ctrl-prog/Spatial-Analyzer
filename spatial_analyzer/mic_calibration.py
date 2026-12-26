@@ -26,7 +26,7 @@ _CAL_SERIAL_RE = re.compile(r"(\d{3})-?(\d{4})(?!\d)")
 
 
 def serial_from_name(mic_cal_path: Any) -> str | None:
-    """Seriennummer aus dem Dateinamen der Kalibrierdatei (miniDSP: 7-stellig, z. B. 7029991_90deg.txt)."""
+    """Seriennummer aus dem Dateinamen der Kalibrierdatei (miniDSP: 7-stellig, z. B. 7000000_90deg.txt)."""
     if not isinstance(mic_cal_path, str):
         return None
     match = _CAL_SERIAL_RE.match(re.split(r"[\\/]", mic_cal_path)[-1])
@@ -39,7 +39,7 @@ CAL_HEADER_MAX_BYTES = 4096
 
 def serial_and_hash(mic_cal_path: Any) -> tuple[str | None, str | None]:
     """Seriennummer aus dem INHALT der Kalibrierdatei (miniDSP-Kopfzeile
-    `"Sens Factor =...dB, SERNO: 7029991"`) und SHA-256 der Datei. (None, None), wenn
+    `"Sens Factor =...dB, SERNO: 7000000"`) und SHA-256 der Datei. (None, None), wenn
     die Datei hier nicht lesbar ist (z. B. REW auf anderem Rechner)."""
     if not isinstance(mic_cal_path, str) or not mic_cal_path.strip():
         return None, None

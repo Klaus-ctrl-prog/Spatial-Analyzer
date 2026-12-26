@@ -92,7 +92,7 @@ def build_parser() -> argparse.ArgumentParser:
     rew_import.add_argument(
         "--mic-seriennummer",
         default=None,
-        help="Seriennummer des Messmikrofons (z. B. 702-9991); Kalibrierdatei einer anderen Seriennummer sperrt "
+        help="Seriennummer des Messmikrofons (z. B. 700-0000); Kalibrierdatei einer anderen Seriennummer sperrt "
         "den Import, ohne Angabe nur Hinweis 'nicht geprueft' (#153)",
     )
     rew_import.add_argument(

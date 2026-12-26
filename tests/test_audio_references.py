@@ -67,8 +67,8 @@ def test_referenzreihe(tmp_path, monkeypatch, chain, answers, block, fall, erwar
     sf.write(wav, SW, FS, subtype="FLOAT")
     ids = _ids()
     path = tmp_path / f"B{block}_manifest.json"
-    cal = tmp_path / "7029991_90deg.txt"
-    cal.write_text('"Sens Factor =0dB, SERNO: 7029991"\n', encoding="ascii")
+    cal = tmp_path / "7000000_90deg.txt"
+    cal.write_text('"Sens Factor =0dB, SERNO: 7000000"\n', encoding="ascii")
     chain["input_cal"]["calDataAllInputs"]["calFilePath"] = str(cal)
     chain["java_output_channel"] = {"channel": "L"}
     low, high = (20, 20000) if block in (1, 4) else (15, 2000)
