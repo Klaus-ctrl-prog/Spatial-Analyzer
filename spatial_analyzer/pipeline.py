@@ -243,7 +243,7 @@ SOURCE_GRID_HINT = (
 def _source_coarse_fraction(entry: dict[str, Any]) -> float:
     """Ein nachträglich verdichtetes Raster kann die Rohphase nicht belegen."""
     frac = entry.get("source_coarse_phase_fraction")
-    return float(frac) if valid_coarse_phase_fraction(frac) else float("inf")
+    return float(frac) if frac is not None and valid_coarse_phase_fraction(frac) else float("inf")
 
 
 def _resampling_reliable(entry: dict[str, Any]) -> bool:
