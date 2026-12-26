@@ -9,6 +9,7 @@ kein gemeinsamer Code.
 Format::
 
     Preamp: -X dB
+    # Spatial-Analyzer APO v1 channels=LR L=1 R=1
     Channel: L
     Filter 1: ON PK Fc <Hz> Hz Gain <dB> dB Q <Q>
     Channel: R
@@ -30,9 +31,9 @@ Festlegungen (Issue #60, offene Punkte):
   berechnet, damit die Rundung kein Clipping erzeugt.
 - Rundung: Fc und Gain auf 2, Q auf 3 Nachkommastellen (wie der REW-Export).
 - Delay wird nicht exportiert (nicht Teil des filter_export-Vertrags).
-- Freigegebene Dateien enthalten keine Kommentarzeilen. KEFplayer liest `#`-Zeilen als Kommentar
-  (geprueft gegen `parse_apo`, 03.12.2026); ein Kopfkommentar allein wuerde eine nicht freigegebene
-  Datei also nicht sperren. Deshalb Sperrzeile + `OFF` (oben) und `_NICHT_FREIGEGEBEN` im Dateinamen.
+- Ein Kommentar nach dem Preamp nennt die ausgegebenen Kanalbloecke und Filterzahlen.
+  Aeltere Leser ignorieren ihn. Er erkennt keine geaenderten Filterwerte und ersetzt
+  weder die Freigabepruefung noch die Sperrzeile einer Sichtungsdatei.
 - Ein freigegebener, absichtlich flacher Export (keine Filter) ist kein APO-Export (Fehler).
 """
 
@@ -108,6 +109,10 @@ def build_apo_text(doc: Any, *, allow_unreleased: bool = False, force_off: bool 
     state = "ON" if released else "OFF"
     if released:
         lines.append(f"Preamp: {preamp:.2f} dB")
+        active = "".join(name for name, filters in channels.items() if filters)
+        lines.append(
+            f"# Spatial-Analyzer APO v1 channels={active} L={len(channels['L'])} R={len(channels['R'])}"
+        )
     else:
         # Issue #166: Sichtungsdatei darf auch global nichts bewirken (APO wendet Preamp an).
         lines += [f"# berechneter Preamp (nicht aktiv): {preamp:.2f} dB", "Preamp: 0.00 dB"]

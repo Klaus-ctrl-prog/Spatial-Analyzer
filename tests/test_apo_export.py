@@ -38,15 +38,22 @@ def _parse(text):
     return preamp, out
 
 
-def test_released_kef_export_has_expected_format_and_no_comments():
+def test_released_kef_export_declares_expected_channels_and_filter_counts():
     text = build_apo_text(_released())
     lines = text.splitlines()
     assert lines[0] == "Preamp: 0.00 dB"  # reine Absenkung: kein Pegelplus
-    assert lines[1] == "Channel: L"
-    assert lines[2] == "Filter 1: ON PK Fc 100.00 Hz Gain -4.00 dB Q 1.000"
+    assert lines[1] == "# Spatial-Analyzer APO v1 channels=LR L=1 R=1"
+    assert lines[2] == "Channel: L"
+    assert lines[3] == "Filter 1: ON PK Fc 100.00 Hz Gain -4.00 dB Q 1.000"
     assert "Channel: R" in lines
-    assert not any(line.startswith("#") for line in lines)
+    assert sum(line.startswith("#") for line in lines) == 1
     assert text.endswith("\n") and "\r" not in text
+
+
+def test_apo_channel_counts_include_all_filters():
+    filters = [PeakingFilter("peq", hz, -2.0, 1.0) for hz in (95.0, 105.0)]
+    text = build_apo_text(_released(filters))
+    assert text.splitlines()[1] == "# Spatial-Analyzer APO v1 channels=LR L=2 R=2"
 
 
 def _assert_no_clip(preamp, ch):

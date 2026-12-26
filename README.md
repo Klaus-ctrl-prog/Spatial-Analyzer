@@ -206,6 +206,12 @@ Phase allein nicht erkennbar. Ein unabhaengiger Zeitbezug bleibt erforderlich.
 
 ### APO-Export (#232)
 
+Freigegebene Texte enthalten hinter dem Preamp eine Kommentarzeile wie
+`# Spatial-Analyzer APO v1 channels=LR L=2 R=1`. Sie beschreibt die
+Kanalbloecke in der ausgegebenen Reihenfolge und die Zahl aktiver Filter
+je Seite. Ein passender Leser kann damit fehlende Bloecke erkennen.
+Aeltere Leser ignorieren den Kommentar. Die Zeile prueft keine Filterwerte.
+
 Fuer einen aktiven APO-Export muss der vollstaendige Ausgabeordner mit
 `run_files.json` vorliegen. Alle dort gelisteten Dateien werden per SHA-256
 geprueft. Die Pruefsummen belegen Konsistenz, keine Authentizitaet.
