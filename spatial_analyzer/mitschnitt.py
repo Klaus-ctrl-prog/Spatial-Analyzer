@@ -122,11 +122,26 @@ def _schreibe_wav24(pfad: Path, x: np.ndarray, rate: int) -> None:
 
 def lies_wav24(pfad: Path) -> tuple[np.ndarray, int]:
     """Gegenstueck zu `_schreibe_wav24` (fuer Tests und Auswertung)."""
-    with wave.open(str(pfad), "rb") as w:
-        if w.getsampwidth() != 3 or w.getnchannels() != 1:
-            raise ValueError("erwartet mono PCM 24 Bit")
-        rate = w.getframerate()
-        roh = np.frombuffer(w.readframes(w.getnframes()), dtype=np.uint8).reshape(-1, 3)
+    try:
+        with pfad.open("rb") as stream:
+            header = stream.read(12)
+            length = stream.seek(0, 2)
+            if len(header) < 12 or 8 + int.from_bytes(header[4:8], "little") > length:
+                raise ValueError("WAV-Datei abgeschnitten.")
+            stream.seek(0)
+            with wave.open(stream, "rb") as w:
+                if w.getsampwidth() != 3 or w.getnchannels() != 1:
+                    raise ValueError("WAV erwartet mono PCM 24 Bit")
+                rate = w.getframerate()
+                frames = w.getnframes()
+                if frames * 3 > length:
+                    raise ValueError("WAV-Datenlänge größer als die Datei.")
+                raw = w.readframes(frames + 1)
+                if len(raw) != frames * 3:
+                    raise ValueError("WAV-Daten unvollständig oder letztes Sample abgeschnitten.")
+    except (wave.Error, EOFError) as exc:
+        raise ValueError("WAV-Kopf fehlt oder ist unvollständig.") from exc
+    roh = np.frombuffer(raw, dtype=np.uint8).reshape(-1, 3)
     ganz = np.zeros((roh.shape[0], 4), dtype=np.uint8)
     ganz[:, :3] = roh
     ganz[:, 3] = np.where(roh[:, 2] & 0x80, 0xFF, 0x00)

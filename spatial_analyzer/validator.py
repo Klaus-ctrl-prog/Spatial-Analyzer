@@ -457,12 +457,14 @@ def validate_file(path: str | Path) -> list[ValidationIssue]:
     path = Path(path)
     try:
         text = path.read_text(encoding="utf-8")
+    except UnicodeDecodeError:
+        return [ValidationIssue("error", str(path), "Datei ist kein gültiger UTF-8-Text")]
     except OSError as exc:
         return [ValidationIssue("error", str(path), f"Datei nicht lesbar: {exc}")]
 
     try:
         data = json.loads(text)
-    except json.JSONDecodeError as exc:
+    except (ValueError, RecursionError) as exc:
         return [ValidationIssue("error", str(path), f"kein gueltiges JSON: {exc}")]
 
     return validate_input(data)

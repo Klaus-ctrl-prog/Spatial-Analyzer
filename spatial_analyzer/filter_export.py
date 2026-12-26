@@ -480,6 +480,6 @@ def load_filter_export(path: Path | str) -> dict[str, Any]:
     """Liest 1.1- und Legacy-1.0-Dokumente (1.0 nur lesend, siehe is_device_released)."""
     try:
         doc = json.loads(Path(path).read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
+    except (OSError, ValueError, RecursionError) as exc:
         raise FilterExportError(f"filter_export nicht lesbar: {exc}") from exc
     return validate_filter_export(doc)
