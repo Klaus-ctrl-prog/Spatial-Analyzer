@@ -67,3 +67,38 @@ def test_entfaellt_ohne_begruendung_rot():
 def test_beleg_ausserhalb_belege_ordner_zaehlt_nicht():
     ok, _ = clb.pruefe(["spatial_analyzer/rew_client.py"], "Live-Beleg: tests/x.json", _da("tests/x.json"))
     assert not ok
+
+
+def _aufruf(daten, text="", *, utf8=True):
+    import os
+    import subprocess
+    import sys
+
+    return subprocess.run(
+        [sys.executable, "-IB", "-X", f"utf8={int(utf8)}", str(_PFAD)],
+        cwd=_PFAD.parents[1], input=daten, capture_output=True, timeout=10,
+        env={**os.environ, "PR_BODY": text},
+    )
+
+
+def test_erste_rew_datei_mit_utf8_kennung_bleibt_belegpflichtig():
+    for utf8 in (True, False):
+        for kopf in (b"", b"\xef\xbb\xbf"):
+            r = _aufruf(kopf + b"spatial_analyzer/messkampagne.py\r\ntests/test_x.py\r\n", utf8=utf8)
+            assert r.returncode == 1 and b"messkampagne.py" in r.stdout and not r.stderr
+
+
+def test_mit_kennung_und_beleg():
+    zeile = b"\xef\xbb\xbfspatial_analyzer/rew_workspace.py\n"
+    r = _aufruf(zeile, f"Live-Beleg: {BELEG}")
+    assert r.returncode == 0 and BELEG.encode() in r.stdout
+    r = _aufruf(zeile, "Live-Beleg: docs/belege/fehlt.json")
+    assert r.returncode == 1 and b"fehlt.json" in r.stdout
+
+
+def test_kennung_ist_nur_einmal_am_datenanfang_ein_praefix():
+    bom = b"\xef\xbb\xbf"
+    datei = b"spatial_analyzer/messkampagne.py\n"
+    for quelle in (bom + b"README.md\n", b"README.md\n" + bom + datei, bom + bom + datei):
+        r = _aufruf(quelle)
+        assert r.returncode == 0 and b"Kein REW-Weg" in r.stdout

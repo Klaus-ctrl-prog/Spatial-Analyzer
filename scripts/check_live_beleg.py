@@ -65,7 +65,10 @@ def pruefe(
 
 
 def main() -> int:
-    ok, meldung = pruefe(sys.stdin.read().splitlines(), os.environ.get("PR_BODY", ""),
+    # PowerShell kann der gesamten Liste eine UTF-8-Kennung voranstellen.
+    # Nur am Datenanfang entfernen, nie in einem einzelnen Dateinamen.
+    dateien = sys.stdin.buffer.read().decode("utf-8-sig", errors="surrogateescape").splitlines()
+    ok, meldung = pruefe(dateien, os.environ.get("PR_BODY", ""),
                          lambda p: Path(p).is_file())
     print(meldung)
     return 0 if ok else 1
