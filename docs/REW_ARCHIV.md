@@ -18,8 +18,15 @@ Der Index erscheint nach vollständigem Rücklesen und zwei identischen Durchlä
 * Die Messkurve ist der von REW gelieferte gefensterte lineare SPL-Frequenzgang mit Phase. Das Archiv verändert Pegel, Fenster und Raster nicht. Für die Übernahme gelten die üblichen Importprüfungen einschließlich Startfrequenz, Kalibrierung, Fenster und Zeitbasis. Eine gemessene Kurve wird nicht durch die Filterliste korrigiert. Ein Filtereintrag belegt keine hörbare Anwendung.
 * Der Import prüft vor der Auswahl alle Pakete. Er nutzt die reguläre Auswertung mit dem normierten Impuls. Der Rohimpuls bleibt als zusätzlicher Beleg erhalten. Die Datei ersetzt weder eine .mdat-Sicherung noch einen Mess- oder Exportnachweis.
 
-## Abnahme vor Merge
+## Live-Abnahme
 
-Stand 27.12.2026, vorbereitet für 5.40 Beta 156 API 0.9.9. [Konventionen](REW_KONVENTIONEN.md), [API-Hilfe](https://roomeqwizard.com/betahelp/help/html/api.html), [Versionshinweise](https://www.roomeqwizard.com/beta.html) einschließlich Beta 157 und [Entwicklerforum](https://www.avnirvana.com/threads/rew-api-beta-releases.12981/page-31) geprüft. Für Beta 157 folgt daraus keine Profilfreigabe. Die Dateitests in test_rew_archiv.py simulieren keine REW-Antworten.
+27.12.2026 · REW 5.40 Beta 156 API 0.9.9, eigene leere Instanz, Code a3325655. 18 künstliche Impulsantworten (drei Orte, L und R, drei Durchgänge) über die API eingelesen, Fenster gesetzt, in zwölf Messungen ein PK-Filter. Kein Ton, keine echte Messung.
 
-Offen bleibt die unabhängige Live-Prüfung mit bekannten künstlichen Impulsen unter den Projektregeln. In derselben ruhenden Sitzung eine importierbare Messreihe mit unterschiedlichem L und R, Prüfwerten für Phase, Fenster und EQ sowie einem übersprungenen Eintrag verwenden. Mit gleichen Optionen direkt und aus dem Archiv importieren. Beide JSON-Ausgaben byteweise vergleichen, zusätzlich Rohimpulse und Kurven gegen die bekannten Eingänge prüfen. Nach Beenden von REW den Offlineimport wiederholen. Vorher und nachher Version, doc.json, Messungsbestand, Signalweg, Einstellungen, Meldungen und Messdaten belegen. Getrennte Negativproben mit einer geänderten und einer verschwundenen eigenen Testmessung, unterbrochener Sicherung, geändertem Paket, erneutem Zielordner und falschem Indexhash durchführen. Bei Fehlschlag kein fertiges Archiv bzw. keine neue Ausgabe erwarten. Live-Beleg und unabhängige Prüfung vor Veröffentlichung erforderlich.
+* Direktimport, Import aus dem Archiv und Import nach dem Beenden von REW ergeben bytegleiche Dateien.
+* Alle 18 Rohimpulse exakt gleich float32(Eingang) × 100. REW füllt die 288000 Werte mit Nullen auf 524288 auf.
+* Frequenzgang von 30 bis 160 Hz gegen die eigene FFT des Eingangs, konstanter Pegelversatz, Spanne höchstens 0,013 dB.
+* Einstellungen, Messdaten und Meldungen vor und nach der Sicherung gleich.
+* Abgelehnt ohne fertiges Archiv bzw. ohne Ausgabe · vorhandener Zielordner, falsche Indexprüfsumme, ein verändertes Byte im Paket, geändertes Manifest, abgebrochener Prozess, Filteränderung und gelöschte Messung zwischen beiden Durchläufen.
+* Dauer rund 17 s und 37 MB für sechs Messungen zu je 6 s.
+
+Nicht geprüft sind eine echte UMIK-Messung und Beta 157. Hintergrund in [Konventionen](REW_KONVENTIONEN.md) und [API-Hilfe](https://roomeqwizard.com/betahelp/help/html/api.html). Die Dateitests in test_rew_archiv.py simulieren keine REW-Antworten.
