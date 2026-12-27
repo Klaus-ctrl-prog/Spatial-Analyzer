@@ -5,7 +5,7 @@ PEQ-Filter mit den exakten RBJ-Biquad-Formeln auf allen 11 L-/R-Positionen
 sowie kanalgetrennt auf L+R (H_L*L + H_R*R).
 
 Die Filterformeln (peq/lowshelf/highshelf/lowpass/highpass) sind bewusst
-identisch zu den in `Klaus-ctrl-prog/KEFplayer` (`kefplayer/dsp.py`)
+identisch zu den in `Klaus-ctrl-prog/RoomEQ-Player` (`kefplayer/dsp.py`)
 verwendeten "Audio EQ Cookbook" (RBJ)-Formeln aufgebaut (gleiche Variablen-
 benennung, gleiche A/alpha/w0-Normierung, gleiche a0-Normierung der SOS-
 Koeffizienten) - eigenstaendig fuer dieses MIT-lizenzierte Projekt

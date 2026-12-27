@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 940 156" role="img">
+<title>Spatial Analyzer · REW-Daten → Bass vergleichen → Bericht prüfen</title>
+<rect width="940" height="156" rx="12" fill="#10232c"/>
+<g font-family="Segoe UI, sans-serif">
+<rect x="18" y="16" width="286" height="124" rx="9" fill="#203944"/>
+<text x="34" y="46" fill="#7fbfae" font-size="16" font-weight="bold">01</text>
+<text x="34" y="79" fill="#d5dee3" font-size="20" font-weight="bold">REW-Daten</text>
+<text x="34" y="111" fill="#d5dee3" font-size="17">Mehrere Hörplätze</text>
+<rect x="326" y="16" width="286" height="124" rx="9" fill="#203944"/>
+<text x="342" y="46" fill="#7fbfae" font-size="16" font-weight="bold">02</text>
+<text x="342" y="79" fill="#d5dee3" font-size="20" font-weight="bold">Bass vergleichen</text>
+<text x="342" y="111" fill="#d5dee3" font-size="17">Abweichung je Platz</text>
+<rect x="634" y="16" width="286" height="124" rx="9" fill="#203944"/>
+<text x="650" y="46" fill="#7fbfae" font-size="16" font-weight="bold">03</text>
+<text x="650" y="79" fill="#d5dee3" font-size="20" font-weight="bold">Bericht prüfen</text>
+<text x="650" y="111" fill="#d5dee3" font-size="17">HTML, CSV und JSON</text>
+</g></svg>

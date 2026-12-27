@@ -2,7 +2,7 @@
 
 Siehe docs/SPECIFICATION.md Abschnitt 3.F. Das KEFplayer-JSON-Schema ist
 bewusst identisch zum `Profile`/`Filter`-Schema aus
-`Klaus-ctrl-prog/KEFplayer` (`kefplayer/dsp.py`, Methoden `to_dict()` /
+`Klaus-ctrl-prog/RoomEQ-Player` (`kefplayer/dsp.py`, Methoden `to_dict()` /
 `from_dict()`) nachgebaut (gegengeprueft), damit ein hier exportiertes
 Profil direkt mit `Profile.from_dict()` in KEFplayer geladen werden kann.
 Kein Code-Import aus KEFplayer - nur das Dict-Schema wird nachgebildet,
