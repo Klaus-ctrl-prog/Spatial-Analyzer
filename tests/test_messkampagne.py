@@ -733,6 +733,6 @@ def test_nein_bewahrt_vorzeitige_nutzermessung_ohne_aufforderung_zum_weitermesse
     with pytest.raises(RewStepError, match="nicht bestätigt"), RewWorkspace(call, warte_s=0) as ws:
         windows_checkliste(ws, eingabe=ablehnen, ausgabe=texte.append)
     assert ws.nutzer_neu == {"m1": "vor Start (Checkliste)"}
-    assert rew.liste == {"1": {"uuid": "m1", "title": "Messung 1"}}
+    assert call("GET", "/measurements", None) == {"1": {"uuid": "m1", "title": "Messung 1"}}
     assert any("Nicht weitermessen" in t for t in texte)
     assert all("Ab jetzt erst" not in t for t in texte)
