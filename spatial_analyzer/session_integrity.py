@@ -42,31 +42,40 @@ def conflict(path: Path, side: Path, reason: str, note: Path | None = None) -> N
     raise Conflict(f"Stopp. {reason} {detail} Vor dem Fortsetzen Original und Sicherung prüfen.")
 
 
+def differences(record: Any, name: str, run: str | None, sha: str, count: int) -> list[str]:
+    """One comparison for resume and import. Legacy files have an explicit null run ID."""
+    fields = {"manifest_name": (name, "Dateiname"), "run_id": (run, "Sitzung (run_id)"),
+              "sha256": (sha, "Prüfsumme (SHA-256)"), "n_entries": (count, "Eintragszahl (n_entries)")}
+    return [label for key, (expected, label) in fields.items()
+            if not isinstance(record, dict) or key not in record
+            or type(record[key]) is not type(expected) or record[key] != expected]
+
+
 def inspect(path: Path, side: Path, raw: bytes, manifest: dict[str, Any]) -> dict[str, Any]:
-    """Return the verified current record, or an explicitly unproven legacy record."""
+    """Require evidence even for historical files. Reading alone remains possible."""
     run = manifest.get("run_id")
-    count = len(manifest["entries"])
+    count = len(manifest.get("entries", []))
     sha = checksum(raw)
     try:
         envelope = json.loads(side.read_bytes())
     except FileNotFoundError:
-        if "integrity_required" in manifest or side.is_symlink():
-            conflict(path, side, "Begleitdatei fehlt.")
-        return dict(run_id=run, manifest_name=path.name, sha256=sha, n_entries=count, unproven=True)
-    except (ValueError, RecursionError):
+        conflict(path, side, "Prüfdatei (.integritaet) fehlt. Erst gemeinsam prüfen. "
+                 "Nach Klärung nur an einer Kopie fortsetzen (python -m spatial_analyzer.session_recovery --help).")
+    except (OSError, ValueError, RecursionError):
         conflict(path, side, "Begleitdatei unlesbar.")
     if not isinstance(envelope, dict):
         conflict(path, side, "Ungültige Begleitdatei.")
     # Before the manifest swap the previous record is current. After it only the
     # pending one matches. Never carry an unrelated pending record forward.
-    for record in (envelope, envelope.get("pending")):
-        if (
-            isinstance(record, dict) and record.get("run_id") == run
-            and record.get("manifest_name") == path.name and record.get("sha256") == sha
-            and type(record.get("n_entries")) is int and record["n_entries"] == count
-        ):
+    reasons = []
+    for label, record in (("Prüfdatei", envelope), ("Zwischenstand", envelope.get("pending"))):
+        if not isinstance(record, dict):
+            continue
+        errors = differences(record, path.name, run, sha, count)
+        if not errors:
             return {k: v for k, v in record.items() if k != "pending"}
-    conflict(path, side, "Manifest und Begleitdatei passen nicht zusammen.")
+        reasons.append(f"{label} weicht ab bei {', '.join(errors)}.")
+    conflict(path, side, " ".join(reasons))
 
 
 def previous_record(path: Path, side: Path, loaded: str | None, run_id: str | None,

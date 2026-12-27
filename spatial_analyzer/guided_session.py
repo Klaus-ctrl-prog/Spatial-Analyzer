@@ -280,8 +280,9 @@ def _bassdiagnose_profile() -> SessionProfile:
         "'Adjust clock with acoustic ref' an. Repetitions = 1 (mit Timing-Referenz und USB-Mikro "
         "gesperrt); Rauschabstand nur ueber die Sweeplaenge: Probe-Sweep vor BD-01, "
         "'Signal to noise' >= 40 dB, sonst 1M-Sweep; ab BD-01 Laenge fest. Messbereich wie im Messplan.",
-        "Flurtuer angelehnt, NICHT eingerastet: Spalt an der Griffseite messen, hoechstens 5 cm, "
-        "bei allen 15 Sweeps unveraendert. Als Tuer-Zustand eingeben, z. B. angelehnt_3cm.",
+        "Heute: Flurtuer ganz schliessen. Bei abweichender Vorgabe vor dem Start anhalten und klaeren. "
+        "Nur historisches BD-Profil, nicht B1-B4: Flurtuer angelehnt, nicht eingerastet, "
+        "Spalt an der Griffseite bis 5 cm bei allen 15 Sweeps. Alte Messungen getrennt halten.",
         "Ist-Zustand KEF-App und Saxx notiert (Messplan_Sitzung_1.md Schritt 0), "
         "Saxx-Phase woertlich vom Display.",
         "KEF-Bassreflexrohr-Zustand stimmt mit --port-state ueberein.",
@@ -1184,7 +1185,7 @@ def run_stability_test(
     """Gefuehrter Stabilitaetstest der Timing-Referenz: N Sweeps an P01_L
     direkt in REW, Mikrofon unberuehrt. Zeitlage je Sweep per Kreuzkorrelation
     gegen den ersten Sweep (`relative_delay_s`). Schreibt kein Manifest; die
-    Testmessungen muessen danach in REW geloescht werden (API ist GET-only)."""
+    Testmessungen bleiben separat erhalten (API ist GET-only)."""
 
     snr: list[float | None] = []
 
@@ -1197,7 +1198,7 @@ def run_stability_test(
             "abgebrochen": "ABGEBROCHEN",
         }.get(result.status, result.status)
         print_fn(f"Stabilitaetstest: {label} - {result.message}")
-        print_fn("Danach die Testmessungen in REW loeschen (sie gehoeren nicht zur Messung).")
+        print_fn("Testmessungen in REW behalten, im Protokoll als Test markieren. Nicht in die Messreihe uebernehmen.")
         return result
 
     def ask(prompt: str) -> str | None:
@@ -1933,7 +1934,7 @@ def prompt_operating_state(
             print_fn(f"Ungueltige oder leere Angabe fuer {label}.")
         raise OperatingStateError(f"Pflichtangabe {label} nicht erhalten - keine Messung gestartet")
 
-    door = _ask("Tuer-/Raumzustand, z. B. 5cm_keil", None, door_state)
+    door = _ask("Tuer-/Raumzustand (Wohnzimmer B1-B4: vollstaendig zu)", None, door_state)
     if saxx_lpf is None and lpf_default:
         default = lpf_default()
         if default:
@@ -3427,6 +3428,9 @@ def run_guided_session(
             raise ValueError("Fortsetzung eines Legacy-Manifests braucht predecessor-Angaben (Pfad, SHA-256)")
         if Path(manifest_path).exists() or Path(manifest_path).resolve() == Path(predecessor["path"]).resolve():
             raise FileExistsError(f"Zielpfad existiert bereits oder ist das Legacy-Manifest: {manifest_path}")
+        resume_manifest.check_previous(Path(predecessor["path"]))
+        if predecessor["sha256"] != resume_manifest._loaded_sha:
+            raise ValueError("SHA-256 des Vorgängers passt nicht zum geladenen Stand.")
         successor = SessionManifest(
             profile=resume_manifest.profile,
             dry_run=dry_run,
@@ -3927,8 +3931,8 @@ def run_guided_session(
                         forced_discard = False
                     if forced_discard or (reasons and prompt_keep_or_discard(reasons, input_fn, print_fn) == "discard"):
                         print_fn(
-                            "Messung verworfen (nicht im Manifest). Bitte in REW loeschen, Ursache beheben und "
-                            "vor einem neuen Versuch die Einstellungen erneut pruefen."
+                            "Messung verworfen. In REW behalten, im Protokoll als verworfen markieren, "
+                            "nicht uebernehmen. Ursache und Einstellungen vor Wiederholung pruefen."
                         )
                         if step.aba_state == "A1":
                             aba_a1_cache.pop(drift_key, None)
@@ -4066,7 +4070,10 @@ def run_guided_session(
 
 
 def latest_manifest(root: str | Path) -> Path | None:
-    candidates = [p for p in Path(root).rglob("*_manifest.json") if p.is_file()]
+    # Conflict backups are newer than the source. Never offer them as the active session.
+    candidates = [p for p in Path(root).rglob("*_manifest.json")
+                  if p.is_file() and not any(part.casefold().startswith("konflikt-")
+                                             for part in p.parent.parts)]
     return max(candidates, key=lambda p: p.stat().st_mtime, default=None)
 
 
@@ -4135,7 +4142,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--door-state",
         default=None,
-        help="Tuer-/Raumzustand der Messung, z. B. 5cm_keil (Pflicht fuer neue Messungen; sonst interaktive Abfrage)",
+        help="Tuer-/Raumzustand der Messung, Wohnzimmer B1-B4: vollstaendig zu (Pflicht fuer neue Messungen; sonst interaktive Abfrage)",
     )
     parser.add_argument(
         "--saxx-lpf",
@@ -4235,8 +4242,7 @@ def _resume_for_start(parser: argparse.ArgumentParser, args: argparse.Namespace,
         check_resume_mode(manifest, args.dry_run)
     except ValueError as exc:
         parser.error(str(exc))
-    if not manifest.is_legacy:
-        manifest.check_previous(Path(args.resume))
+    manifest.check_previous(Path(args.resume))
     if _has_pending_audio(manifest) and (args.audio_sweep is None or args.audio_geraet is None):
         parser.error("Offenen Astra-Auftrag mit --audio-sweep und --audio-geraet abschließen.")
     return manifest

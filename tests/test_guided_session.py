@@ -1530,6 +1530,8 @@ def _legacy_manifest_file(tmp_path, name="legacy.json", *, dry_run=False):
         ),
         encoding="utf-8",
     )
+    # Legacy continuation requires a documented copy with a matching record.
+    gs_module.write_integrity_sidecar(path, path.read_bytes(), None, 1)
     return path
 
 
@@ -2237,7 +2239,8 @@ class TestRunStabilityTest:
         out = []
         result = run_stability_test(client, input_fn=lambda _: "", print_fn=out.append)
         assert result.status == "ok"
-        assert any("loeschen" in line for line in out)
+        assert any("in REW behalten" in line and "Nicht in die Messreihe" in line for line in out)
+        assert not any("loeschen" in line for line in out)
 
     def test_unstable_reference_warns(self):
         client = _StabilityClient([4800, 4830, 4800], ["Akustische Referenz"] * 3)
@@ -2951,7 +2954,8 @@ class TestBassdiagnoseProfile:
             print_fn=printed.append,
         )
         text = "\n".join(printed)
-        assert "Flurtuer angelehnt" in text
+        assert "Flurtuer ganz schliessen" in text and "vor dem Start anhalten" in text
+        assert "Nur historisches BD-Profil, nicht B1-B4: Flurtuer angelehnt" in text
         assert "PFLICHT seit raum_akustik" not in text
 
     def test_campaign_checklist_unchanged_without_items(self):

@@ -552,6 +552,36 @@ ein begonnenes Manifest mit `--resume` fortsetzen und umgekehrt. Beim
 Fortsetzen werden übernommene Schritte mit ihren gespeicherten Befunden
 angezeigt. Übersprungene Schritte stehen erneut zur Messung an.
 
+Beim Öffnen, beim Fortsetzen und vor dem Speichern müssen der Dateiname,
+die Laufkennung, SHA-256 und die Eintragszahl zur Datei mit der Endung
+`.integritaet` passen. Der Nachweis kann beim unterbrochenen Speichern
+auch im passenden Zwischenstand (`pending`) stehen. Der Import bleibt
+dann bis zum abgeschlossenen Speichern eingeschränkt. Konfliktkopien
+sind von der automatischen Auswahl ausgenommen.
+
+Fehlt die Prüfdatei, zuerst eine vollständige Sicherung suchen. Original,
+Notizen, Messdatei und Audio gemeinsam abgleichen und die Entscheidung
+protokollieren. Nur wenn kein passendes Paar vorliegt und der Stand geklärt
+ist, die zugehörigen Dateien ohne das Manifest in einen separaten Ordner
+kopieren und die Arbeitskopie mit dem vereinbarten Sollwert anlegen.
+
+```text
+python -m spatial_analyzer.session_recovery QUELLE ZIELORDNER --sha256 SOLLWERT --vermerk "Datum, Beteiligte, Abgleich"
+```
+
+Die Datei `.klaerung` dokumentiert die Herkunft der Kopie. Nur nach
+erfolgreichem Abschluss den Pfad der Kopie explizit wählen. Frühere
+Daten bleiben ungeprüft. Bei Version 1 fehlt die Laufkennung, der
+Nachweis enthält dort ausdrücklich `null`. Die Fortsetzung erhält eine
+neue Kennung in einer eigenen Datei. Eine abweichende Prüfdatei niemals
+entfernen oder durch einen selbst berechneten Nachweis ersetzen.
+
+B1 bis B4 erfordern eine vollständig geschlossene Tür. Alte
+Bassdiagnoseprofile behalten ihre historische Vorgabe. Testmessungen
+und verworfene Versuche in REW behalten, getrennt protokollieren und
+nicht übernehmen. Beim Fortsetzen zusätzliche Titel vor der Bestätigung
+prüfen.
+
 Die Übersicht trennt gelesene Werte, manuelle Bestätigungen und Messwerte.
 Ein Kreis markiert offene Werte oder eine noch ausstehende Bestätigung
 im Startdialog. Bei einem Windows-Pegelhinweis bleibt der Einstieg in
