@@ -20,7 +20,7 @@ Der Index erscheint nach vollständigem Rücklesen und zwei identischen Durchlä
 
 ## Live-Abnahme
 
-27.12.2026 · REW 5.40 Beta 156 API 0.9.9, eigene leere Instanz, Code a3325655. 18 künstliche Impulsantworten (drei Orte, L und R, drei Durchgänge) über die API eingelesen, Fenster gesetzt, in zwölf Messungen ein PK-Filter. Kein Ton, keine echte Messung.
+27.12.2026 · REW 5.40 Beta 156 API 0.9.9, eigene leere Instanz, Code a3325655. 18 künstliche Impulsantworten (drei Orte, L und R, drei Durchgänge) über die API eingelesen, Fenster gesetzt, in zwölf Messungen ein PK-Filter. Kein Ton, keine echte Messung. [Beleg](belege/rew_archiv_b156_20261227.json)
 
 * Direktimport, Import aus dem Archiv und Import nach dem Beenden von REW ergeben bytegleiche Dateien.
 * Alle 18 Rohimpulse exakt gleich float32(Eingang) × 100. REW füllt die 288000 Werte mit Nullen auf 524288 auf.
