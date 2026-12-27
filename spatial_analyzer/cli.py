@@ -75,11 +75,18 @@ def build_parser() -> argparse.ArgumentParser:
                      '"highpass": {"type": "linkwitz", "slope_db": 24, "fc_hz": 80}}}}')
     sd4.add_argument("--overwrite", action="store_true", help="Vorhandene Zieldatei ueberschreiben")
 
+    archiv = subparsers.add_parser(
+        "archive-rew", help="Sichert die abgeschlossenen Messungen aus REW (nur GET).",
+    )
+    archiv.add_argument("manifest", help="Pfad zum Sitzungsmanifest")
+    archiv.add_argument("ziel", help="Neuer, noch nicht vorhandener Archivordner")
+    archiv.add_argument("--base-url", help="Lokale REW-API-Adresse")
+
     rew_import = subparsers.add_parser(
         "import-rew",
         help="Baut aus einem guided-session-Manifest und der laufenden REW-API (nur GET) die Eingabe-JSON fuer 'analyze'.",
     )
-    rew_import.add_argument("manifest", help="Pfad zu session_manifest.json (aus der guided session)")
+    rew_import.add_argument("manifest", help="Pfad zu session_manifest.json oder zum Archivordner")
     rew_import.add_argument("output", help="Zielpfad der Eingabe-JSON fuer 'analyze'")
     rew_import.add_argument(
         "--room",
@@ -88,7 +95,9 @@ def build_parser() -> argparse.ArgumentParser:
         metavar=("LAENGE", "BREITE", "HOEHE"),
         help="Raummasse in m (optional, z. B. 5.72 3.72 2.40)",
     )
-    rew_import.add_argument("--base-url", default=None, help="REW-API-Adresse (Standard: http://localhost:4735)")
+    quelle = rew_import.add_mutually_exclusive_group()
+    quelle.add_argument("--base-url", default=None, help="REW-API-Adresse (Standard: http://localhost:4735)")
+    quelle.add_argument("--archiv-sha256", help="Offline aus Archivordner mit dieser Index-Prüfsumme lesen")
     rew_import.add_argument(
         "--mic-seriennummer",
         default=None,
@@ -157,6 +166,19 @@ def _run_timing_probe(mdat_paths: list[str], out: str | None, base_url: str | No
     return 2 if report["verdict"] == "WIDERSPRUCH" else 0
 
 
+def _run_archive_rew(manifest: str, ziel: str, base_url: str | None) -> int:
+    from spatial_analyzer.rew_archiv import sichern
+    from spatial_analyzer.rew_client import DEFAULT_BASE_URL
+
+    try:
+        sha = sichern(Path(manifest), Path(ziel), base_url or DEFAULT_BASE_URL)
+    except (OSError, RuntimeError, ValueError, TypeError, KeyError) as exc:
+        print(f"Sicherung fehlgeschlagen: {exc}")
+        return 1
+    print(f"Gesichert in {ziel}. SHA-256 von Archiv.json separat aufbewahren: {sha}")
+    return 0
+
+
 def _run_import_rew(
     manifest: str,
     output: str,
@@ -167,12 +189,23 @@ def _run_import_rew(
     mic_serial: str | None = None,
     coordinates_path: str | None = None,
     geometry_path: str | None = None,
+    archiv_sha256: str | None = None,
 ) -> int:
-    from spatial_analyzer.rew_client import DEFAULT_BASE_URL, ReadOnlyRewClient, RewApiError
+    from contextlib import nullcontext
+
+    from spatial_analyzer.rew_archiv import Archiv
+    from spatial_analyzer.rew_client import DEFAULT_BASE_URL, ReadOnlyRewClient
     from spatial_analyzer.rew_import import RewImportError, import_from_manifest, import_warnings
 
-    client = ReadOnlyRewClient(base_url=base_url or DEFAULT_BASE_URL, timeout_s=60.0)
     try:
+        if archiv_sha256 is not None:
+            client = Archiv(Path(manifest), archiv_sha256)
+            quelle = client.original(Path(output))
+        else:
+            if Path(manifest).is_dir():
+                raise RewImportError("Für ein Archiv --archiv-sha256 angeben")
+            client = ReadOnlyRewClient(base_url=base_url or DEFAULT_BASE_URL, timeout_s=60.0)
+            quelle = nullcontext(Path(manifest))
         room_dims = (float(room[0]), float(room[1]), float(room[2])) if room else None
         coordinates = None
         if coordinates_path:
@@ -188,19 +221,17 @@ def _run_import_rew(
                 raise RewImportError(f"Modengeometrie nicht lesbar: {exc}") from exc
             if not isinstance(geometry, dict):
                 raise RewImportError("Modengeometrie muss ein JSON-Objekt sein")
-        result = import_from_manifest(
-            manifest, output, client, room_dims, aba_state, t_e0_db, mic_serial, coordinates, geometry,
-        )
-    except (RewImportError, RewApiError) as exc:
+        with quelle as pfad:
+            result = import_from_manifest(
+                pfad, output, client, room_dims, aba_state, t_e0_db, mic_serial, coordinates, geometry,
+            )
+            manifest_data = json.loads(pfad.read_text(encoding="utf-8"))
+    except (OSError, ValueError, RuntimeError, TypeError, KeyError) as exc:
         print(f"Import nicht moeglich: {exc}")
         return 1
     n_sub = sum(1 for p in result["positions"] if "sub" in p)
     print(f"Eingabe-JSON geschrieben nach: {output}")
     print(f"Positionen: {len(result['positions'])} (davon mit Sub: {n_sub})")
-    try:
-        manifest_data = json.loads(Path(manifest).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        manifest_data = {}
     # dict.fromkeys: gleiche Befunde aus Manifest und Live-Pruefung nur einmal ausgeben.
     all_warnings = import_warnings(manifest_data, aba_state) + list(result["provenance"].get("metadata_warnings", []))
     for warning in dict.fromkeys(all_warnings):
@@ -407,10 +438,13 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Hinweis: {note}")
         return 0
 
+    if args.command == "archive-rew":
+        return _run_archive_rew(args.manifest, args.ziel, args.base_url)
+
     if args.command == "import-rew":
         return _run_import_rew(
             args.manifest, args.output, args.room, args.base_url, args.aba_zustand, args.t_e0, args.mic_seriennummer,
-            args.koordinaten, args.modengeometrie,
+            args.koordinaten, args.modengeometrie, args.archiv_sha256,
         )
 
     if args.command == "timing-probe":

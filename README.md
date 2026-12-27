@@ -49,7 +49,7 @@ pending (planned spring 2027). Until then, treat all results as provisional.
 
 ```mermaid
 flowchart LR
-    REW[REW measurements<br/>several positions] -->|API GET / .mdat| IMP[import-rew]
+    REW[REW measurements<br/>several positions] -->|API GET / archive-rew| IMP[import-rew]
     IMP --> AN[analyze<br/>averaging, modes, decay]
     AN --> QC{quality gates<br/>fail-closed}
     QC --> REP[report<br/>HTML / CSV / JSON]
@@ -66,6 +66,8 @@ python -m spatial_analyzer import-rew session_manifest.json input.json
 python -m spatial_analyzer analyze input.json out/
 pytest                                             # full test suite
 ```
+
+For read-only capture and later offline import see [REW archive](docs/REW_ARCHIV.md).
 
 License: MIT. Detailed documentation is in German (below and in `docs/`).
 

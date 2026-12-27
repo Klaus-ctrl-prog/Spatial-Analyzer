@@ -1,0 +1,90 @@
+{
+  "quelle": "Lokaler Lauf 070858, eigene leere REW-Instanz, 18 künstliche Impulsantworten",
+  "pruefer": "Opus",
+  "zeit": "2026-12-27T07:08:59.291368+07:00",
+  "commit": "a3325655f38643a31f4f924a412691dfa77d70a6",
+  "rew": "5.40 Beta 156",
+  "api": "0.9.9",
+  "port": 4735,
+  "methode": "archive-rew nur GET. Einlesen, Fenster, Filter, Löschen und Beenden durch das Prüfskript",
+  "ergebnis": {
+    "archiv_sha256": {
+      "vorher": "a87a15731bedde76fce3ea696e30fe402cabf8e65a3fc0fd38a055455da384d1",
+      "wiederholung": "41078ef91a58f4a33310082a4e070428335cb3a9b1b3238a0ac3828cba7cef60",
+      "nachher": "1a4815945f89250b9951106bc944548f0781f762ba33498cb84d47089fb762ca"
+    },
+    "direkt_und_archiv_bytegleich": true,
+    "nach_beenden_bytegleich": true,
+    "rohimpulse_exakt": 18,
+    "rohimpuls_auffuellung": "288000 Werte, danach Nullen bis 524288",
+    "kurve_name_median_spanne_db": [
+      [
+        "P01_L",
+        76.99,
+        0.011
+      ],
+      [
+        "P01_R",
+        76.99,
+        0.012
+      ],
+      [
+        "P02_L",
+        76.99,
+        0.013
+      ],
+      [
+        "P02_R",
+        76.99,
+        0.013
+      ],
+      [
+        "P03_L",
+        76.99,
+        0.013
+      ],
+      [
+        "P03_R",
+        76.99,
+        0.013
+      ]
+    ],
+    "einstellungen_gleich": true,
+    "messungen_gleich": true,
+    "meldungen_gleich": true,
+    "abweichende_get_wege": []
+  },
+  "abgelehnt": {
+    "vorhandener Ordner": true,
+    "falsche Indexprüfsumme": true,
+    "Prozessabbruch ohne Archiv.json": true,
+    "Filter während der Sicherung geändert": true,
+    "Messung während der Sicherung gelöscht": true,
+    "ein Byte im Paket geändert": true,
+    "Manifest geändert": true
+  },
+  "antworten": {
+    "/measurements/{uuid}/filters": [
+      {
+        "index": 1,
+        "type": "PK",
+        "enabled": true,
+        "isAuto": false,
+        "frequency": 100.0,
+        "gaindB": -6.0,
+        "q": 5.0
+      },
+      {
+        "index": 2,
+        "type": "None",
+        "enabled": true,
+        "isAuto": true
+      }
+    ],
+    "/measurements/{uuid}/equaliser": {
+      "manufacturer": "Generic",
+      "model": "Generic"
+    }
+  },
+  "grenze": "Künstliche Daten ohne Kalibrierung. Paket- und Manifeständerung sowie der exakte Vergleich der Rohimpulse nach dem Lauf offline am selben Archiv geprüft, weil die Probe im Skript nichts verändert bzw. die Nullauffüllung nicht berücksichtigt hatte. Eine echte Mikrofonmessung und Beta 157 sind nicht geprüft."
+}
