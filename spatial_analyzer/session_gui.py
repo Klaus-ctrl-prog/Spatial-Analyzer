@@ -36,6 +36,7 @@ def _read_setup(session: ModuleType, base_url: str | None, block: int, needed: i
     route = "USB"
     if resume_path:
         manifest = session.load_manifest(str(resume_path))
+        manifest.check_previous(resume_path)
         if (manifest.block != block or manifest.profile != "wohnzimmer" or manifest.dry_run
                 or manifest.is_legacy):
             raise ValueError("Manifest passt nicht mehr zum gewählten Block.")
@@ -586,6 +587,7 @@ class Window:
     def resume(self, path: Path):
         try:
             manifest = self.session.load_manifest(str(path))
+            manifest.check_previous(path)
             if manifest.profile != "wohnzimmer" or manifest.block not in self.blocks or manifest.is_legacy:
                 raise ValueError(self.t("Dieses Profil bitte in der Konsole fortsetzen.",
                                         "Please resume this profile in the console."))
@@ -1016,8 +1018,9 @@ class Window:
                                                     "Review the findings. Keep this measurement?"),
             self.session.SELECT_IN_REW_PROMPT: t("Die zugehörige Messung in REW auswählen.",
                                                   "Select the corresponding measurement in REW."),
-            "Tuer-/Raumzustand, z. B. 5cm_keil: ": t("Türstellung und Raumzustand eingeben.",
-                                                      "Enter door position and room conditions."),
+            "Tuer-/Raumzustand (Wohnzimmer B1-B4: vollstaendig zu): ": t(
+                "Tür ganz schließen und tatsächlichen Zustand eingeben.",
+                "Close the door fully and enter its actual state."),
             "Saxx-LPF (aus/aktiv): ": t("Saxx-Tiefpass", "Saxx low-pass filter"),
             "Dynamic EQ (aus/high active): ": "Dynamic EQ",
         }

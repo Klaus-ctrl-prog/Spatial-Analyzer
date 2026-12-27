@@ -108,6 +108,16 @@ def test_failed_flush_never_blesses_changed_notes(tmp_path, monkeypatch, stop):
 def test_unproven_history_is_persistent(tmp_path):
     path = tmp_path / "old.json"
     path.write_text(json.dumps(new_session().to_dict()), encoding="utf-8")
+    from spatial_analyzer.session_recovery import prepare
+
+    raw = path.read_bytes()
+    with pytest.raises(ValueError, match="Klärung"):
+        g.load_manifest(path).write(path)
+    source = path
+    path = prepare(source, tmp_path / "copy", g.integrity.checksum(raw), "joint review")
+    assert source.read_bytes() == raw and not g.integrity_sidecar_path(source).exists()
+    assert json.loads((path.parent / "old.json.klaerung").read_bytes())["klaerung"] == "joint review"
+    assert status(path) == "NICHT_NACHWEISBAR"
     for _ in range(2):
         session = g.load_manifest(path)
         session.write(path)

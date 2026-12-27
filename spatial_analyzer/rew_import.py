@@ -209,7 +209,7 @@ def manifest_integrity(manifest_path: str | Path | None, manifest: dict[str, Any
     def result(status: str, reason: str) -> dict[str, str]:
         return {"status": status, "grund": reason, "grenze": INTEGRITY_LIMIT}
 
-    from spatial_analyzer.session_integrity import UNPROVEN
+    from spatial_analyzer.session_integrity import UNPROVEN, differences
 
     if manifest_path is None:
         return result(INTEGRITY_UNPROVEN, "kein Manifestpfad (Pruefung nicht moeglich)")
@@ -230,11 +230,7 @@ def manifest_integrity(manifest_path: str | Path | None, manifest: dict[str, Any
     count = len(entries)
 
     def matches(record: Any) -> bool:
-        return (
-            isinstance(record, dict) and record.get("run_id") == run_id
-            and record.get("manifest_name") == path.name and record.get("sha256") == digest
-            and type(record.get("n_entries")) is int and record["n_entries"] == count
-        )
+        return not differences(record, path.name, run_id, digest, count)
 
     # Before the manifest swap the final record still covers the current file.
     # Afterwards only pending may match. Resume can finalize it, import never does.

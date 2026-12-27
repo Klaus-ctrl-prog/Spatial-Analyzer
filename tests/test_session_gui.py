@@ -955,3 +955,19 @@ def test_gui_rejects_mode_change_before_port_probe(tmp_path, monkeypatch, dry, o
     assert any(kind == "error" and "Trockenlauf" in value for kind, value in events)
     denied.assert_not_called()
     assert _state(tmp_path) == before
+
+
+def test_open_manifest_rejects_changed_file_before_selection(window, tmp_path, monkeypatch):
+    path = tmp_path / "B1_manifest.json"
+    assert session.main(arguments(path)[1:]) == 0
+    monkeypatch.setattr("tkinter.filedialog.askopenfilename", lambda **kwargs: str(path))
+    before = window.number, window.block.path
+    data = path.read_bytes()
+    path.write_bytes(data + b" ")
+    window.choose_manifest()
+    assert (window.number, window.block.path) == before
+    assert "SHA-256" in window.log.rows[-1][2]
+    assert path.read_bytes() == data + b" "
+    path.write_bytes(data)
+    window.choose_manifest()
+    assert window.number == 1 and window.block.path == path
