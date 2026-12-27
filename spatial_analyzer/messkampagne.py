@@ -205,16 +205,21 @@ def windows_checkliste(ws: RewWorkspace, eingabe: Callable[[str], str] = input,
     for i, punkt in enumerate(WINDOWS_CHECKLISTE, 1):
         ausgabe(f"  {i}. {punkt}")
     vorher = _messungs_ids(ws)
-    eingabe("Alles erledigt? Enter druecken. ")
-    ws._log("checkliste_ausserhalb_rew", punkte=list(WINDOWS_CHECKLISTE), bestaetigt=True)
+    try:
+        bestaetigt = eingabe("Alles geprüft? Nur Enter ohne Text bestätigt. Sonst Abbruch. ") == ""
+    except EOFError:
+        bestaetigt = False
+    ws._log("checkliste_ausserhalb_rew", punkte=list(WINDOWS_CHECKLISTE), bestaetigt=bestaetigt)
     nachher = _messungs_ids(ws)
     zu_frueh = sorted(nachher - vorher) if vorher is not None and nachher is not None else []
     if zu_frueh:  # Nutzertest 14.12.2026: 7 Messungen in REW, waehrend Spatial noch auf Enter wartete
         ausgabe(f"ACHTUNG In REW wurde schon gemessen ({len(zu_frueh)} Messung(en)), während Spatial noch auf "
                 "Enter wartete. Diese Messungen zählen nicht und bleiben unverändert in REW. "
-                "Ab jetzt erst nach der Ansage hier messen.")
+                + ("Ab jetzt erst nach der Ansage hier messen." if bestaetigt else "Nicht weitermessen."))
         ws._log("messungen_vor_start", anzahl=len(zu_frueh))
         ws.registriere_nutzermessungen(zu_frueh, "vor Start (Checkliste)")
+    if not bestaetigt:
+        raise RewStepError("Checkliste nicht bestätigt. Die Kampagne wird abgebrochen.")
 
 
 def _messungs_ids(ws: RewWorkspace) -> set[str] | None:
