@@ -74,6 +74,11 @@ class FakeRew:
             # BELEG: ir_rueckweg, Einheit "percent", Werte float32(h) * 100.
             ir = self.ir[path.split("/")[2]]
             h = np.frombuffer(base64.b64decode(ir["data"]), ">f4")
+            # docs/REW_KONVENTIONEN.md, Laborbeobachtung vom 27.12.2026.
+            # Nur diese eine b156-Probe ist in der aufgefüllten Länge belegt.
+            if (self.version == "5.40 Beta 156 API 0.9.9" and ir["sampleRate"] == 48000
+                    and ir["startTime"] == 0 and h.size == 96000 and np.array_equal(h, _pruefpaar(96000))):
+                h = np.pad(h, (0, 35072))
             return {**ir, "unit": rk.IR_EINHEIT,
                     "data": base64.b64encode((h * rk.IR_FAKTOR).astype(">f4").tobytes()).decode()}
         if method == "DELETE":
@@ -121,7 +126,7 @@ class FakeRew:
         raise AssertionError((method, path))
 
 
-H = np.r_[np.zeros(10), 1.0, 0.5, np.zeros(100)]
+H = np.r_[np.zeros(10), 1.0, 0.5, np.zeros(116)]
 
 
 @pytest.mark.parametrize("endpoint", ["impulse-response?normalised=false", "ir-windows"])
@@ -648,7 +653,7 @@ def test_import_ir_ungueltige_eingabe_erreicht_rew_nicht(h, fs):
     assert set(rew.messungen) == {"1"}
 
 
-@pytest.mark.parametrize("h", [[0.0, 1.0, 0.5], (0, 1, 0), np.array([0.0, 1.0], dtype=np.float32)])
+@pytest.mark.parametrize("h", [[0.0, 1.0, 0.5, 0.0], (0, 1, 0, 0), np.array([0.0, 1.0], dtype=np.float32)])
 def test_import_ir_gueltige_liste_und_array(h):
     rew = FakeRew()
     with RewWorkspace(rew, profil=_testprofil(), warte_s=0) as ws:
@@ -691,3 +696,46 @@ def test_start_bricht_bei_doppelter_uuid_ab():
         with RewWorkspace(rew, warte_s=0):
             pass
     assert not [a for a in rew.aufrufe if a[0] != "GET"]
+
+
+def _pruefpaar(n):
+    h = np.zeros(n, dtype=">f4")
+    h[24000], h[24048] = 0.5, -0.125
+    return h
+
+
+def test_b156_aufgefuellte_laborantwort():
+    rew = FakeRew("5.40 Beta 156 API 0.9.9")
+    signal = _pruefpaar(96000)
+    rew("POST", "/import/impulse-response-data", {
+        "identifier": "Sonde", "sampleRate": 48000, "startTime": 0.0,
+        "splOffset": 0, "applyCal": False, "data": base64.b64encode(signal.tobytes()).decode(),
+    })
+    uid = next(iter(rew.ir))
+    roh = rew("GET", f"/measurements/{uid}{rk.IR_ROH}", None)
+    data = base64.b64decode(roh["data"], validate=True)
+    assert len(data) == 4 * 131072
+    assert data[:4 * 96000] == (signal * 100).astype(">f4").tobytes()
+    assert data[4 * 96000:] == bytes(4 * 35072)
+
+
+@pytest.mark.parametrize("n", [3, 112, 8191, 8193, 96000, 131071, 131073])
+def test_laenge_vor_jedem_importaufruf_pruefen(n):
+    rew = FakeRew()
+    with RewWorkspace(rew, profil=_testprofil(), warte_s=0) as ws:
+        vorher = list(rew.aufrufe)
+        with pytest.raises(ValueError, match="Zweierpotenz"):
+            ws.import_ir("Sonde", np.ones(n), 48000)
+        assert rew.aufrufe == vorher
+        assert not ws.eigene and not rew.ir
+    assert set(rew.messungen) == {"1"}
+
+
+@pytest.mark.parametrize("n", [8192, 65536, 131072])
+def test_laenge_import_und_ruecklesen(n):
+    h = _pruefpaar(n) if n >= 65536 else np.ones(n)
+    rew = FakeRew()
+    with RewWorkspace(rew, profil=_testprofil(), warte_s=0) as ws:
+        uid = ws.import_ir("Sonde", h, 48000)
+        assert base64.b64decode(rew.ir[uid]["data"]) == h.astype(">f4").tobytes()
+    assert set(rew.messungen) == {"1"}

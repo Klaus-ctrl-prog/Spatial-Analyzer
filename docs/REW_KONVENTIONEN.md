@@ -178,3 +178,19 @@ Kanalzuordnung noch die erfolgreiche Zeitreferenz einer Messung.
 - Einstellungen zwischen Instanzen geteilt?
 - Import-Padding: An b154 war „padded auf 65536“ notiert, an b156 lieferte das Rücklesen genau die gesendete Länge (8192). Maßgeblich ist b156. Ob nur die FFT-Länge gemeint war, ist ungeklärt.
 - Der englische API-Text von `timingReference` (siehe REW_540_HINWEISE.md).
+
+## Länge einer importierten Impulsantwort
+
+**Beobachtung am 27.12.2026** · REW 5.40 Beta 156 API 0.9.9. Beim Import einer
+synthetischen Folge mit 96 000 Werten bei 48 kHz, Start bei 0 und ohne Kalibrierung
+enthielt die unnormalisierte Antwort 131 072 Werte. Die einzigen Nichtnullwerte
+lagen an Index 24 000 und 24 048. Sie betrugen 50 und −12,5 Prozent. Die
+zusätzlichen 35 072 Werte am Ende waren null. Die Identitätsprüfung stoppte.
+Der Befund stammt aus der getrennten Nachkontrolle am unveränderten Import.
+Das ist ein Einzelfall. Weder andere Längen noch andere Versionen sind damit belegt.
+
+Die Attrappe bildet diesen Fall gezielt nach. Für `RewWorkspace.import_ir`
+gilt vorsorglich eine Eingabebeschränkung auf Zweierpotenzen. Sie ist keine
+Zusage für den Rückweg. Keine Daten automatisch ergänzen oder abschneiden.
+Abtastrate, Zeitbezug und vollständige Antwort weiterhin streng vergleichen.
+Die erneute unabhängige Liveprüfung des geänderten Weges steht aus.

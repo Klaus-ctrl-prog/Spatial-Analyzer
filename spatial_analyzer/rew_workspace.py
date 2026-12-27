@@ -906,11 +906,17 @@ class RewWorkspace:
             raise ValueError("IR enthaelt NaN oder Inf")
         if np.max(np.abs(arr)) > np.finfo(np.float32).max:
             raise ValueError("IR liegt ausserhalb des float32-Bereichs (Ueberlauf beim Import)")
+        # Die b156-Laborprobe mit 96000 Werten kam verlängert zurück. Kein
+        # stilles Auffüllen oder Kürzen, die vollständige Identität bleibt Pflicht.
+        if arr.size & (arr.size - 1):
+            raise ValueError(f"IR-Länge muss eine Zweierpotenz sein, erhalten: {arr.size}. "
+                             "Kein Import. Eingabedaten vorab prüfen.")
         return arr, int(fs)
 
     def import_ir(self, name: str, h: np.ndarray, fs: int) -> str:
         """IR importieren (float32 big-endian, ohne Kalibrierung), Fenster rechteckig ueber die
-        ganze IR mit refTime an der Spitze setzen und zuruecklesen. Gibt die UUID zurueck."""
+        ganze IR mit refTime an der Spitze setzen und zuruecklesen. Gibt die UUID zurueck.
+        Nur Zweierpotenzen als Länge zulassen. Kein automatisches Zero-Padding."""
         h, fs = self._pruefe_ir_eingabe(h, fs)
         self._erlaube("ir_import")
         self._uuid_einstellung("ir_fenster_setzen", "POST", "/measurements/{id}/ir-windows")
