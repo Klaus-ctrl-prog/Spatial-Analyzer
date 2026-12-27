@@ -679,3 +679,60 @@ def test_r2_zeitablauf_vor_versionsabruf_ohne_teilbericht_behauptung(monkeypatch
     assert _main_mit_fake(monkeypatch, Haengt(), "--berichtordner", str(tmp_path)) == 2
     out = capsys.readouterr().out
     assert "REW antwortet nicht" in out and "Teilbericht" not in out and not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("jbl", [False, True], ids=["normal", "jbl"])
+@pytest.mark.parametrize("antwort", ["Nein", "ja", " ", "\t", "q", None, ""])
+def test_nur_leeres_enter_bestaetigt_vor_erster_messung(
+    monkeypatch, tmp_path, capsys, jbl, antwort
+):
+    from spatial_analyzer import messkampagne as mk
+    from spatial_analyzer.rew_workspace import RewStepError
+
+    def eingabe(_):
+        if antwort is None:
+            raise EOFError
+        return antwort
+
+    def erster_messaufruf(*args, **kwargs):
+        versuche.append(kwargs["kurzname"])
+        raise RewStepError("Testende am ersten Messaufruf")
+
+    versuche = []
+    pruefen = mk.windows_checkliste
+    monkeypatch.setattr(mk, "sollzustand", lambda *a, **k: [])
+    monkeypatch.setattr(mk, "vorbereiten", lambda *a, **k: mk.Vorbereitung())
+    monkeypatch.setattr(mk, "windows_checkliste", lambda ws: pruefen(ws, eingabe=eingabe))
+    monkeypatch.setattr(mk, "messen", erster_messaufruf)
+    extra = ["--jbl-vorabtest"] if jbl else []
+    code = _main_mit_fake(monkeypatch, _rew_mit_eingangswahl(), "--berichtordner", str(tmp_path), *extra)
+    assert code == 2 and len(versuche) == int(antwort == "")
+    (bericht,) = tmp_path.glob("kampagne_*.json")
+    daten = json.loads(bericht.read_bytes())
+    assert not daten["messungen"]
+    (eintrag,) = [p for p in daten["protokoll"] if p["schritt"] == "checkliste_ausserhalb_rew"]
+    assert eintrag["bestaetigt"] is (antwort == "")
+    ausgabe = capsys.readouterr().out
+    if antwort == "":
+        assert "Testende am ersten Messaufruf" in ausgabe
+    else:
+        assert "nicht bestätigt" in ausgabe and "Testende am ersten Messaufruf" not in ausgabe
+
+
+def test_nein_bewahrt_vorzeitige_nutzermessung_ohne_aufforderung_zum_weitermessen():
+    from spatial_analyzer.messkampagne import windows_checkliste
+    from spatial_analyzer.rew_workspace import RewStepError
+
+    rew, call = _fake_mit_liste()
+    texte = []
+
+    def ablehnen(_):
+        _klick(rew, 25.0)
+        return "Nein"
+
+    with pytest.raises(RewStepError, match="nicht bestätigt"), RewWorkspace(call, warte_s=0) as ws:
+        windows_checkliste(ws, eingabe=ablehnen, ausgabe=texte.append)
+    assert ws.nutzer_neu == {"m1": "vor Start (Checkliste)"}
+    assert call("GET", "/measurements", None) == {"1": {"uuid": "m1", "title": "Messung 1"}}
+    assert any("Nicht weitermessen" in t for t in texte)
+    assert all("Ab jetzt erst" not in t for t in texte)
