@@ -7,7 +7,30 @@ const fs = require('node:fs');
 const path = require('node:path');
 const {webcrypto, createHash} = require('node:crypto');
 const html = fs.readFileSync(path.join(__dirname, '../scripts/REW-Sichtcheck.html'), 'utf8');
-const source = html.match(/<script>([\s\S]*?)<\/script>/)[1];
+function fixtureScript(text) {
+    // Fester Aufbau der lokalen Testdatei. Kein Filter für fremdes HTML.
+    const open = '<script>';
+    const close = '</script>';
+    const lower = text.toLowerCase();
+    assert.equal(lower.split('<script').length, 2, 'Genau ein Skriptanfang erwartet');
+    assert.equal(lower.split('</script').length, 2, 'Genau ein Skriptende erwartet');
+    const start = text.indexOf(open);
+    const end = text.indexOf(close);
+    assert.ok(start >= 0 && end > start + open.length, 'Skriptblock fehlt oder ist leer');
+    const code = text.slice(start + open.length, end);
+    assert.ok(code.trim(), 'Skript ohne Inhalt');
+    return code;
+}
+const source = fixtureScript(html);
+
+test('Sichtcheck lädt nur den einen vollständigen Skriptblock seiner Vorlage', () => {
+    const block = '<script>\nlet ok = true;\n</script>';
+    assert.equal(fixtureScript(block), '\nlet ok = true;\n');
+    for (const invalid of ['', block + block, '</script>' + block, block + '<script>',
+                           '<script> </script>', block + '<SCRIPT></SCRIPT>']) {
+        assert.throws(() => fixtureScript(invalid));
+    }
+});
 
 function mock(options = {}) {
     const files = new Map();
