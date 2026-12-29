@@ -1,0 +1,48 @@
+
+##### neuer Standard: LooParams(max_shape_residual=0.7, shape_rel_tol=0.05, fallback=False)
+listening (einstellen): bestanden 7/9, Median Modell 2.03 dB
+  raumA0    BESTANDEN        Modell 2.43 dB, Basis 3.02 dB, besser in 71%
+  raumB0    BESTANDEN        Modell 1.97 dB, Basis 3.81 dB, besser in 71%
+  sofa0+2   BESTANDEN        Modell 2.45 dB, Basis 2.96 dB, besser in 44%
+  raumA1    BESTANDEN        Modell 2.74 dB, Basis 2.94 dB, besser in 43%
+  raumB1    BESTANDEN        Modell 1.39 dB, Basis 4.19 dB, besser in 86%
+  sofa1+2   BESTANDEN        Modell 2.08 dB, Basis 4.26 dB, besser in 89%
+  raumA2    BESTANDEN        Modell 1.58 dB, Basis 3.36 dB, besser in 86%
+  raumB2    NICHT BESTANDEN  Modell 1.54 dB, Basis 1.31 dB, besser in 57%
+  sofa2+2   NICHT BESTANDEN  Modell 2.03 dB, Basis 1.37 dB, besser in 56%
+roomb (blind 1 (Haupttest)): bestanden 0/3, Median Modell 3.15 dB
+  raumA0    NICHT BESTANDEN  Modell 3.15 dB, Basis 4.10 dB, besser in 71%
+  raumB0    NICHT BESTANDEN  Modell 5.14 dB, Basis 3.13 dB, besser in 57%
+  sofa0+2   NICHT BESTANDEN  Modell 3.03 dB, Basis 2.96 dB, besser in 44%
+vrlab (blind 2): bestanden 0/3, Median Modell 4.82 dB
+  raumA0    NICHT BESTANDEN  Modell 4.82 dB, Basis 4.49 dB, besser in 57%
+  raumB0    NICHT BESTANDEN  Modell 4.94 dB, Basis 3.52 dB, besser in 29%
+  sofa0+2   NICHT BESTANDEN  Modell 4.24 dB, Basis 4.51 dB, besser in 33%
+product (blind 3): bestanden 0/3, Median Modell 6.33 dB
+  raumA0    NICHT BESTANDEN  Modell 8.28 dB, Basis 3.67 dB, besser in 29%
+  raumB0    NICHT BESTANDEN  Modell 4.38 dB, Basis 2.71 dB, besser in 43%
+  sofa0+2   NICHT BEWERTBAR  Modell - dB, Basis - dB, besser in 0%
+
+##### alte Einstellung: LooParams(max_shape_residual=0.7, shape_rel_tol=0.08, fallback=False)
+listening (einstellen): bestanden 7/9, Median Modell 2.08 dB
+  raumA0    BESTANDEN        Modell 2.43 dB, Basis 3.02 dB, besser in 71%
+  raumB0    BESTANDEN        Modell 1.97 dB, Basis 3.81 dB, besser in 71%
+  sofa0+2   BESTANDEN        Modell 2.45 dB, Basis 2.96 dB, besser in 44%
+  raumA1    BESTANDEN        Modell 2.74 dB, Basis 2.94 dB, besser in 43%
+  raumB1    BESTANDEN        Modell 1.39 dB, Basis 4.19 dB, besser in 86%
+  sofa1+2   BESTANDEN        Modell 2.08 dB, Basis 4.26 dB, besser in 89%
+  raumA2    BESTANDEN        Modell 1.58 dB, Basis 3.36 dB, besser in 86%
+  raumB2    NICHT BESTANDEN  Modell 1.54 dB, Basis 1.31 dB, besser in 57%
+  sofa2+2   NICHT BESTANDEN  Modell 2.08 dB, Basis 1.37 dB, besser in 56%
+roomb (blind 1 (Haupttest)): bestanden 1/3, Median Modell 3.03 dB
+  raumA0    NICHT BESTANDEN  Modell 3.15 dB, Basis 4.10 dB, besser in 71%
+  raumB0    BESTANDEN        Modell 1.87 dB, Basis 3.13 dB, besser in 57%
+  sofa0+2   NICHT BESTANDEN  Modell 3.03 dB, Basis 2.96 dB, besser in 44%
+vrlab (blind 2): bestanden 0/3, Median Modell 4.82 dB
+  raumA0    NICHT BESTANDEN  Modell 4.82 dB, Basis 4.49 dB, besser in 57%
+  raumB0    NICHT BESTANDEN  Modell 4.94 dB, Basis 3.52 dB, besser in 29%
+  sofa0+2   NICHT BESTANDEN  Modell 4.24 dB, Basis 4.51 dB, besser in 33%
+product (blind 3): bestanden 0/3, Median Modell 5.74 dB
+  raumA0    NICHT BESTANDEN  Modell 7.10 dB, Basis 3.67 dB, besser in 43%
+  raumB0    NICHT BESTANDEN  Modell 4.38 dB, Basis 2.71 dB, besser in 43%
+  sofa0+2   NICHT BEWERTBAR  Modell - dB, Basis - dB, besser in 0%

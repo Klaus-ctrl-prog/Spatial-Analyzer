@@ -1,0 +1,26 @@
+LooParams(max_shape_residual=0.4, shape_rel_tol=0.05, fallback=False): bestanden 3/9, Median Modell 2.16 dB
+LooParams(max_shape_residual=0.4, shape_rel_tol=0.05, fallback=True): bestanden 7/9, Median Modell 2.07 dB
+LooParams(max_shape_residual=0.4, shape_rel_tol=0.08, fallback=False): bestanden 3/9, Median Modell 2.16 dB
+LooParams(max_shape_residual=0.4, shape_rel_tol=0.08, fallback=True): bestanden 7/9, Median Modell 2.08 dB
+LooParams(max_shape_residual=0.4, shape_rel_tol=0.12, fallback=False): bestanden 3/9, Median Modell 2.16 dB
+LooParams(max_shape_residual=0.4, shape_rel_tol=0.12, fallback=True): bestanden 7/9, Median Modell 2.08 dB
+LooParams(max_shape_residual=0.55, shape_rel_tol=0.05, fallback=False): bestanden 6/9, Median Modell 2.03 dB
+LooParams(max_shape_residual=0.55, shape_rel_tol=0.05, fallback=True): bestanden 7/9, Median Modell 2.03 dB
+LooParams(max_shape_residual=0.55, shape_rel_tol=0.08, fallback=False): bestanden 6/9, Median Modell 2.08 dB
+LooParams(max_shape_residual=0.55, shape_rel_tol=0.08, fallback=True): bestanden 7/9, Median Modell 2.08 dB
+LooParams(max_shape_residual=0.55, shape_rel_tol=0.12, fallback=False): bestanden 7/9, Median Modell 2.08 dB
+LooParams(max_shape_residual=0.55, shape_rel_tol=0.12, fallback=True): bestanden 7/9, Median Modell 2.08 dB
+LooParams(max_shape_residual=0.7, shape_rel_tol=0.05, fallback=False): bestanden 7/9, Median Modell 2.03 dB
+LooParams(max_shape_residual=0.7, shape_rel_tol=0.05, fallback=True): bestanden 7/9, Median Modell 2.03 dB
+LooParams(max_shape_residual=0.7, shape_rel_tol=0.08, fallback=False): bestanden 7/9, Median Modell 2.08 dB
+LooParams(max_shape_residual=0.7, shape_rel_tol=0.08, fallback=True): bestanden 7/9, Median Modell 2.08 dB
+LooParams(max_shape_residual=0.7, shape_rel_tol=0.12, fallback=False): bestanden 7/9, Median Modell 2.08 dB
+LooParams(max_shape_residual=0.7, shape_rel_tol=0.12, fallback=True): bestanden 7/9, Median Modell 2.04 dB
+LooParams(max_shape_residual=1.0, shape_rel_tol=0.05, fallback=False): bestanden 7/9, Median Modell 2.03 dB
+LooParams(max_shape_residual=1.0, shape_rel_tol=0.05, fallback=True): bestanden 7/9, Median Modell 2.03 dB
+LooParams(max_shape_residual=1.0, shape_rel_tol=0.08, fallback=False): bestanden 7/9, Median Modell 2.08 dB
+LooParams(max_shape_residual=1.0, shape_rel_tol=0.08, fallback=True): bestanden 7/9, Median Modell 2.08 dB
+LooParams(max_shape_residual=1.0, shape_rel_tol=0.12, fallback=False): bestanden 7/9, Median Modell 2.08 dB
+LooParams(max_shape_residual=1.0, shape_rel_tol=0.12, fallback=True): bestanden 7/9, Median Modell 2.08 dB
+
+GEWAEHLT (Auswahlregel Protokoll): LooParams(max_shape_residual=0.7, shape_rel_tol=0.05, fallback=False) -> bestanden 7, Median 2.03 dB

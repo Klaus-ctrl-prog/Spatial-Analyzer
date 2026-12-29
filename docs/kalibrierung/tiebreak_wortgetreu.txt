@@ -1,0 +1,26 @@
+LooParams(max_shape_residual=0.4, shape_rel_tol=0.05, fallback=False): 3/9, gepoolt 2.3025 dB, n=69
+LooParams(max_shape_residual=0.4, shape_rel_tol=0.05, fallback=True): 7/9, gepoolt 2.0741 dB, n=69
+LooParams(max_shape_residual=0.4, shape_rel_tol=0.08, fallback=False): 3/9, gepoolt 2.5026 dB, n=69
+LooParams(max_shape_residual=0.4, shape_rel_tol=0.08, fallback=True): 7/9, gepoolt 2.0788 dB, n=69
+LooParams(max_shape_residual=0.4, shape_rel_tol=0.12, fallback=False): 3/9, gepoolt 2.5026 dB, n=69
+LooParams(max_shape_residual=0.4, shape_rel_tol=0.12, fallback=True): 7/9, gepoolt 2.0788 dB, n=69
+LooParams(max_shape_residual=0.55, shape_rel_tol=0.05, fallback=False): 6/9, gepoolt 2.1079 dB, n=69
+LooParams(max_shape_residual=0.55, shape_rel_tol=0.05, fallback=True): 7/9, gepoolt 2.0788 dB, n=69
+LooParams(max_shape_residual=0.55, shape_rel_tol=0.08, fallback=False): 6/9, gepoolt 2.2036 dB, n=69
+LooParams(max_shape_residual=0.55, shape_rel_tol=0.08, fallback=True): 7/9, gepoolt 2.0846 dB, n=69
+LooParams(max_shape_residual=0.55, shape_rel_tol=0.12, fallback=False): 7/9, gepoolt 2.1079 dB, n=69
+LooParams(max_shape_residual=0.55, shape_rel_tol=0.12, fallback=True): 7/9, gepoolt 2.0275 dB, n=69
+LooParams(max_shape_residual=0.7, shape_rel_tol=0.05, fallback=False): 7/9, gepoolt 2.0846 dB, n=69
+LooParams(max_shape_residual=0.7, shape_rel_tol=0.05, fallback=True): 7/9, gepoolt 2.0564 dB, n=69
+LooParams(max_shape_residual=0.7, shape_rel_tol=0.08, fallback=False): 7/9, gepoolt 2.0852 dB, n=69
+LooParams(max_shape_residual=0.7, shape_rel_tol=0.08, fallback=True): 7/9, gepoolt 2.0788 dB, n=69
+LooParams(max_shape_residual=0.7, shape_rel_tol=0.12, fallback=False): 7/9, gepoolt 2.0846 dB, n=69
+LooParams(max_shape_residual=0.7, shape_rel_tol=0.12, fallback=True): 7/9, gepoolt 2.0403 dB, n=69
+LooParams(max_shape_residual=1.0, shape_rel_tol=0.05, fallback=False): 7/9, gepoolt 2.0788 dB, n=69
+LooParams(max_shape_residual=1.0, shape_rel_tol=0.05, fallback=True): 7/9, gepoolt 2.0788 dB, n=69
+LooParams(max_shape_residual=1.0, shape_rel_tol=0.08, fallback=False): 7/9, gepoolt 2.0846 dB, n=69
+LooParams(max_shape_residual=1.0, shape_rel_tol=0.08, fallback=True): 7/9, gepoolt 2.0846 dB, n=69
+LooParams(max_shape_residual=1.0, shape_rel_tol=0.12, fallback=False): 7/9, gepoolt 2.0788 dB, n=69
+LooParams(max_shape_residual=1.0, shape_rel_tol=0.12, fallback=True): 7/9, gepoolt 2.0788 dB, n=69
+
+WORTGETREU GEWAEHLT: LooParams(max_shape_residual=0.55, shape_rel_tol=0.12, fallback=True) 7 2.0275
